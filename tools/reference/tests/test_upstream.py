@@ -26,7 +26,7 @@ CHANGED = {
     },
     "render_projections.py": {
         "BaseMap.__init__", "best_tetrahedron_attitude", "_best_rotation", "choose_net",
-        "best_dymaxion",
+        "best_dymaxion", "best_icosahedron_attitudes",
     },
 }
 

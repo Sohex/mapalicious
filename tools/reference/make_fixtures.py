@@ -3,8 +3,12 @@
     uv run --project tools/reference python tools/reference/make_fixtures.py
     ... make_fixtures.py --check
     ... make_fixtures.py --only points --only solver
+    ... make_fixtures.py --only solver-worlds --world vesper
+    ... make_fixtures.py --only seed-stats --jobs 8 # slow, never run by default
 
-Each group writes one directory of its own under fixtures/.
+Each group writes one directory of its own under fixtures/. `solver-worlds` and
+`seed-stats` work a world at a time and read fixtures/testworlds/, which
+make_worlds.py builds. `seed-stats` keeps what it has already computed.
 """
 
 from __future__ import annotations
@@ -17,11 +21,13 @@ os.environ["OMP_NUM_THREADS"] = "1"
 
 import argparse
 import filecmp
+import hashlib
 import json
 import shutil
 import sys
 import tempfile
-from functools import cached_property
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from functools import cache, cached_property
 from pathlib import Path
 
 import numpy as np
@@ -52,6 +58,16 @@ RENDER_WIDTH = 1000
 
 # Test worlds by name: each gives (rgb, land).
 WORLDS = {"synthetic": testworld.synthetic_world}
+
+# The test worlds of make_worlds.py, read from what it committed.
+TESTWORLDS = FIXTURES / "testworlds"
+TEST_WORLDS = ["vesper", "earth-blue-marble", "earth-natural-earth", "synth-political",
+               "synth-parchment", "synth-height", "synth-labelled"]
+WORLD_RENDERS = ["vesper", "earth-blue-marble"]
+
+# The first of each is upstream's own seed.
+TETRA_SEEDS = [11081972, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+DYMAXION_SEEDS = [20240815, 1, 2, 3, 4, 5, 6, 7, 8, 9]
 
 # Point classes, stored in *_class.npy.
 TETRA_CLASSES = ["interior", "cell_edge", "subtriangle_edge", "vertex", "border",
@@ -91,6 +107,21 @@ def versions():
     return {"numpy": np.__version__, "scipy": scipy.__version__, "pillow": PIL.__version__}
 
 
+def world_files(name):
+    entry = json.loads((TESTWORLDS / "manifest.json").read_text())["worlds"][name]
+    return TESTWORLDS / entry["image"], TESTWORLDS / entry["mask"]
+
+
+def load_world(name):
+    image, mask = world_files(name)
+    with Image.open(image) as rgb, Image.open(mask) as land:
+        return np.array(rgb.convert("RGB")), np.array(land.convert("1"), bool)
+
+
+def sha256(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 # --------------------------------------------------------------------------
 # Shared products, each computed at most once
 
@@ -112,7 +143,7 @@ class Context:
 
     def world(self, name):
         if name not in self._worlds:
-            self._worlds[name] = WORLDS[name]()
+            self._worlds[name] = WORLDS[name]() if name in WORLDS else load_world(name)
         return self._worlds[name]
 
     def solution(self, name):
@@ -623,6 +654,38 @@ def worlds_group(ctx, out):
 # solver/
 
 
+def sweep_record(s, key):
+    costs = s[key]["cost"]
+    entry = {k: v for k, v in s[key].items() if k != "cost"}
+    entry["tied_at_minimum"] = int((costs == costs.min()).sum())
+    return entry
+
+
+def tetra_record(s, base):
+    t = s["tetra-rect"]
+    limits = t["dump"]["limits"]
+    return {
+        "quaternion": t["quaternion"],
+        "cut": t["metrics"]["cut"],
+        "shape_excess": t["metrics"]["land_shape_excess"],
+        "misscaled": t["metrics"]["land_grossly_misscaled"],
+        "limits_used": {"cut_max": limits[0], "gross_max": limits[1]},
+        "trials": 40000, "refined": 32, "seed": 11081972,
+        "metrics_land_pixel_total": int(base.land.sum()),
+    }
+
+
+def metric_quaternions(chosen):
+    return np.array([[1.0, 0, 0, 0], PUBLISHED_QUAT, chosen,
+                     *R.random_quaternions(97, seed=SEED + 2)])
+
+
+def save_sweeps(s, world):
+    save(world / "central_meridian_cost.npy", s["central_meridian"]["cost"])
+    save(world / "hemisphere_meridian_cost.npy", s["hemisphere_meridian"]["cost"])
+    save(world / "butterfly_cost.npy", s["butterfly"]["cost"])
+
+
 def solver_group(ctx, out):
     record = {"versions": versions()}
     for name in WORLDS:
@@ -643,8 +706,7 @@ def solver_group(ctx, out):
         save(samples / "interior_misscaled.npy", d["misscaled"], "|u1")
 
         chosen = s["tetra-rect"]["quaternion"]
-        quats = np.array([[1.0, 0, 0, 0], PUBLISHED_QUAT, chosen,
-                          *R.random_quaternions(97, seed=SEED + 2)])
+        quats = metric_quaternions(chosen)
         save(world / "metric_quaternions.npy", quats)
         save(world / "metrics.npy", [d["metrics"](q) for q in quats])
 
@@ -658,35 +720,20 @@ def solver_group(ctx, out):
              [d["penalised"](tuple(m)) for m in initial_m])
         save(world / "tetra_refined_quaternions.npy", refined_q)
         save(world / "tetra_refined_metrics.npy", refined_m)
-        save(world / "central_meridian_cost.npy", s["central_meridian"]["cost"])
-        save(world / "hemisphere_meridian_cost.npy", s["hemisphere_meridian"]["cost"])
-        save(world / "butterfly_cost.npy", s["butterfly"]["cost"])
+        save_sweeps(s, world)
         dym = s["dymaxion"]
         save(world / "dymaxion_attitude_quaternions.npy", dym["attitude_quats"])
         save(world / "dymaxion_attitude_cost.npy", dym["attitude_cost"])
         save(world / "dymaxion_face_pairs.npy", dym["face_pairs"], "<i4")
         save(world / "dymaxion_face_pair_land.npy", dym["face_pair_land"])
 
-        def sweep(key, costs):
-            entry = {k: v for k, v in s[key].items() if k != "cost"}
-            entry["tied_at_minimum"] = int((costs == costs.min()).sum())
-            return entry
-
         record[name] = {
-            "tetra-rect": {
-                "quaternion": chosen,
-                "cut": s["tetra-rect"]["metrics"]["cut"],
-                "shape_excess": s["tetra-rect"]["metrics"]["land_shape_excess"],
-                "misscaled": s["tetra-rect"]["metrics"]["land_grossly_misscaled"],
-                "limits_used": {"cut_max": d["limits"][0], "gross_max": d["limits"][1]},
-                "trials": 40000, "refined": 32, "seed": 11081972,
-                "metrics_land_pixel_total": int(base.land.sum()),
-            },
+            "tetra-rect": tetra_record(s, base),
             # winkel-tripel, equal-earth and lambert-polar share this one.
-            "central_meridian": sweep("central_meridian", s["central_meridian"]["cost"]),
-            "hemisphere_meridian": sweep("hemisphere_meridian", s["hemisphere_meridian"]["cost"]),
+            "central_meridian": sweep_record(s, "central_meridian"),
+            "hemisphere_meridian": sweep_record(s, "hemisphere_meridian"),
             "equator_land_fraction": s["equator_land"],
-            "butterfly": sweep("butterfly", s["butterfly"]["cost"]),
+            "butterfly": sweep_record(s, "butterfly"),
             "dymaxion": {
                 "trials": 1500, "seed": 20240815,
                 "chosen": dym["net"],
@@ -695,6 +742,145 @@ def solver_group(ctx, out):
             },
         }
     save_json(out / "manifest.json", record)
+
+
+def solver_worlds_group(ctx, out, names):
+    """The chosen orientations on each test world. The samples are those of
+    solver/samples/, and only what differs between worlds is kept."""
+    for name in names:
+        s = ctx.solution(name)
+        base = R.BaseMap(*ctx.world(name))
+        world = out / name
+        quats = metric_quaternions(s["tetra-rect"]["quaternion"])
+        metrics = s["tetra-rect"]["dump"]["metrics"]
+        save(world / "metric_quaternions.npy", quats)
+        save(world / "metrics.npy", [metrics(q) for q in quats])
+        save_sweeps(s, world)
+        save_json(world / "manifest.json", {
+            "versions": versions(),
+            "mask_sha256": sha256(world_files(name)[1]),
+            "tetra-rect": tetra_record(s, base),
+            "central_meridian": sweep_record(s, "central_meridian"),
+            "hemisphere_meridian": sweep_record(s, "hemisphere_meridian"),
+            "equator_land_fraction": s["equator_land"],
+            "butterfly": sweep_record(s, "butterfly"),
+            "dymaxion": {"trials": 1500, "seed": 20240815, "chosen": s["dymaxion"]["net"]},
+        })
+        del ctx._solutions[name], ctx._worlds[name]
+        print(f"solved {name}", flush=True)
+
+
+# --------------------------------------------------------------------------
+# seed-stats/
+
+
+def limit_tier(limits):
+    return 1 + [0.11, 0.11 * 1.3, 1.0].index(limits[0])
+
+
+def tetra_run(base, seed, standard):
+    dump = {}
+    quat, m = R.best_tetrahedron_attitude(base, seed=seed, dump=dump)
+    cut, shape, gross = standard(quat)
+    return {
+        "quaternion": quat, "cut": m["cut"], "shape_excess": m["land_shape_excess"],
+        "misscaled": m["land_grossly_misscaled"], "tier": limit_tier(dump["limits"]),
+        # The same answer scored on solver/samples/, a yardstick common to all.
+        "on_standard_samples": {"cut": cut, "shape_excess": shape, "misscaled": gross},
+    }
+
+
+def dymaxion_run(base, seed):
+    shortlist = []
+    quat, _, _ = R.best_dymaxion(base, trials=1500, dump=shortlist, seed=seed)
+    d = next(d for d in shortlist if np.array_equal(d["quaternion"], quat))
+    return {k: d[k] for k in ("quaternion", "torn", "fill", "choice_score", "edge_land",
+                              "tree_parent", "angle")}
+
+
+def seed_medians(record):
+    out = {}
+    tetra = [r for r in record["tetra-rect"].values()]
+    if tetra:
+        out["tetra-rect"] = {k: float(np.median([r[k] for r in tetra]))
+                             for k in ("cut", "shape_excess", "misscaled", "tier")}
+        out["tetra-rect"]["on_standard_samples"] = {
+            k: float(np.median([r["on_standard_samples"][k] for r in tetra]))
+            for k in ("cut", "shape_excess", "misscaled")}
+    if record["dymaxion"]:
+        out["dymaxion"] = {k: float(np.median([r[k] for r in record["dymaxion"].values()]))
+                           for k in ("torn", "fill", "choice_score")}
+    return out
+
+
+@cache
+def seed_world(name):
+    """(BaseMap, metrics on the samples of solver/samples/), once per process."""
+    base = R.BaseMap(*load_world(name))
+    dump = {}
+    R.best_tetrahedron_attitude(base, trials=1, dump=dump)  # only for the samples
+    return base, dump["metrics"]
+
+
+def seed_job(name, kind, seed):
+    """One search, as plain JSON values. Depends on nothing but its arguments."""
+    base, standard = seed_world(name)
+    result = tetra_run(base, seed, standard) if kind == "tetra-rect" else dymaxion_run(base, seed)
+    return json.loads(json.dumps(result, default=lambda o: o.tolist()))
+
+
+def run_jobs(jobs, workers):
+    """(job, result) as each finishes."""
+    if workers == 1:
+        for job in jobs:
+            yield job, seed_job(*job)
+        return
+    with ProcessPoolExecutor(workers) as pool:
+        futures = {pool.submit(seed_job, *job): job for job in jobs}
+        for future in as_completed(futures):
+            yield futures[future], future.result()
+
+
+def seed_stats_group(ctx, out, names, workers=1):
+    """The randomised searches over ten seeds, for the port to compare medians
+    against. Saved as each run finishes, and runs on file are not repeated."""
+    kinds = {"tetra-rect": TETRA_SEEDS, "dymaxion": DYMAXION_SEEDS}
+    masks = {name: sha256(world_files(name)[1]) for name in names}
+    done = {}  # (mask, kind, seed) -> result; the two Earths share a mask
+    for name in names:
+        path = out / f"{name}.json"
+        record = json.loads(path.read_text()) if path.exists() else {}
+        if record.get("mask_sha256") == masks[name] and record.get("versions") == versions():
+            for kind in kinds:
+                for seed, result in record[kind].items():
+                    done[masks[name], kind, int(seed)] = result
+
+    def write(name):
+        # Always assembled in seed order, however the runs finished.
+        record = {"versions": versions(), "mask_sha256": masks[name]}
+        for kind, seeds in kinds.items():
+            record[kind] = {str(s): done[masks[name], kind, s]
+                            for s in seeds if (masks[name], kind, s) in done}
+        record["median"] = seed_medians(record)
+        save_json(out / f"{name}.json", record)
+
+    jobs = {}
+    for name in names:
+        for kind, seeds in kinds.items():
+            for seed in seeds:
+                key = (masks[name], kind, seed)
+                if key not in done:
+                    jobs.setdefault(key, (name, kind, seed))
+    for name in names:
+        if any((masks[name], k, s) in done for k, seeds in kinds.items() for s in seeds):
+            write(name)
+    keys = {job: key for key, job in jobs.items()}
+    for job, result in run_jobs(list(jobs.values()), workers):
+        done[keys[job]] = result
+        for name in names:
+            if masks[name] == keys[job][0]:
+                write(name)
+        print(f"{job[0]}: {job[1]} seed {job[2]}", flush=True)
 
 
 # --------------------------------------------------------------------------
@@ -716,33 +902,62 @@ def renders_group(ctx, out):
     save_json(out / "manifest.json", record)
 
 
+def renders_worlds_group(ctx, out):
+    record = {"versions": versions(), "width": RENDER_WIDTH, "supersample": 2}
+    for name in WORLD_RENDERS:
+        solved = FIXTURES / "solver-worlds" / name / "manifest.json"
+        quat = json.loads(solved.read_text())["tetra-rect"]["quaternion"]
+        proj = P.TetrahedralRectangle(verts=P.rotate(P.tetrahedron()[0], np.array(quat)))
+        img = R.render(proj, R.BaseMap(*ctx.world(name)), RENDER_WIDTH, supersample=2)
+        save_png(out / f"{name}_tetra-rect.png", img)
+        record[name] = {"quaternion": quat, "size": [img.shape[1], img.shape[0]]}
+    save_json(out / "manifest.json", record)
+
+
 GROUPS = {
     "mesh": mesh_group,
     "points": points_group,
     "worlds": worlds_group,
     "solver": solver_group,
     "renders": renders_group,
+    "solver-worlds": solver_worlds_group,
+    "renders-worlds": renders_worlds_group,
+    "seed-stats": seed_stats_group,
 }
+PER_WORLD = {"solver-worlds", "seed-stats"}
+SLOW = {"seed-stats"}  # only when asked for
 
 
 # --------------------------------------------------------------------------
 
 
-def generate(root, names, ctx=None):
+def generate(root, names, worlds=TEST_WORLDS, ctx=None, jobs=1):
     ctx = ctx or Context()
     for name in names:
         out = root / name
-        shutil.rmtree(out, ignore_errors=True)  # no stale files
-        GROUPS[name](ctx, out)
+        if name == "seed-stats":  # resumes, so nothing is removed
+            seed_stats_group(ctx, out, worlds, jobs)
+        elif name in PER_WORLD:
+            for world in worlds:
+                shutil.rmtree(out / world, ignore_errors=True)  # no stale files
+            GROUPS[name](ctx, out, worlds)
+        else:
+            shutil.rmtree(out, ignore_errors=True)
+            GROUPS[name](ctx, out)
         print(f"wrote {name}/", flush=True)
 
 
-def differences(expected, actual, names):
+def differences(expected, actual, names, worlds=TEST_WORLDS):
     """Files that differ between two fixture trees, within the named groups."""
     out = []
     for name in names:
         def files(root):
-            return {p.relative_to(root).as_posix() for p in (root / name).rglob("*") if p.is_file()}
+            found = {p.relative_to(root).as_posix()
+                     for p in (root / name).rglob("*") if p.is_file()}
+            if name in PER_WORLD:  # only the worlds that were asked for
+                found = {f for f in found
+                         if Path(f).parts[1].removesuffix(".json") in worlds}
+            return found
 
         a, b = files(expected), files(actual)
         out += [f"not committed: {f}" for f in sorted(b - a)]
@@ -756,20 +971,28 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--only", action="append", choices=GROUPS, metavar="GROUP",
                     help=f"one of {', '.join(GROUPS)}; may be repeated")
+    ap.add_argument("--world", action="append", choices=TEST_WORLDS, metavar="WORLD",
+                    help="limit solver-worlds and seed-stats to these")
+    ap.add_argument("--jobs", type=int, default=1, metavar="N",
+                    help="processes for seed-stats; the output does not depend on it")
     ap.add_argument("--check", action="store_true",
                     help="regenerate elsewhere and compare byte for byte")
     args = ap.parse_args()
-    names = args.only or list(GROUPS)
+    names = args.only or [g for g in GROUPS if g not in SLOW]
+    worlds = args.world or TEST_WORLDS
     if not args.check:
-        generate(FIXTURES, names)
+        generate(FIXTURES, names, worlds, jobs=args.jobs)
         return
     with tempfile.TemporaryDirectory() as tmp:
-        generate(Path(tmp), names)
-        bad = differences(FIXTURES, Path(tmp), names)
+        generate(Path(tmp), names, worlds, jobs=args.jobs)
+        bad = differences(FIXTURES, Path(tmp), names, worlds)
     if bad:
         print("\n".join(bad))
         sys.exit(1)
     print("fixtures are identical")
+    skipped = [g for g in GROUPS if g not in names]
+    if skipped:
+        print(f"not checked: {', '.join(skipped)}")
 
 
 if __name__ == "__main__":

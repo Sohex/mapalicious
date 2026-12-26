@@ -31,3 +31,6 @@ __pycache__/
 *.swp
 .DS_Store
 Thumbs.db
+
+# Raw source data for the test worlds, fetched by fetch_sources.py
+/tools/reference/downloads/

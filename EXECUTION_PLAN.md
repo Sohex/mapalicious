@@ -330,7 +330,7 @@ Do this before writing any Rust. It is the only thing that proves the port right
 
 - [x] Copy the needed Python into `tools/reference/`, without the `frames`
       dependency.
-- [ ] Write a script that produces, with a fixed seed:
+- [x] Write a script that produces, with a fixed seed:
   - the 153x3 face weights, as `f64`;
   - 10,000 plane points and their unit vectors, including points on cell edges,
     sub-triangle edges, the border, and near the four pinch points;
@@ -340,7 +340,7 @@ Do this before writing any Rust. It is the only thing that proves the port right
   - 1000-wide renders of a synthetic test image, with and without graticule.
 - [x] Do the same points-and-vectors fixtures, renders and chosen orientations for
       the other six projections now, while the Python is at hand.
-- [ ] Collect test worlds, each with a **true land mask**:
+- [x] Collect test worlds, each with a **true land mask**:
   - Vesper, from `refs/exoplasim-T42/basemap/`;
   - Earth, as satellite imagery (NASA Blue Marble) and as Natural Earth's shaded
     map, both public domain, with Natural Earth's land polygons;
@@ -349,7 +349,7 @@ Do this before writing any Rust. It is the only thing that proves the port right
     lines.
 - [x] Get Vesper as an equirectangular image, with its true land mask. Both are in
       `refs/exoplasim-T42/basemap/`.
-- [ ] Commit reduced-size copies of those two for tests and the web demo.
+- [x] Commit reduced-size copies of those two for tests and the web demo.
 - [ ] Commit a few small `.nc` files covering the layouts listed in Phase 2. Include
       some **not made by Vesper**, cut down from public datasets with licences that
       allow it, such as a reanalysis land-sea mask and a global elevation grid.
@@ -499,6 +499,9 @@ Automatic detection:
 **Done when**
 
 - at least 97% of the globe's area is correct on Vesper and both Earth images;
+- the Earth mask counts the Antarctic ice shelves (about 0.3% of the globe) as sea,
+  because Natural Earth's land polygons leave them out, though both pictures paint
+  them white. Calling them land isn't a detection fault;
 - on every test world, detection is either at least 95% correct or reports low
   confidence. Confidently wrong is the one unacceptable result;
 - once Phase 4 exists: solving with the detected mask, then scoring with the

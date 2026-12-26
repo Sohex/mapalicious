@@ -122,7 +122,7 @@ def icosahedron_edges(faces):
     return sorted(edges)
 
 
-def best_icosahedron_attitudes(base, trials=1500, keep=8):
+def best_icosahedron_attitudes(base, trials=1500, keep=8, seed=None):  # ADDED: seed
     """Attitudes whose edge skeleton lies over the most sea.
 
     Every cut the net can make runs along one of the 30 edges, so this is the
@@ -132,7 +132,8 @@ def best_icosahedron_attitudes(base, trials=1500, keep=8):
     verts, faces = P.icosahedron()
     edges = icosahedron_edges(faces)
     scored = []
-    for q in random_quaternions(trials):
+    # ADDED: another seed for the fixtures' seed statistics; None is upstream's.
+    for q in random_quaternions(trials, **({} if seed is None else {"seed": seed})):
         v = P.rotate(verts, q)
         cost = sum(arc_land_fraction(base, v[i], v[j], n=90) for i, j in edges)
         scored.append((cost / len(edges), q))
@@ -501,13 +502,13 @@ def draw_outline(rgb, valid, thickness=1):
 # logic and not bookkeeping.
 
 
-def best_dymaxion(base, trials=1500, dump=None):
+def best_dymaxion(base, trials=1500, dump=None, seed=None):
     """Attitude and net for the icosahedral map. `dump`, a list, receives the
     net found for every shortlisted attitude."""
     verts, faces = P.icosahedron()
     best = None
     for edge_land, q in best_icosahedron_attitudes(
-            base, trials=trials):
+            base, trials=trials, seed=seed):  # ADDED: seed
         v = P.rotate(verts, q)
         details = {}
         f2, f3, torn, fill = choose_net(base, v, faces, details=details)

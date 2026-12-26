@@ -1,0 +1,85 @@
+{
+ "versions": {
+  "numpy": "2.5.2",
+  "scipy": "1.18.0",
+  "pillow": "11.3.0"
+ },
+ "mask_sha256": "e49ba634cffc9cbbbdde3b48c30cd1e4053961ed3f82e6b13355590fee70d9a6",
+ "tetra-rect": {
+  "quaternion": [
+   0.0809490748486802,
+   0.3225268273486434,
+   0.6202695445104495,
+   -0.7104149386621601
+  ],
+  "cut": 0.11,
+  "shape_excess": 0.2742805976032962,
+  "misscaled": 0.022857831994967253,
+  "limits_used": {
+   "cut_max": 0.11,
+   "gross_max": 0.03
+  },
+  "trials": 40000,
+  "refined": 32,
+  "seed": 11081972,
+  "metrics_land_pixel_total": 818992
+ },
+ "central_meridian": {
+  "lon0": -55.0,
+  "cut": 0.12222222222222222,
+  "tied_at_minimum": 1
+ },
+ "hemisphere_meridian": {
+  "lon0": -55.0,
+  "cut": 0.1951388888888889,
+  "tied_at_minimum": 2
+ },
+ "equator_land_fraction": 0.47847222222222224,
+ "butterfly": {
+  "lon0": 34.5,
+  "join": 0,
+  "cut": 0.19444444444444445,
+  "tied_at_minimum": 2
+ },
+ "dymaxion": {
+  "trials": 1500,
+  "seed": 20240815,
+  "chosen": {
+   "tree_parent": [
+    -1,
+    0,
+    1,
+    4,
+    9,
+    0,
+    1,
+    12,
+    12,
+    14,
+    5,
+    7,
+    17,
+    8,
+    5,
+    10,
+    15,
+    16,
+    17,
+    18
+   ],
+   "angle": 2.0943951023931953,
+   "candidate": 120,
+   "score": 0.43697923550252754,
+   "quaternion": [
+    -0.28639201473720166,
+    0.16910308092019352,
+    -0.9297664990103742,
+    -0.1578544241890507
+   ],
+   "edge_land": 0.24851851851851853,
+   "torn": 0.003181818181818182,
+   "fill": 0.6060606060606059,
+   "choice_score": 0.4018939393939396
+  }
+ }
+}
