@@ -93,8 +93,8 @@ image is 7.7e-4 radians. The CPU code uses `f64` anyway.
 
 Both jobs are the same small calculation done many times over, and one shader language
 serves both. There is no WebGL2 fallback: a browser without WebGPU gets a message
-saying so. WebAssembly is left with land detection, and is loaded only when someone
-wants land detected. The viewer must work without it.
+saying so. WebAssembly runs land detection and the solver's search, and is loaded only when
+someone wants one of them. The viewer must work without it.
 
 A rough trial on a small integrated GPU (Radeon 610M, Firefox 162, the Vesper mask)
 is what settled this:
@@ -109,22 +109,38 @@ is what settled this:
 Scored exactly, four solves had a shape excess of 0.292 to 0.295, against 0.293 to 0.296
 for the Python's ten, and were in its usual limit tier. Lessons from it:
 
-- Firefox reports finished work only about every 100 ms, so send work in large batches
-  and keep refinement on the GPU instead of reading back every round;
+- Firefox reports finished work only about every 100 ms, so send work in a few large
+  batches: 25 rounds of refinement cost about 2.5 s in waiting alone;
 - the approximate lookup (an octahedral copy of the mask) put the cut off by up to 0.009,
   so finish with an exact score;
 - keep each batch short, because the same GPU draws the user's desktop.
 
 No `wgpu` in the web build: the page calls WebGPU itself, and `wgpu` would dwarf the
-rest of the download. Whether the CLI should use it is under "Decisions needed".
+rest of the download.
 
-The cost is a second implementation of the inverse and of the score, in WGSL. The
-parity tests in Phases 5 and 6 exist to keep them honest.
+**One solver, two scorers.** The aim is the least code that exists twice and can drift.
+The search is Rust everywhere: random orientations, refinement, limits and the final
+choice. It hands batches of orientations to a scorer, which is Rust on the CPU for the
+CLI and WGSL in the browser, where the search runs as wasm. The browser's finalists
+are scored again by the Rust, so what it reports is exact.
+
+That leaves two things written twice, each held by a parity test:
+
+- the inverse projection, for drawing (Phase 5);
+- the score of one orientation: rotate, look up the mask, add up (Phase 6).
+
+Everything they work from comes out of Rust: sample points, weights, limits and
+the table of control points. The graticule and colour sampling are also in both
+renderers, and are compared by drawing the same map.
+
+The CLI could take the WGSL scorer too, through `wgpu`, as an optional extra. That would
+add a path and not remove one, since the CPU is the fallback and the reference, so
+only do it if solving on the CPU proves too slow.
 
 ### 5. Plain static hosting
 
-The page needs no `SharedArrayBuffer`, and so no cross-origin isolation headers. Land
-detection runs in one Web Worker so that the page stays responsive. WebGPU is only
+The page needs no `SharedArrayBuffer`, and so no cross-origin isolation headers. The
+wasm runs in one Web Worker so that the page stays responsive. WebGPU is only
 available over HTTPS or from localhost.
 
 ### 6. Match the Python's quality, not its random numbers
@@ -171,7 +187,7 @@ crates/
   mapalicious/             library: geometry, land detection, solver,
                            renderer. No file I/O
   mapalicious-cli/         the `mapalicious` binary
-  mapalicious-wasm/        thin wasm-bindgen wrapper: detection
+  mapalicious-wasm/        thin wasm-bindgen wrapper: detection and the solver's search
 web/                       static HTML, JS and WGSL. No framework or bundler
 fixtures/                  reference data produced by the Python
 tools/reference/           the original Python, trimmed, plus the fixture script
@@ -588,8 +604,10 @@ Automatic detection:
 
 - [ ] Distortion field and sample points (`distortion_fields`). These don't depend
       on orientation, so compute them once.
-- [ ] `score`, then random search (40,000 trials), then refinement of the best 32
-      (500 steps each), then selection.
+- [ ] `score`, then random search (40,000 trials), then refinement of the best 32, then
+      selection. The search asks a scorer for a batch at a time, so that the browser can
+      put a shader there, and refines in a few large rounds: 25 rounds of 64 tries for
+      each of the 32 did as well as the Python's 500 single steps in the WebGPU trial.
 - [ ] Keep the selection rule as it is: choose the best shape among results that
       meet the cut and mis-scaling limits, loosening the limits in two steps if
       nothing qualifies. This matters in practice: the shipped Vesper map has
@@ -622,7 +640,10 @@ No WebAssembly yet.
 
 - [ ] WGSL inverse: the 256x256 table of control points in a repeating texture,
       orientation as a `mat3` uniform. It takes 12 texel fetches, and a second spline
-      close to the four vertices. Send the 30 weight groups, not the table.
+      close to the four vertices. The table must
+      come from the Rust, as a file written at build time that holds one copy of what
+      symmetry repeats: working it out in the page would be a second copy of the
+      smoothing. Measure what it adds to the download.
 - [ ] Load an image by drop or file picker, decoded by the browser. Downscale if
       it exceeds the GPU's texture limit, and say so.
 - [ ] Drag to rotate so the grabbed point follows the cursor; wheel or pinch to
@@ -643,9 +664,9 @@ No WebAssembly yet.
 
 ### Phase 6: Detection and solver in the browser
 
-- [ ] Wasm wrapper exposing `detect_land`, run in a worker.
-- [ ] The solver in WGSL: score batches of orientations in a compute shader, refine
-      without reading back each round, and choose by the same limits as the Rust.
+- [ ] Wasm wrapper exposing `detect_land` and Phase 4's search, run in a worker.
+- [ ] The scorer in WGSL, a compute shader that takes a batch of orientations. Its sample
+      points and weights come from the Rust, and the Rust scores the finalists again.
 - [ ] Progress and cancel. Animate the map to the answer.
 - [ ] Detect land when an image is loaded for solving, and show it as an overlay
       before anything else happens. To fix it: click a colour group to flip it,
@@ -717,7 +738,7 @@ column is a goal, not a prediction.
 | Solve, browser, on integrated graphics | n/a | under 3 s |
 | Detect land, browser | n/a | under 1 s |
 | Viewer with one projection (HTML, JS, WGSL; brotli) | n/a | 14.5 KB |
-| Detection wasm (brotli), on demand | n/a | 60 KB, solver no longer in it: tighten once measured |
+| Detection and search wasm (brotli), on demand | n/a | 60 KB |
 
 CI should fail if either download size is exceeded. Before optimising, re-time
 the Python solver on an idle machine.
@@ -731,7 +752,7 @@ the Python solver on an idle machine.
 | Detection thresholds overfit to Vesper | Tune on some test worlds and hold others back |
 | Visible seams from texture filtering | Derivatives from the unit vector; a test image with a high-contrast antimeridian |
 | Some GPUs lack large textures | Downscale large inputs |
-| The browser's solver and the CLI's drift apart | Same fixtures and limits for both; compare scores over seeds |
+| The WGSL score drifts from the Rust | One search for both, a parity test on the fixtures, and finalists scored again in Rust |
 | Solver is faster but settles for worse maps | Compare score distributions over seeds, not a single run |
 | Someone's `.nc` file is read wrongly without anyone noticing | Follow the file's own metadata, print what was chosen, refuse unsupported layouts, test on outside files |
 | Mutation runs get too slow to bother with | Fast default tests, changed lines only on pull requests, sharding |
@@ -745,21 +766,6 @@ Work can start without these; the default applies unless changed.
 |---|---|---|
 | Licence | MIT or Apache-2.0, the usual Rust pairing | first public push |
 | Where the web app is hosted | Any static host with HTTPS; no special headers needed | Phase 8 |
-| Whether the CLI shares the browser's solver | Share the search, not the scoring (below) | start of Phase 6, once Phase 4 has timings |
-
-**Sharing the solver with the CLI.** Ways to do it, none chosen yet:
-
-- *Separate solvers.* Simplest, but the search, refinement and choice exist twice, and
-  can drift.
-- *Share the search.* One Rust search asks a backend to score a batch: Rust on the CPU,
-  or WGSL in the browser, where the search runs as wasm. Only the short scoring kernel
-  exists twice. The search has to work in batches from the start, so write Phase 4's
-  that way whatever is decided.
-- *`wgpu` in the CLI.* The same WGSL everywhere. But it adds a large dependency, needs a
-  GPU or a software driver on servers and in CI, and makes results depend on the GPU.
-  The CPU code would have to stay as the fallback and as the reference, so it adds a
-  path instead of removing one. With the second way in place it could be added later
-  as an optional backend, if solving on the CPU proves too slow.
 
 ## Start here
 
