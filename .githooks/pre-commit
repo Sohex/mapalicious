@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Pre-commit checks: formatting, clippy, tests, the mutant-exclusion guard, and
+# shell, YAML, workflow and Python lint. To enable it in a clone:
+#   git config core.hooksPath .githooks
+#
+# A docs-only commit skips cargo. The lint tools and cargo-mutants are skipped
+# with a notice when absent; CI runs the checks regardless.
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+
+# With deletions, and renames as delete plus add, so removed code still counts.
+staged="$(git diff --cached --name-only --no-renames --diff-filter=ACMRD)"
+
+staged_matches() {
+  grep -qE "$1" <<<"$staged"
+}
+
+fail() {
+  echo "pre-commit: $* failed; fix it and re-stage." >&2
+  exit 1
+}
+
+have() {
+  command -v "$1" >/dev/null 2>&1 && return
+  echo "pre-commit: $1 not installed, skipping." >&2
+  return 1
+}
+
+if [ -n "$staged" ] && ! grep -qvE '\.md$' <<<"$staged"; then
+  echo "pre-commit: docs-only commit, skipping cargo"
+else
+  cargo fmt --all -- --check || fail "cargo fmt --check"
+  cargo clippy --workspace --all-targets --quiet -- -D warnings || fail clippy
+  cargo test --workspace --quiet || fail tests
+fi
+
+# A code edit can move a line:col exclusion onto a mutant that a test would catch.
+if staged_matches '^(\.cargo/mutants\.toml|scripts/check_mutant_anchors\.py|crates/.*\.rs)$' &&
+  have cargo-mutants; then
+  list="$(mktemp)"
+  trap 'rm -f "$list"' EXIT
+  cargo mutants --no-config --list --json >"$list" || fail "cargo mutants --list"
+  python3 -B scripts/check_mutant_anchors.py --mutants-json "$list" || fail \
+    "the mutant-exclusion guard (python3 scripts/check_mutant_anchors.py --fix moves shifted anchors)"
+fi
+
+# Lint every tracked file of a kind, so a change cannot break a sibling unseen.
+if staged_matches '(\.sh$|^\.githooks/)' && have shellcheck; then
+  mapfile -t files < <(git ls-files '*.sh' .githooks)
+  shellcheck -x "${files[@]}" || fail shellcheck
+fi
+
+if staged_matches '\.ya?ml$|^\.yamllint$' && have yamllint; then
+  mapfile -t files < <(git ls-files '*.yml' '*.yaml')
+  yamllint -c .yamllint "${files[@]}" .yamllint || fail yamllint
+fi
+
+if staged_matches '^\.github/workflows/' && have actionlint; then
+  actionlint || fail actionlint
+fi
+
+# tools/reference is mostly the Python as upstream wrote it, so only scripts/.
+if staged_matches '^(scripts/.*\.py|ruff\.toml)$' && have ruff; then
+  ruff check scripts || fail "ruff check"
+  ruff format --check scripts || fail "ruff format --check"
+fi

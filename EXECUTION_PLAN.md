@@ -292,11 +292,11 @@ The tooling follows the setup in `musefs`:
 
 Settings specific to this project:
 
-- [ ] **Set `gitignore = true` in `.cargo/mutants.toml`.** `cargo-mutants` copies the
+- [x] **Set `gitignore = true` in `.cargo/mutants.toml`.** `cargo-mutants` copies the
       source tree for its builds and, by default, includes ignored folders. That
       would copy all of `refs/`, 4.8 GB. Checked with version 27.1.0: the setting
       stops it.
-- [ ] Add a `mutants` build profile with optimisation on, and select it with
+- [x] Add a `mutants` build profile with optimisation on, and select it with
       `profile = "mutants"`. The numeric tests are slow without it.
 - [ ] Keep the default test run fast: small images and a few hundred solver trials.
       Mark the long quality runs `#[ignore]`, and run them in CI separately.
@@ -353,10 +353,10 @@ Do this before writing any Rust. It is the only thing that proves the port right
 - [x] Commit a few small `.nc` files covering the layouts listed in Phase 2. Include
       some **not made by Vesper**, cut down from public datasets with licences that
       allow it, such as a reanalysis land-sea mask and a global elevation grid.
-- [ ] Set up the workspace, plus CI running `fmt`, `clippy`, tests and a wasm
+- [x] Set up the workspace, plus CI running `fmt`, `clippy`, tests and a wasm
       build. The `wasm32-unknown-unknown` target needs installing first:
       `rustup target add wasm32-unknown-unknown`.
-- [ ] Bring in the mutation testing scripts, config, workflow and hook described
+- [x] Bring in the mutation testing scripts, config, workflow and hook described
       under Testing, so Phase 1 starts with them working.
 
 **Done when** one command regenerates the fixtures identically, and
@@ -365,9 +365,10 @@ Do this before writing any Rust. It is the only thing that proves the port right
 ### Phase 1: Geometry of the tetrahedral rectangle
 
 - [ ] The `Projection` trait, with `TetraRect` as its first implementation.
-- [ ] Lattice cell lookup (`_cell`) using a constant table (6 cells, 2 triangles
-      each). A test rebuilds the table by walking the lattice, as `_build_table`
-      does.
+- [ ] Lattice cell lookup. The Python develops a table of cells (`_build_table`), but
+      none is needed: the parity of a lattice point's two coordinates says which
+      tetrahedron vertex it is. A test develops the lattice by walking across shared
+      edges and confirms the rule, and the fixture table agrees.
 - [ ] Sub-triangle lookup and interpolation (`_subdivided_to_sphere`), including
       the step back for points exactly on a grid vertex.
 - [ ] Quaternion to matrix; vector to and from longitude and latitude.

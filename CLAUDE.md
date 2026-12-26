@@ -1,6 +1,6 @@
 ## Status
 
-`EXECUTION_PLAN.md` is the source of truth for scope, design, phases and acceptance criteria. Read the relevant phase before starting work on it. Phase 0 is in progress: the reference Python, the core fixtures, the test worlds and the NetCDF samples exist, and there is no Rust yet.
+`EXECUTION_PLAN.md` is the source of truth for scope, design, phases and acceptance criteria. Read the relevant phase before starting work on it. Phase 0 (reference data, workspace, tooling) is done; Phase 1 (geometry) is next.
 
 Update this file as the workspace appears, particularly the Commands section.
 
@@ -20,11 +20,28 @@ uv run --project tools/reference pytest tools/reference/tests
 uv run --project tools/reference python tools/reference/check_published.py   # needs refs/
 ```
 
-No Rust can be built yet. The plan calls for a Cargo workspace, with CI running `fmt`, `clippy`, tests and a wasm build. Planned, not yet existing:
+Rust:
 
-- `scripts/mutants-diff.sh`: mutation-test only the lines a branch changed (the usual case)
-- `scripts/mutants.sh mapalicious`: mutation-test a whole crate
-- `mapalicious render | solve | mask | info`: the CLI subcommands
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo build --release --target wasm32-unknown-unknown -p mapalicious -p mapalicious-wasm
+```
+
+Mutation testing and scripts:
+
+```sh
+scripts/mutants-diff.sh [--allow-no-mutants] [BASE]   # changed lines, the usual case
+scripts/mutants.sh [crate ...]                        # whole crates
+python3 scripts/check_mutant_anchors.py [--fix]       # exclusions still match
+uv run --no-project --with pytest==9.2.0 pytest scripts
+git config core.hooksPath .githooks                   # enable the pre-commit hook
+```
+
+On `main` with no remote, `mutants-diff.sh` sees only uncommitted changes, so run it before committing or give it a BASE.
+
+Planned, not yet existing: `mapalicious render | solve | mask | info`, the CLI subcommands.
 
 The wasm build needs `rustup target add wasm32-unknown-unknown`.
 

@@ -1,0 +1,25 @@
+# cargo-mutants config. Run through scripts/mutants.sh or scripts/mutants-diff.sh.
+
+# Leave git-ignored files out of the build copy. Without this each run copies all
+# of refs/, several GB.
+gitignore = true
+
+# The numeric tests are slow unoptimised.
+profile = "mutants"
+
+# Out of scope:
+#   - the CLI's main.rs: argument wiring and messages, no logic to gate. Its
+#     tests run the built binary.
+#   - the wasm crate: a thin wrapper over the library, which is mutated itself.
+exclude_globs = [
+    "crates/mapalicious-cli/src/main.rs",
+    "crates/mapalicious-wasm/**",
+]
+
+# Individual mutants no test can catch. Each entry needs a comment saying why and
+# a `# guard:` tag on the line above it (`op=`, `fn=` and `rows=` for a
+# file:line:col anchor, `count=` for a description).
+# scripts/check_mutant_anchors.py checks that each still matches what it was
+# written for, and with --fix moves anchors that a line shift left behind.
+exclude_re = [
+]

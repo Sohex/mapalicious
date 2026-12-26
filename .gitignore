@@ -34,3 +34,6 @@ Thumbs.db
 
 # Raw source data for the test worlds, fetched by fetch_sources.py
 /tools/reference/downloads/
+
+# Mutation testing reports
+/mutants-out/

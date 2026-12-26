@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --locked --workspace
+      - name: WebAssembly build
+        run: >-
+          cargo build --locked --release --target wasm32-unknown-unknown
+          -p mapalicious -p mapalicious-wasm
+
+  # The fixtures are not compared byte for byte here: the last bits vary by CPU.
+  reference:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+      - name: Test the reference Python
+        run: uv run --locked --project tools/reference pytest tools/reference/tests
+
+  scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+      - name: Test the scripts
+        run: uv run --no-project --with pytest==9.2.0 pytest scripts
+      - name: shellcheck
+        run: git ls-files -z '*.sh' .githooks | xargs -0 shellcheck -x
+      - name: actionlint
+        run: |
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+          "$(go env GOPATH)/bin/actionlint"
+      - name: yamllint
+        run: |
+          git ls-files -z '*.yml' '*.yaml' .yamllint |
+            xargs -0 uvx yamllint@1.38.0 -c .yamllint
+      - name: ruff
+        run: |
+          uvx ruff@0.16.3 check scripts
+          uvx ruff@0.16.3 format --check scripts
