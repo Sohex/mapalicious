@@ -12,9 +12,16 @@ path = "src/main.rs"
 # Its docs would overwrite those of the library of the same name.
 doc = false
 
+[features]
+default = ["netcdf"]
+# Reading NetCDF files.
+netcdf = ["dep:netcdf-reader"]
+
 [dependencies]
 clap = { version = "4.6", features = ["derive"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+# Pure Rust, so that a release binary needs no C libraries.
+netcdf-reader = { version = "0.13", default-features = false, features = ["netcdf4"], optional = true }
 mapalicious = { path = "../mapalicious", features = ["rayon"] }
 serde = { version = "1.0", features = ["derive"] }
 # Without float_roundtrip a number can be read back one bit out.
@@ -22,6 +29,8 @@ serde_json = { version = "1.0", features = ["float_roundtrip"] }
 
 [dev-dependencies]
 assert_cmd = "2"
+# What reading a damaged file allocates.
+peak_alloc = "0.3"
 proptest = "1.12.0"
 
 [lints]

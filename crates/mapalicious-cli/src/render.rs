@@ -117,7 +117,9 @@ mod tests {
 
     fn parsed(flags: &[&str]) -> RenderOptions {
         let line = [&["mapalicious", "render", "in.png", "-o", "out.png"], flags].concat();
-        let Command::Render(args) = Cli::try_parse_from(line).unwrap().command;
+        let Command::Render(args) = Cli::try_parse_from(line).unwrap().command else {
+            panic!("not render");
+        };
         options(&args)
     }
 

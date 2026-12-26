@@ -30,4 +30,8 @@ exclude_re = [
   # taken modulo that width.
   # guard: op=+ fn=Image<'a>::sample rows=1
   'crates/mapalicious/src/image\.rs:74:25: replace \+ with - in ',
+  # NetCDF's `Dataset::grid`: `lat_at < lon_at` to `<=`. The two are the places
+  # of different dimensions, so never equal.
+  # guard: op=< fn=Dataset::grid rows=1
+  'crates/mapalicious-cli/src/netcdf/choose\.rs:200:41: replace < with <= in ',
 ]

@@ -571,6 +571,11 @@ fn help_and_version_go_to_stdout() {
         assert_eq!(run(&[flag]), want);
     }
     assert!(run(&["--help"]).contains("render"));
+    assert!(run(&["--help"]).contains("info"));
+    let help = run(&["info", "--help"]);
+    for option in ["--var", "--at", "--lat-var", "--lon-var"] {
+        assert!(help.contains(option), "{option}");
+    }
     let help = run(&["render", "--help"]);
     for option in [
         "--output",
@@ -587,4 +592,170 @@ fn help_and_version_go_to_stdout() {
         assert!(help.contains(option), "{option}");
     }
     assert!(!help.contains("--projection"));
+}
+
+/// Runs `mapalicious info` in `dir`: its status, stdout and stderr.
+#[track_caller]
+fn info(dir: &Dir, args: &[&str]) -> (i32, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_mapalicious"))
+        .current_dir(&dir.0)
+        .arg("info")
+        .args(args)
+        .output()
+        .unwrap();
+    let said = |bytes| String::from_utf8(bytes).unwrap();
+    let status = out.status.code().expect("no signal");
+    (status, said(out.stdout), said(out.stderr))
+}
+
+#[test]
+fn info_on_a_picture_says_its_size_and_shape() {
+    let dir = with_world("info-pictures");
+    RgbImage::new(30, 20).save(dir.path("odd.jpg")).unwrap();
+    let (status, out, err) = info(&dir, &["world.png"]);
+    assert_eq!((status, err.as_str()), (0, ""));
+    assert!(
+        out.starts_with("world.png: PNG image, 64 x 32\nTwice as wide"),
+        "{out}"
+    );
+    let (status, out, _) = info(&dir, &["odd.jpg"]);
+    assert_eq!(status, 0);
+    assert!(
+        out.starts_with("odd.jpg: JPEG image, 30 x 20\nNot twice"),
+        "{out}"
+    );
+}
+
+#[test]
+fn info_refuses_what_it_cannot_describe() {
+    let dir = with_world("info-refused");
+    dir.write("text", "Here be dragons.\n");
+    dir.write("empty", "");
+    let world = fs::read(dir.path("world.png")).unwrap();
+    dir.write("cut.png", &world[..20]);
+    for (args, status, want) in [
+        (&["missing"][..], 1, "cannot read the file"),
+        (&["text"], 1, "not a PNG, JPEG or NetCDF file"),
+        (&["empty"], 1, "the file is empty"),
+        (&["cut.png"], 1, "damaged"),
+        (&["world.png", "--var", "x"], 2, "are for NetCDF files"),
+        (&["world.png", "--at", "time=0"], 2, "are for NetCDF files"),
+        (&["world.png", "--lat-var", "x"], 2, "are for NetCDF files"),
+        (&["world.png", "--lon-var", "x"], 2, "are for NetCDF files"),
+        (&["world.png", "--at", "time"], 2, "DIM=INDEX"),
+    ] {
+        let (got, out, err) = info(&dir, args);
+        assert_eq!((got, out.as_str()), (status, ""), "{args:?}: {err}");
+        assert!(err.contains(want), "{args:?}: {err}");
+    }
+}
+
+#[test]
+fn a_netcdf_file_is_told_by_its_content_and_not_yet_drawn() {
+    let dir = Dir::new("netcdf-render");
+    fs::copy(fixture("netcdf/base.nc"), dir.path("world.png")).unwrap();
+    let want = if cfg!(feature = "netcdf") {
+        "drawing NetCDF files is not supported yet; `mapalicious info`"
+    } else {
+        "built without NetCDF support"
+    };
+    dir.refuse(&["render", "world.png", "-o", "map.png"], 1, &[want]);
+}
+
+#[cfg(not(feature = "netcdf"))]
+#[test]
+fn info_without_netcdf_support_says_so() {
+    let dir = Dir::new("info-without");
+    for sample in ["base.nc", "format-netcdf4-deflate.nc"] {
+        let (status, out, err) = info(&dir, &[&fixture(&format!("netcdf/{sample}"))]);
+        assert_eq!((status, out.as_str()), (1, ""), "{err}");
+        assert!(err.contains("built without NetCDF support"), "{err}");
+    }
+}
+
+#[cfg(feature = "netcdf")]
+#[test]
+fn info_on_a_netcdf_file_goes_to_stdout() {
+    let dir = Dir::new("info-netcdf");
+    // By content, whatever it is called.
+    fs::copy(fixture("netcdf/extra-dims.nc"), dir.path("world.png")).unwrap();
+    let (status, out, err) = info(&dir, &["world.png"]);
+    assert_eq!((status, err.as_str()), (0, ""));
+    assert!(
+        out.starts_with("world.png\nFormat: NetCDF classic"),
+        "{out}"
+    );
+    let chosen = [
+        "world.png",
+        "--var=field",
+        "--at",
+        "time=1",
+        "--at",
+        "level=0",
+    ];
+    let (status, out, _) = info(&dir, &chosen);
+    assert_eq!(status, 0);
+    assert!(out.contains("Selected: field at time=1 level=0\n"), "{out}");
+
+    // Every option reaches the reader.
+    let coordinates = fixture("netcdf/axes-override.nc");
+    let named = [&coordinates, "--lat-var", "coord_1", "--lon-var", "coord_2"];
+    let (status, out, _) = info(&dir, &named);
+    assert_eq!(status, 0);
+    assert!(out.contains("coord_2, as you named it"), "{out}");
+
+    let (status, out, err) = info(&dir, &["world.png", "--at", "time=9"]);
+    assert_eq!((status, out.as_str()), (2, ""));
+    assert!(
+        err.contains("mapalicious: error: world.png: --at time=9: time has 3 values"),
+        "{err}"
+    );
+    let (status, _, err) = info(&dir, &[&fixture("netcdf/invalid-truncated-classic.nc")]);
+    assert_eq!(status, 1);
+    assert!(
+        err.contains("invalid-truncated-classic.nc: damaged"),
+        "{err}"
+    );
+    let (status, out, _) = info(&dir, &[&fixture("netcdf/unsupported-curvilinear.nc")]);
+    assert_eq!(status, 0);
+    assert!(out.contains("Nothing in this file can be drawn."), "{out}");
+}
+
+#[cfg(all(feature = "netcdf", target_os = "linux"))]
+#[test]
+fn info_tells_of_a_full_disk_but_not_of_a_reader_gone() {
+    let sample = fixture("netcdf/real-vesper-planet.nc");
+    let run = |out: std::process::Stdio| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_mapalicious"))
+            .args(["info", &sample])
+            .stdout(out)
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let full = fs::File::options().write(true).open("/dev/full").unwrap();
+    let out = run(full.into()).wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let said = String::from_utf8(out.stderr).unwrap();
+    assert!(said.contains("cannot write"), "{said}");
+
+    // A pipe with nobody at the other end.
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let out = run(writer.into()).wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert!(out.stderr.is_empty());
+}
+
+#[cfg(feature = "netcdf")]
+#[test]
+fn an_error_keeps_its_lines_and_loses_other_control_characters() {
+    let dir = Dir::new("info-control");
+    let (status, _, err) = info(&dir, &["\u{1b}[2Jgone"]);
+    assert_eq!(status, 1);
+    assert!(err.starts_with("mapalicious: error: ?[2Jgone: "), "{err:?}");
+    let curved = fixture("netcdf/unsupported-curvilinear.nc");
+    let (status, _, err) = info(&dir, &[&curved, "--at", "time=0"]);
+    assert_eq!(status, 1);
+    assert!(err.contains("CDO:\ncdo remapbil"), "{err:?}");
 }

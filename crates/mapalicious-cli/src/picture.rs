@@ -7,6 +7,13 @@ use std::path::Path;
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
 
 use crate::Failure;
+use crate::kind::is_netcdf;
+
+#[cfg(feature = "netcdf")]
+const NETCDF: &str = "drawing NetCDF files is not supported yet; `mapalicious info` on it says \
+                      what it holds";
+#[cfg(not(feature = "netcdf"))]
+use crate::kind::WITHOUT as NETCDF;
 
 /// The most pixels read: room for a 21600 x 10800 world, the largest in common
 /// use.
@@ -70,8 +77,24 @@ fn format(data: &[u8]) -> Result<ImageFormat, String> {
     }
     match image::guess_format(data) {
         Ok(found @ (ImageFormat::Png | ImageFormat::Jpeg)) => Ok(found),
+        _ if is_netcdf(data) => Err(NETCDF.to_owned()),
         _ => Err("not a PNG or JPEG image; convert it to one of those".to_owned()),
     }
+}
+
+/// The size of a PNG or JPEG, from its header.
+pub(crate) fn size(path: &Path) -> Result<(ImageFormat, u32, u32), Failure> {
+    let fail = |why: String| Failure::Failed(format!("{}: {why}", path.display()));
+    let reader = ImageReader::open(path)
+        .and_then(ImageReader::with_guessed_format)
+        .map_err(|e| fail(cannot(e)))?;
+    let format = reader
+        .format()
+        .ok_or_else(|| fail("cannot tell what the image is".to_owned()))?;
+    let (width, height) = reader
+        .into_dimensions()
+        .map_err(|e| fail(format!("the image is damaged or unsupported: {e}")))?;
+    Ok((format, width, height))
 }
 
 /// Decodes the bytes of a PNG or JPEG.

@@ -5,6 +5,8 @@ use std::path::PathBuf;
 use clap::{Args, Parser, Subcommand};
 use mapalicious::Orientation;
 
+use crate::selection::{self, Selection};
+
 #[derive(Debug, Parser)]
 #[command(name = "mapalicious", version)]
 /// Draw a world map from an equirectangular image.
@@ -16,6 +18,49 @@ pub(crate) struct Cli {
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
     Render(RenderArgs),
+    Info(InfoArgs),
+}
+
+/// Say what a file holds.
+///
+/// For a NetCDF file: its variables, which of them lie on a latitude-longitude
+/// grid and could be drawn, how the latitudes and longitudes were found, and
+/// what there is to choose. For a PNG or JPEG: its size, and whether it is
+/// twice as wide as tall, as an equirectangular picture is.
+#[derive(Debug, Args)]
+#[command(after_help = "Example:\n  mapalicious info world.nc --var temperature --at time=0")]
+pub(crate) struct InfoArgs {
+    /// A NetCDF, PNG or JPEG file, told apart by content
+    #[arg(value_name = "FILE")]
+    pub(crate) input: PathBuf,
+
+    /// Show the values of this NetCDF variable
+    #[arg(long, value_name = "NAME")]
+    pub(crate) var: Option<String>,
+
+    /// Take index INDEX, counting from 0, along dimension DIM of a NetCDF file.
+    /// May be repeated
+    #[arg(long, value_name = "DIM=INDEX", value_parser = selection::at)]
+    pub(crate) at: Vec<(String, u64)>,
+
+    /// The NetCDF variable holding the latitudes, if it is not found
+    #[arg(long, value_name = "NAME")]
+    pub(crate) lat_var: Option<String>,
+
+    /// The NetCDF variable holding the longitudes, if it is not found
+    #[arg(long, value_name = "NAME")]
+    pub(crate) lon_var: Option<String>,
+}
+
+impl InfoArgs {
+    pub(crate) fn selection(&self) -> Selection {
+        Selection {
+            var: self.var.clone(),
+            at: self.at.clone(),
+            lat_var: self.lat_var.clone(),
+            lon_var: self.lon_var.clone(),
+        }
+    }
 }
 
 /// Draw a map on the tetrahedral rectangle.

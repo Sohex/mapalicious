@@ -39,6 +39,13 @@ jobs:
         run: cargo test --locked -p mapalicious -p mapalicious-wasm
       - name: Test, all features
         run: cargo test --locked --workspace --all-features
+      # The command line's NetCDF support can be left out.
+      - name: Test, without NetCDF
+        run: cargo test --locked -p mapalicious-cli --no-default-features
+      - name: Clippy, without NetCDF
+        run: >-
+          cargo clippy --locked -p mapalicious-cli --no-default-features
+          --all-targets -- -D warnings
       - name: WebAssembly build
         run: >-
           cargo build --locked --release --target wasm32-unknown-unknown

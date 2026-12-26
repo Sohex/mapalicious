@@ -428,11 +428,11 @@ describes its axes, units, missing values and packing.
 
 Finding things:
 
-- [ ] `mapalicious info world.nc` lists the variables with their sizes, units and
+- [x] `mapalicious info world.nc` lists the variables with their sizes, units and
       descriptions, says which can be drawn, and suggests the options to use.
-- [ ] `--var NAME` picks the variable and `--at time=3` a slice of any extra
+- [ ] (on `info`; `render` to come) `--var NAME` picks the variable and `--at time=3` a slice of any extra
       dimension. If a choice is needed and missing, list the options and stop.
-- [ ] Find the axes from CF metadata, then by common names (`lat`, `latitude`, `y`
+- [x] Find the axes from CF metadata, then by common names (`lat`, `latitude`, `y`
       and so on). Some of the reference files give their latitudes no units.
       `--lat-var` and `--lon-var` override both.
 - [ ] `--input-config world.toml` saves these choices, so a set of files made the same
@@ -444,9 +444,9 @@ Reading correctly:
       order, and uneven (Gaussian) spacing. The reference files alone include two
       starting longitudes and uneven latitudes. Treating a grid as a plain image
       shifts or bends the map.
-- [ ] Accept latitude and longitude in either dimension order.
-- [ ] Apply `scale_factor`, `add_offset`, `_FillValue` and `missing_value`. Show
-      missing values as background, not as zero.
+- [x] Accept latitude and longitude in either dimension order.
+- [x] Apply `scale_factor`, `add_offset`, `_FillValue` and `missing_value`.
+- [ ] Show missing values as background, not as zero.
 - [ ] A grid that doesn't cover the whole globe still draws, with the rest as
       background. The solver warns about it.
 

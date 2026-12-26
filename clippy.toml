@@ -1,0 +1,2 @@
+# A format's name, not code.
+doc-valid-idents = ["NetCDF", ".."]
