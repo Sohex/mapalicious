@@ -364,14 +364,16 @@ Do this before writing any Rust. It is the only thing that proves the port right
 
 ### Phase 1: Geometry of the tetrahedral rectangle
 
-- [ ] The `Projection` trait, with `TetraRect` as its first implementation.
-- [ ] Lattice cell lookup. The Python develops a table of cells (`_build_table`), but
+- [x] The `Projection` trait, with `TetraRect` as its first implementation.
+- [x] Lattice cell lookup. The Python develops a table of cells (`_build_table`), but
       none is needed: the parity of a lattice point's two coordinates says which
       tetrahedron vertex it is. A test develops the lattice by walking across shared
       edges and confirms the rule, and the fixture table agrees.
-- [ ] Sub-triangle lookup and interpolation (`_subdivided_to_sphere`), including
-      the step back for points exactly on a grid vertex.
-- [ ] Quaternion to matrix; vector to and from longitude and latitude.
+- [x] Sub-triangle lookup and interpolation. The subdivided faces form one finer
+      lattice that repeats every two faces, so a single 32x32 table of sphere points,
+      wrapped, serves the whole plane. It has no special case at grid vertices, and in
+      the shader it can be a repeating texture.
+- [x] Quaternion to matrix; vector to and from longitude and latitude.
 
 **Done when**
 
