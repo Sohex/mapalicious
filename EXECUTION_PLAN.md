@@ -402,6 +402,17 @@ Do this before writing any Rust. It is the only thing that proves the port right
 - [x] After parity passes, add proper filtering for small outputs. The Python
       takes only 2x2 samples per pixel, so a thumbnail of a large map will alias.
 
+- [ ] Smooth the tetrahedral rectangle itself, **before Phase 4**. The Python stretches
+      each small triangle separately, so every line on the globe, coastlines included,
+      bends where it crosses a triangle's side: by up to 42 degrees even away from the
+      four vertices. Averaging the map over a small disc that shrinks towards the four
+      vertices, then tabulating it more finely (128 to a side rather than 16), removes
+      the visible kinks. A trial moved mean anisotropy from 1.301 to 1.279 and the
+      grossly mis-scaled share from 6.0% to 6.6%. Do it in the reference Python too,
+      give the mesh a new name in the orientation file, and regenerate every fixture
+      that depends on it. The published map then no longer matches point for point.
+- [ ] Thinner graticule lines on small maps, where a fixed width looks heavy.
+
 NetCDF input, wherever the CLI takes an image. Files vary a lot, so the rule is:
 **read what the file says about itself, let the user override any of it, and never
 guess silently.** Most tools follow the CF conventions, which define how a file
