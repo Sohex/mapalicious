@@ -1,0 +1,694 @@
+# Execution plan: Rust + WebAssembly port
+
+Turn the map code from the Vesper project into a standalone tool: give it an
+equirectangular image of any world, and it works out where the land is, finds the
+orientation that keeps land off the cuts and out of the distortion, then draws the
+map. It ships as a Rust
+library, a command-line tool, and a web page where you can drag the globe around
+inside the projection.
+
+**Source of the port:** Vesper `maps/projections.py` (last changed in `870d9b9d`)
+and `maps/render_projections.py` (last changed in `a3a1ea85`). Function names
+below refer to those files.
+
+## Scope
+
+**v1**
+
+- All seven projections. The tetrahedral rectangle is built first, end to end, and
+  the other six follow once it works (Phase 7).
+- Input is a plain equirectangular image. Land and sea are detected from it, and
+  the user can correct the result or supply a mask.
+- The CLI also reads **NetCDF** (`.nc`) files on a latitude-longitude grid, for
+  both the picture and the land mask. It must work with other people's files, not
+  only Vesper's, so nothing about a file's names or layout is assumed. The web app
+  takes images only.
+- CLI for full-resolution output, web app for interactive use. Both read and
+  write the same orientation file.
+- Vesper and Earth as built-in demo worlds.
+
+**Optional, after v1:** SVG export, and a Rust port of the face-mesh optimiser.
+
+**Deferred:** `.nc` files stored per mesh region (see Deferred, near the end).
+
+**Not being ported:** `build_basemap.py`, `frames.py`, `snapshot.py`. They are
+Vesper's data pipeline and bookkeeping.
+
+## Reference data
+
+Everything the port is checked against is in `refs/exoplasim-T42/`. It is about
+4.8 GB and git-ignored, so it exists only on the machine it was copied to.
+
+| Path | What it is |
+|---|---|
+| `basemap/basemap_equirectangular.png` | **The main input**: Vesper unprojected, 5760x2880, no grid lines |
+| `basemap/land_equirectangular.png` | Its true land mask, same size |
+| `basemap/vesper_authagraph.png` | The published map, 4000x2309: what the port should reproduce |
+| `basemap/provenance.json` | The published map's orientation and scores |
+| `planet.nc`, `climatology/`, `vegetation/`, `hydrography/` | NetCDF test files in several layouts |
+| `raw/`, `manifest.json`, `config/` | The original mesh and settings, needed only to rebuild the base map |
+
+The base map was rebuilt with the original script from inputs matching the
+published map's recorded hashes. Reprojecting it with the Python gives the
+published map back: 0.004% of pixels differ, each by a single level.
+
+CI has no access to `refs/`, so Phase 0 distils it into small files under
+`fixtures/`, which are committed. Tests that need `refs/` skip when it is missing.
+
+## Design decisions
+
+The first three were checked numerically against the Python before writing this.
+
+### 1. Orientation is a rotation applied last
+
+The Python rebuilds the face vertices for each orientation. It doesn't have to:
+projecting with the tetrahedron at rest and then rotating the result gives the
+same answer (maximum difference 2e-14 over 400,000 points).
+
+So there is one fixed function, `plane point -> unit vector`, and an orientation
+is just a 3x3 matrix. Dragging the map changes one shader uniform, and the solver
+only ever rotates a fixed set of sample points.
+
+The other projections fit the same shape. The central meridian of Winkel tripel,
+Equal Earth and the Lambert plates is a rotation about the polar axis, and so is
+the butterfly's vertex longitude and choice of join. The Dymaxion is the one
+exception: its **net** is chosen per world as well, so it needs that stored next to
+the rotation.
+
+### 2. The projection data is tiny, so it is compiled in
+
+The shipped face mesh (`n = 16`, `area_weight = 0.5`) is 153 vertices with 3
+weights each, and symmetry reduces those to 30 distinct groups. The rectangle
+touches at most 6 lattice cells (two triangles each). Embed both as constants: no
+cache file, no first-run optimisation (about 12 s in Python).
+
+### 3. 32-bit floats are enough for the shader
+
+The complete inverse in `f32` is off by at most 5.4e-7 radians. One pixel of an
+8192-wide source image is 7.7e-4 radians. The CPU code uses `f64` anyway; the
+shader can use `highp float` without tricks.
+
+### 4. The browser draws with WebGL2, not WebAssembly
+
+The inverse projection is independent per pixel, which is what a fragment shader
+is for. WebAssembly runs land detection and the solver, and is loaded only when
+someone asks to solve. The viewer must work without it.
+
+WebGL2 rather than WebGPU because it is more widely available and this needs
+nothing beyond a fragment shader. No `wgpu`: it would dwarf the rest of the
+download.
+
+The cost is a second implementation of the inverse, in GLSL. The parity test in
+Phase 5 exists to keep the two honest.
+
+### 5. Browser parallelism uses separate workers, not shared memory
+
+Solver trials are independent. Start several Web Workers, each with its own wasm
+instance and copy of the mask, and give each a range of trials. This avoids
+`SharedArrayBuffer`, so the page needs no cross-origin isolation headers and can
+be hosted as plain static files.
+
+### 6. Match the Python's quality, not its random numbers
+
+Reproducing NumPy's generator is not worth it. The geometry must match the Python
+closely; the solver must find orientations at least as good. Each refinement
+chain gets its own random stream derived from `(seed, chain index)`, so the
+answer does not depend on how many threads ran.
+
+That guarantee holds per target. Native and wasm may differ in the last bits of
+`sin`/`cos`, so compare those two by score, not by exact quaternion.
+
+### 7. Land detection proposes, the user confirms
+
+The solver only needs to know land from sea, but a plain image doesn't say. A
+quick test on the unprojected Vesper map, against its true land mask and weighted by
+real area, shows what to expect:
+
+| Rule | Area correct | Land missed | Sea called land |
+|---|---|---|---|
+| Blue is sea | 94.4% | 0.8% | 9.2% |
+| Blue or pale bluish is sea, then remove specks | 97.6% | 2.6% | 2.2% |
+
+Most of the first rule's error is **sea ice**, and it can't be fully solved by
+colour: 7% of the pale bluish area really is land. The thresholds were also tuned by
+hand on this one map, so treat 97.6% as encouraging and not as a general result.
+
+So detection always produces an overlay, a confidence and an easy way to fix it,
+and never silently feeds a poor mask to the solver. An exact mask isn't needed:
+what counts is whether the solver still picks a good orientation.
+
+### 8. The name
+
+Don't call it AuthaGraph in the crate, CLI or UI. It is not Narukawa's
+projection, whose subdivision is unpublished. Use "tetrahedral rectangle" and
+credit AuthaGraph as the inspiration, as the Python docs already do.
+
+## Layout
+
+```
+Cargo.toml                 workspace
+crates/
+  mapalicious/             library: geometry, land detection, solver,
+                           renderer. No file I/O
+  mapalicious-cli/         the `mapalicious` binary
+  mapalicious-wasm/        thin wasm-bindgen wrapper: detection and solver
+web/                       static HTML, JS and GLSL. No framework or bundler
+fixtures/                  reference data produced by the Python
+tools/reference/           the original Python, trimmed, plus the fixture script
+scripts/                   mutation testing helpers (see Testing)
+.cargo/mutants.toml        mutation testing config
+```
+
+Dependencies, kept short on purpose:
+
+| Crate | Where | For |
+|---|---|---|
+| `rayon` | library, optional feature | native threads; off for wasm |
+| `rand_xoshiro` | library | seeded random streams |
+| `image` | CLI only | PNG and JPEG |
+| `netcdf-reader` | CLI only, `netcdf` feature, on by default | NetCDF 3 and 4 |
+| `clap`, `serde`, `serde_json` | CLI only | arguments, orientation file |
+| `wasm-bindgen` | wasm crate only | JS bindings; no `web-sys` |
+| `proptest`, `assert_cmd` | tests only | property tests, running the CLI |
+
+`netcdf-reader` is pure Rust, so release binaries need no C libraries. It was tried
+on seven variables from four files in `refs/`, classic and NetCDF-4, and matched
+Python's `netCDF4` on every one. If it falls short later, the `netcdf` crate wraps
+the official C library.
+
+The library never sees a file format. The CLI turns any input into plain arrays
+first.
+
+### Core API
+
+```rust
+pub struct Orientation(/* unit quaternion, w x y z */);
+
+pub trait Projection: Sync {
+    fn extent(&self) -> Extent;
+    /// Plane point to unit vector in the rest position. None if off the map.
+    fn inverse(&self, x: f64, y: f64) -> Option<[f64; 3]>;
+}
+pub struct TetraRect { /* mesh constants */ } // the first implementation
+
+pub struct LandMask { /* bit-packed, equirectangular */ }
+
+pub struct Detection {
+    pub mask: LandMask,
+    pub confidence: f64,
+    pub groups: Vec<ColourGroup>, // so a UI can flip one between land and sea
+}
+pub fn detect_land(image: &Image, options: &DetectOptions) -> Detection;
+
+pub struct Score { pub cut: f64, pub shape_excess: f64, pub misscaled: f64 }
+
+pub struct Solver<'a> { /* mask, precomputed samples, options */ }
+impl Solver<'_> {
+    pub fn score(&self, q: Orientation) -> Score;
+    /// Random trials in a range: this is what gets split across workers.
+    pub fn search(&self, trials: Range<u32>, keep: usize) -> Vec<Candidate>;
+    pub fn refine(&self, start: Candidate, chain: u32) -> Candidate;
+    pub fn choose(&self, refined: &[Candidate]) -> Candidate;
+}
+```
+
+### Conventions to preserve
+
+- Unit vectors are `(cos lat · sin lon, sin lat, cos lat · cos lon)`: **y is
+  north**.
+- Quaternions are `(w, x, y, z)`.
+- Input images have north at the top and run from longitude -180 to 180. Offer
+  `--center-lon` for images centred elsewhere.
+- Plane coordinates have y pointing up. The tetrahedral rectangle is `0..sqrt(3)`
+  by `0..1`.
+
+### Orientation file
+
+```json
+{ "version": 1, "projection": "tetra-rect", "mesh": "n16-w0.5",
+  "quaternion": [1.0, 0.0, 0.0, 0.0],
+  "score": { "cut": 0.0, "shape_excess": 0.0, "misscaled": 0.0 } }
+```
+
+`score` depends on the projection. The Dymaxion adds a `net` field holding the
+unfolding tree and page rotation.
+
+The web app also puts the quaternion in the URL hash, so a view can be linked to.
+
+## Testing
+
+Tests are part of each phase, not a later clean-up. **A phase is not done until its
+new code has tests and its mutation run is clean.**
+
+### Kinds of test
+
+| Kind | Covers |
+|---|---|
+| **Reference** | Geometry, scoring and rendering against `fixtures/` |
+| **Property** (`proptest`) | Rules that hold for any input, listed below |
+| **Unit** | Edge cases and errors: poles, antimeridian, points on cell edges, empty or full masks, corrupt files |
+| **Command line** (`assert_cmd`) | Exit codes, messages, and files written |
+| **Shader parity** | GLSL against Rust, in a headless browser |
+| **Local only** | Full-size Vesper, using `refs/`; skipped when it is missing |
+
+Properties worth testing:
+
+- every projected point is a unit vector, and every point in the rectangle maps
+  somewhere;
+- crossing a cell or sub-triangle edge never causes a jump;
+- rotating by an orientation and then its inverse gives back the start;
+- turning the world and the orientation together leaves the solver's score
+  unchanged, within the mask's resolution;
+- shifting an image's starting longitude, or flipping a grid's latitude order,
+  gives the same map;
+- results don't depend on thread count or row-band size;
+- no input file, however damaged, causes a panic.
+
+Rules for writing them:
+
+- **Check against something independent.** The expected values come from the Python,
+  a closed formula or a known fact, never from the Rust being tested.
+- **See it fail first.** Break the code and confirm the test notices.
+- **Keep tolerances as tight as the maths allows.** A loose tolerance is how a wrong
+  sign or a dropped term survives.
+
+### Mutation testing
+
+`cargo-mutants` makes small breakages in the code and reports any that no test
+catches. It suits this project, which is mostly arithmetic where a wrong sign can
+still give a believable map. It shows that tests notice changes; it can't show that
+the original formula was right. That is what the reference tests are for.
+
+The tooling follows the setup in `musefs`:
+
+| File | From musefs | Purpose |
+|---|---|---|
+| `scripts/mutants.sh` | adapt | Run a whole crate: `scripts/mutants.sh mapalicious`. Keep `MUTANTS_LIST`, `MUTANTS_CANARY`, `MUTANTS_SHARD` and `MUTANTS_TMP`, and the check that scratch space is outside the repo |
+| `scripts/mutants-diff.sh` | new | One command for the usual case, mutating only the lines a branch changed. Fails if the diff is unexpectedly empty, since an empty diff passes silently |
+| `scripts/check_mutant_anchors.py` and its tests | copy | Checks that every exclusion still matches exactly what it was written for, with `--fix` |
+| `.cargo/mutants.toml` | same style | Every exclusion has a comment explaining it, and a `# guard:` tag where needed |
+| `.github/workflows/mutants.yml` | adapt | On pull requests, changed lines only, about 50 mutants per shard. Weekly, everything |
+| `.githooks/pre-commit` | adapt | Runs the exclusion check when relevant files are staged |
+
+Settings specific to this project:
+
+- [ ] **Set `gitignore = true` in `.cargo/mutants.toml`.** `cargo-mutants` copies the
+      source tree for its builds and, by default, includes ignored folders. That
+      would copy all of `refs/`, 4.8 GB. Checked with version 27.1.0: the setting
+      stops it.
+- [ ] Add a `mutants` build profile with optimisation on, and select it with
+      `profile = "mutants"`. The numeric tests are slow without it.
+- [ ] Keep the default test run fast: small images and a few hundred solver trials.
+      Mark the long quality runs `#[ignore]`, and run them in CI separately.
+- [ ] In scope: `mapalicious`, and the CLI's NetCDF, colour and argument-handling
+      code. Out of scope: `main.rs`, the wasm wrapper and constant tables, which the
+      reference tests cover as a whole.
+- [ ] Some mutants can't be caught, such as `<` becoming `<=` where the two sides of
+      an edge agree. Exclude those one by one with a reason. Never loosen the gate or
+      exclude a whole file to get past them.
+- [ ] Some mutants will loop forever or eat memory. Cap memory on full local runs, as
+      the `musefs` notes describe.
+
+`cargo-mutants` can't see the GLSL or JavaScript. For the shader, keep a short list
+of deliberate breakages (a flipped sign, a swapped index, a missing clamp) and a
+script that confirms the parity test catches each one.
+
+**The gate:** no surviving mutants in changed lines on a pull request, and none in the
+in-scope code at release.
+
+## Phases
+
+Each phase ends with something that runs. Phases 3 (land detection) and 5 (viewer)
+can be built alongside the solver, since the solver can be tested with known masks.
+
+Every "Done when" below also includes the gate from Testing: new code has tests, and
+no mutants survive in it.
+
+### Phase 0: Reference data
+
+Do this before writing any Rust. It is the only thing that proves the port right.
+
+- [ ] Copy the needed Python into `tools/reference/`, without the `frames`
+      dependency.
+- [ ] Write a script that produces, with a fixed seed:
+  - the 153x3 face weights, as `f64`;
+  - 10,000 plane points and their unit vectors, including points on cell edges,
+    sub-triangle edges, the border, and near the four pinch points;
+  - the solver's border and interior sample points with their weights, and
+    `metrics()` for 100 orientations on a test mask;
+  - the solver's final result and score on each test mask;
+  - 1000-wide renders of a synthetic test image, with and without graticule.
+- [ ] Do the same points-and-vectors fixtures, renders and chosen orientations for
+      the other six projections now, while the Python is at hand.
+- [ ] Collect test worlds, each with a **true land mask**:
+  - Vesper, from `refs/exoplasim-T42/basemap/`;
+  - Earth, as satellite imagery (NASA Blue Marble) and as Natural Earth's shaded
+    map, both public domain, with Natural Earth's land polygons;
+  - synthetic worlds in styles that will be hard to detect: flat political
+    colours, sepia parchment, a greyscale height map, a map with labels and grid
+    lines.
+- [x] Get Vesper as an equirectangular image, with its true land mask. Both are in
+      `refs/exoplasim-T42/basemap/`.
+- [ ] Commit reduced-size copies of those two for tests and the web demo.
+- [ ] Commit a few small `.nc` files covering the layouts listed in Phase 2. Include
+      some **not made by Vesper**, cut down from public datasets with licences that
+      allow it, such as a reanalysis land-sea mask and a global elevation grid.
+- [ ] Set up the workspace, plus CI running `fmt`, `clippy`, tests and a wasm
+      build. The `wasm32-unknown-unknown` target needs installing first:
+      `rustup target add wasm32-unknown-unknown`.
+- [ ] Bring in the mutation testing scripts, config, workflow and hook described
+      under Testing, so Phase 1 starts with them working.
+
+**Done when** one command regenerates the fixtures identically, and
+`scripts/mutants-diff.sh` runs on a trivial change without copying `refs/`.
+
+### Phase 1: Geometry of the tetrahedral rectangle
+
+- [ ] The `Projection` trait, with `TetraRect` as its first implementation.
+- [ ] Lattice cell lookup (`_cell`) using a constant table (6 cells, 2 triangles
+      each). A test rebuilds the table by walking the lattice, as `_build_table`
+      does.
+- [ ] Sub-triangle lookup and interpolation (`_subdivided_to_sphere`), including
+      the step back for points exactly on a grid vertex.
+- [ ] Quaternion to matrix; vector to and from longitude and latitude.
+
+**Done when**
+
+- every tetrahedral fixture point matches to 1e-9. Compare **vectors**, not longitudes, which
+  are meaningless at the poles and jump at the antimeridian;
+- a property test finds no jump across interior cell or sub-triangle edges;
+- uniform points in the rectangle cover the sphere exactly once.
+
+### Phase 2: Renderer and CLI
+
+- [ ] Bilinear sampling with longitude wrap (`BaseMap.sample`), 2x supersampling,
+      graticule and outline.
+- [ ] Render in small row bands across threads, holding only the source image,
+      the output and one band per thread. Each band needs one extra row at each
+      end for the graticule's derivatives, as in the Python.
+- [ ] `mapalicious render world.png --orientation o.json --width 4000 -o map.png`
+- [ ] After parity passes, add proper filtering for small outputs. The Python
+      takes only 2x2 samples per pixel, so a thumbnail of a large map will alias.
+
+NetCDF input, wherever the CLI takes an image. Files vary a lot, so the rule is:
+**read what the file says about itself, let the user override any of it, and never
+guess silently.** Most tools follow the CF conventions, which define how a file
+describes its axes, units, missing values and packing.
+
+Finding things:
+
+- [ ] `mapalicious info world.nc` lists the variables with their sizes, units and
+      descriptions, says which can be drawn, and suggests the options to use.
+- [ ] `--var NAME` picks the variable and `--at time=3` a slice of any extra
+      dimension. If a choice is needed and missing, list the options and stop.
+- [ ] Find the axes from CF metadata, then by common names (`lat`, `latitude`, `y`
+      and so on). Some of the reference files give their latitudes no units.
+      `--lat-var` and `--lon-var` override both.
+- [ ] `--input-config world.toml` saves these choices, so a set of files made the same
+      way needs setting up once.
+
+Reading correctly:
+
+- [ ] Use the real coordinates: longitudes starting anywhere, latitudes in either
+      order, and uneven (Gaussian) spacing. The reference files alone include two
+      starting longitudes and uneven latitudes. Treating a grid as a plain image
+      shifts or bends the map.
+- [ ] Accept latitude and longitude in either dimension order.
+- [ ] Apply `scale_factor`, `add_offset`, `_FillValue` and `missing_value`. Show
+      missing values as background, not as zero.
+- [ ] A grid that doesn't cover the whole globe still draws, with the rest as
+      background. The solver warns about it.
+
+Drawing:
+
+- [ ] `--colormap NAME` and `--range MIN,MAX` turn numbers into colour. Blend
+      between cells for continuous data and never for categories, where halfway
+      between class 1 and class 3 is not class 2.
+
+Not supported in v1, but **recognised and explained** instead of drawn wrongly:
+curved grids with two-dimensional latitudes and longitudes, rotated poles, and
+per-region mesh files. The message should suggest regridding first, with a tool such
+as CDO.
+
+**Done when**
+
+- the output matches the Python fixtures to within 2 levels per channel anywhere
+  and 0.1 on average;
+- the full-size Vesper base map, with the orientation in `provenance.json`,
+  reproduces `vesper_authagraph.png` to the same tolerance (local only);
+- the same field saved in every supported layout draws the same map;
+- the files not made by Vesper draw correctly, and each unsupported kind gives its
+  own clear message.
+
+### Phase 3: Land and sea detection
+
+Where the mask comes from, in order:
+
+1. a mask, if given, as an image or as a NetCDF variable (below);
+2. transparency, if the image has a meaningful alpha channel;
+3. `--sea-level N`, for greyscale height maps;
+4. `--sea-color`, if the user names one;
+5. automatic detection.
+
+For NetCDF, **which variable means land, and which of its values, are both
+configurable**. The mask can come from the same file as the picture or another one.
+
+- [ ] `--land-file`, `--land-var NAME` and `--land-when TEST`, where the test is a
+      comparison or a list. These cover the usual ways files store it:
+
+  | File stores | Options |
+  |---|---|
+  | Classes, as Vesper does | `--land-var surface_class --land-when "== 1"` |
+  | Several land classes | `--land-var cover --land-when "in 1,2,5"` |
+  | Land fraction, 0 to 1 | `--land-var lsm --land-when ">= 0.5"` |
+  | Elevation | `--land-var z --land-when "> 0"` |
+  | An ocean mask | `--land-var ocean --land-when "== 0"` |
+
+- [ ] The same keys work in `--input-config`.
+- [ ] With no `--land-var`, use a variable only if its CF `standard_name` says it is
+      land (`land_binary_mask` or `land_area_fraction`) and there is just one. Print
+      which was used. Otherwise list likely candidates and stop.
+- [ ] Never choose on an ordinary name alone. `planet.nc` has a variable called
+      `land_mask` whose own description says it is not the land mask, and that
+      `surface_class` is.
+- [ ] Always print the resulting land fraction, and warn if it is near 0% or 100%,
+      which usually means the test is backwards or wrong.
+
+Automatic detection:
+
+- [ ] Shrink to about 2048 wide and convert to Oklab, where distance roughly
+      matches perceived colour difference.
+- [ ] Group the colours into about 10 clusters, weighting pixels by their true
+      area so the stretched polar rows don't dominate. Fixed seed.
+- [ ] Label each cluster as sea, land or **unsure** from its hue, how smooth it is
+      and how much of the globe it covers in one piece. Blue is strong evidence but
+      not required, or parchment maps would always fail.
+- [ ] Settle unsure areas region by region, not colour by colour, using what they
+      border. This is where sea ice and polar land get separated.
+- [ ] Clean up: remove thin lines and labels, then specks below a minimum area.
+      Regions must join across the antimeridian and at the poles.
+- [ ] Count enclosed water below a size limit as land, since tearing a map through
+      a lake is as bad as tearing it through the shore. The Python also treats lakes
+      as land.
+- [ ] Confidence, from how cleanly the clusters separate and how much was unsure.
+- [ ] `mapalicious mask world.png -o land.png --preview overlay.png`
+- [ ] `solve` detects automatically when given no mask, and prints the land
+      fraction and confidence. Below a confidence limit it stops, writes the
+      overlay, and explains the options above.
+
+**Done when**
+
+- at least 97% of the globe's area is correct on Vesper and both Earth images;
+- on every test world, detection is either at least 95% correct or reports low
+  confidence. Confidently wrong is the one unacceptable result;
+- once Phase 4 exists: solving with the detected mask, then scoring with the
+  **true** one, lands in the same limit tier as solving with the true mask, with
+  `shape_excess` no more than 0.02 worse.
+
+### Phase 4: Solver
+
+- [ ] Distortion field and sample points (`distortion_fields`). These don't depend
+      on orientation, so compute them once.
+- [ ] `score`, then random search (40,000 trials), then refinement of the best 32
+      (500 steps each), then selection.
+- [ ] Keep the selection rule as it is: choose the best shape among results that
+      meet the cut and mis-scaling limits, loosening the limits in two steps if
+      nothing qualifies. This matters in practice: the shipped Vesper map has
+      4.2% mis-scaled land, over the first limit of 3%, so it came from the
+      fallback.
+- [ ] Threads via `rayon`.
+- [ ] `mapalicious solve world.png -o orientation.json`, with `--mask` optional.
+      Takes `.nc` files too.
+- [ ] Handle masks that are empty or all land. The Python divides by total land.
+
+Then optimise, measuring each change:
+
+- [ ] **Look land up directly from the vector.** About half the Python solver's
+      time is the land lookup, and more goes on `atan2` and `asin` just to feed
+      it. Resampling the mask onto a cube map removes both.
+- [ ] **Score in stages.** Reject bad trials on a few hundred samples before using
+      all 8,600. Only keep this if the final scores don't suffer.
+
+**Done when**
+
+- `score` matches the 100 fixture orientations to 1e-3 using the fixture samples
+  (points on a pixel boundary may round differently);
+- across 10 seeds on each test world, the median result is at least as good as
+  the Python's, in the same limit tier;
+- 1 thread and 32 threads give identical results.
+
+### Phase 5: Web viewer
+
+No WebAssembly yet.
+
+- [ ] GLSL inverse: mesh in a small texture, orientation as a `mat3` uniform.
+- [ ] Load an image by drop or file picker, decoded by the browser. Downscale if
+      it exceeds the GPU's texture limit, and say so.
+- [ ] Drag to rotate so the grabbed point follows the cursor; wheel or pinch to
+      zoom; touch and keyboard support.
+- [ ] Graticule in the shader, using the same distance-over-gradient method.
+- [ ] Choose the texture detail level from the change in the **unit vector**.
+      Automatic derivatives of longitude blow up at the antimeridian and draw a
+      visible seam.
+- [ ] Redraw only when something changes, so an idle page uses no power.
+
+**Done when**
+
+- a headless browser test renders the tetrahedral fixture points' vectors to a float texture,
+  or encoded in RGBA8 where float targets are missing, and they match the Rust to
+  1e-5 (or to the encoding's precision);
+- the parity test catches every breakage on the shader list;
+- dragging holds 60 fps at 1920x1080 on integrated graphics.
+
+### Phase 6: Detection and solver in the browser
+
+- [ ] Wasm wrapper exposing `detect_land`, `search`, `refine`, `choose` and progress.
+- [ ] A pool of workers sized from `navigator.hardwareConcurrency`, with a
+      progress bar and cancel. Animate the map to the answer.
+- [ ] Detect land when an image is loaded for solving, and show it as an overlay
+      before anything else happens. To fix it: click a colour group to flip it,
+      click a single region to flip only that, or upload a mask. Region flips are
+      what sort out ice.
+- [ ] PNG export, drawn in tiles. Very large output is the CLI's job, so also
+      offer the orientation file for download.
+
+**Done when** someone can drop in an Earth map, check the detected land, solve,
+and export a map without reading instructions.
+
+### Phase 7: The other six projections
+
+All of these go through the library, CLI and web app.
+
+- [ ] **Equal Earth and both Lambert plates.** Short formulas; port directly.
+- [ ] **Winkel tripel.** The Python solves it with 40 Newton steps and finite
+      differences of 1e-6, which is below what 32-bit floats can resolve. Use an
+      exact derivative in both Rust and GLSL.
+- [ ] **Butterfly and Dymaxion**, sharing one flat-net implementation
+      (`PolyhedralNet`): at most 20 triangles, passed to the shader as uniforms.
+- [ ] Their orientation searches:
+  - central meridian and hemisphere meridian, one-degree sweeps;
+  - butterfly vertex longitude and join, scored on its cut meridians;
+  - Dymaxion attitude (1,500 trials), then `choose_net`, which derives a net to
+    suit the world, rejecting nets that overlap themselves.
+- [ ] Areas outside the map: background colour, or transparent for PNG.
+- [ ] `--projection NAME`, `--all`, and a picker in the web app. Dragging works in
+      every projection. Load each projection's shader on demand to keep the first
+      download small.
+
+**Done when**
+
+- each projection passes the same vector and render checks as the first one, in
+  Rust and in the shader. For Winkel tripel, set the shader's tolerance from
+  measured 32-bit error;
+- each sweep picks the same answer as the Python given the same mask, or one that
+  scores equally well;
+- the Dymaxion scores at least as well as the Python's, as a median over 10 seeds.
+
+### Phase 8: Release v1
+
+- [ ] README leading with a picture and the web link. Move over the Python
+      README's explanation of the projection and its limits; it is good and
+      should not be lost.
+- [ ] Demo page with Vesper and Earth ready to load.
+- [ ] A full mutation run over everything in scope, with no survivors.
+- [ ] A short guide to using your own `.nc` files, with worked examples.
+- [ ] Rustdoc on the public API, `--help` with examples, a changelog.
+- [ ] Publish the library and CLI to crates.io, binaries for Linux, macOS and
+      Windows, and the web app to static hosting.
+
+## Targets
+
+Python figures are single runs on a 32-thread machine with Vesper data. The Rust
+column is a goal, not a prediction.
+
+| | Python | Goal |
+|---|---|---|
+| Render, 4000 wide | 31 s | under 2 s |
+| Peak memory for that render | about 17 GB | under 1 GB |
+| Solve, native | 28 s (machine was busy) | under 3 s |
+| Solve, browser, on a typical laptop | n/a | under 15 s |
+| Detect land, browser | n/a | under 1 s |
+| Viewer with one projection (HTML, JS, GLSL; brotli) | n/a | 14.5 KB |
+| Detection and solver wasm (brotli), on demand | n/a | 60 KB |
+
+CI should fail if either download size is exceeded. Before optimising, re-time
+the Python solver on an idle machine.
+
+## Risks
+
+| Risk | Response |
+|---|---|
+| The shader and Rust drift apart | Parity test in CI from Phase 5 onward |
+| Detection is confidently wrong on an unusual style | Varied test worlds, a visible overlay, and a stop at low confidence |
+| Detection thresholds overfit to Vesper | Tune on some test worlds and hold others back |
+| Visible seams from texture filtering | Derivatives from the unit vector; a test image with a high-contrast antimeridian |
+| Some GPUs lack float render targets or large textures | Encode results in RGBA8 for tests; downscale large inputs |
+| Solver is faster but settles for worse maps | Compare score distributions over seeds, not a single run |
+| Someone's `.nc` file is read wrongly without anyone noticing | Follow the file's own metadata, print what was chosen, refuse unsupported layouts, test on outside files |
+| Mutation runs get too slow to bother with | Fast default tests, changed lines only on pull requests, sharding |
+| Slow phones | Lower resolution while dragging, sharpen when it stops |
+
+## Decisions needed
+
+Work can start without these; the default applies unless changed.
+
+| Question | Default | Needed by |
+|---|---|---|
+| Licence | MIT or Apache-2.0, the usual Rust pairing | first public push |
+| Where the web app is hosted | Any static host; no special headers needed | Phase 8 |
+
+## Start here
+
+Phase 0, then Phase 1. If the 10,000 fixture points match, the hardest part to
+debug is done, and everything after it can be checked by looking at a map.
+
+## Deferred
+
+**Per-region `.nc` files**, such as `hydrography/surface_water.nc`, are not in v1. They
+hold one value per mesh region and no coordinates, so reading one means also loading
+the region positions from World Orogen's `raw/` files and finding the nearest region
+for every pixel.
+
+Until then, convert the data to a grid first. If this is picked up later, it belongs in
+the CLI as another way of producing a grid, and the library shouldn't need to change.
+
+## Optional extensions
+
+Neither is needed for v1, and nothing above depends on them.
+
+### SVG export
+
+Coastlines and graticule as compact paths that can be pasted into a web page.
+
+- [ ] Trace the projected land mask with marching squares, then simplify. Write
+      this rather than linking potrace, which is GPL.
+- [ ] Filled, outline and outline-with-graticule styles, using `currentColor`.
+- [ ] `--max-bytes N`: search detail levels for the best match to the coastline that
+      fits after brotli.
+
+For reference, hand-made versions for Vesper came to about 2 KB for recognisable
+coastlines after brotli, plus about 0.8 KB for the graticule.
+
+### Face-mesh optimiser in Rust
+
+Until then, `tools/reference/` can generate meshes for other `area_weight` values.

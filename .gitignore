@@ -1,0 +1,33 @@
+# Local reference data (several GB). See EXECUTION_PLAN.md.
+/refs/
+
+# Rust. Cargo.lock is committed on purpose: this workspace ships a binary.
+/target/
+**/*.rs.bk
+*.pdb
+*.profraw
+*.profdata
+/mutants.out*/
+
+# WebAssembly and web build output
+/web/pkg/
+/web/dist/
+/crates/*/pkg/
+*.wasm
+node_modules/
+*.log
+
+# Python reference tools
+.venv/
+__pycache__/
+*.py[cod]
+
+# Secrets, editors and OS files
+.env
+.env.*
+!.env.example
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
