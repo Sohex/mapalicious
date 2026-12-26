@@ -28,6 +28,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo test -p mapalicious -p mapalicious-wasm   # without rayon, which the CLI turns on; clippy likewise
 cargo test --release -p mapalicious --features rayon --test render -- --ignored   # full size, needs refs/
+cargo test --release -p mapalicious --features rayon --test large -- --ignored    # memory on a 21600-wide source
 cargo build --release --target wasm32-unknown-unknown -p mapalicious -p mapalicious-wasm
 ```
 

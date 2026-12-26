@@ -3,7 +3,9 @@
 use std::io::Write;
 use std::time::Instant;
 
-use mapalicious::{Image, Orientation, RenderError, RenderOptions, TetraRect, map_size, render};
+use mapalicious::{
+    Orientation, RenderError, RenderOptions, TetraRect, map_size, render_overwriting,
+};
 
 use crate::args::RenderArgs;
 use crate::orientation_file::OrientationFile;
@@ -18,21 +20,22 @@ pub(crate) fn run(args: &RenderArgs, log: &mut dyn Write) -> Result<(), Failure>
     map_size(&projection, &options).map_err(bad_options)?;
     let format = Format::of(&args.output)?;
     let orientation = match (&args.orientation, args.quaternion) {
-        (Some(path), _) => OrientationFile::read(path)?.orientation,
-        (None, Some(orientation)) => orientation,
-        (None, None) => {
-            note(
-                log,
-                "no --orientation or --quaternion, so the globe is in its rest position",
-            );
-            Orientation::IDENTITY
-        }
+        (Some(path), _) => Some(OrientationFile::read(path)?.orientation),
+        (None, orientation) => orientation,
     };
     let target = Target::new(&args.output, &args.input)?;
 
     let start = Instant::now();
     let mut picture = picture::read(&args.input)?;
     let name = args.input.display();
+    // Said only once nothing is left that could stop the drawing.
+    let orientation = orientation.unwrap_or_else(|| {
+        note(
+            log,
+            "no --orientation or --quaternion, so the globe is in its rest position",
+        );
+        Orientation::IDENTITY
+    });
     if picture.was_transparent {
         note(
             log,
@@ -54,9 +57,14 @@ pub(crate) fn run(args: &RenderArgs, log: &mut dyn Write) -> Result<(), Failure>
     let read = start.elapsed();
 
     let start = Instant::now();
-    let source = Image::new(width, height, &picture.rgb)
-        .map_err(|e| Failure::Failed(format!("{name}: {e}")))?;
-    let map = render(&source, &projection, orientation, &options).map_err(bad_options)?;
+    let map = render_overwriting(
+        (width, height),
+        &mut picture.rgb,
+        &projection,
+        orientation,
+        &options,
+    )
+    .map_err(|e| Failure::Failed(format!("{name}: {e}")))?;
     drop(picture);
     let drawn = start.elapsed();
 

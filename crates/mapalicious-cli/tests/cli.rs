@@ -203,6 +203,24 @@ fn without_an_orientation_the_globe_is_at_rest_and_that_is_said() {
     assert!(dir.picture("rest.png") != dir.picture("turned.png"));
 }
 
+/// The note about the orientation is for a map that is going to be drawn.
+#[test]
+fn the_rest_position_is_not_mentioned_beside_an_error() {
+    let dir = with_world("rest-errors");
+    dir.write("junk.png", "not a picture");
+    for args in [
+        &["render", "missing.png", "-o", "map.png"][..],
+        &["render", "junk.png", "-o", "map.png"],
+        &["render", "world.png", "-o", "map.tiff"],
+        &["render", "world.png", "-o", "nowhere/map.png"],
+        &["render", "world.png", "-o", "world.png"],
+    ] {
+        let (status, said) = dir.run(args);
+        assert_ne!(status, 0, "{args:?}: {said}");
+        assert!(!said.contains("rest position"), "{args:?}: {said}");
+    }
+}
+
 #[test]
 fn an_image_centred_elsewhere_gives_the_same_map() {
     let dir = Dir::new("centre");

@@ -33,8 +33,30 @@ impl Averaged {
     }
 }
 
-/// The samples along each side of a pixel for a `width` x `height` map, and the
-/// source averaged to suit them, if the source as it is will not do.
+/// How a source has to be averaged before it is sampled.
+#[derive(Clone, Copy)]
+pub(super) struct Filter {
+    /// The size of the picture it becomes: never larger than the source.
+    pub(super) size: (usize, usize),
+    /// The arc of the globe between neighbouring samples, in radians.
+    apart: f64,
+}
+
+impl Filter {
+    /// The source averaged into a picture of its own.
+    pub(super) fn average(self, source: &Image<'_>) -> Averaged {
+        average(source, self.size, self.apart)
+    }
+
+    /// The same written over the source itself, for a filter that keeps the
+    /// source's size.
+    pub(super) fn along_rows(self, data: &mut [u8]) {
+        along_rows(data, self.size, self.apart);
+    }
+}
+
+/// The samples along each side of a pixel for a `width` x `height` map of a
+/// source of this size, and how to average it if as it is will not do.
 #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
@@ -42,12 +64,11 @@ impl Averaged {
     reason = "small whole numbers"
 )]
 pub(super) fn choose(
-    source: &Image<'_>,
+    (columns, rows): (usize, usize),
     projection: &dyn Projection,
     width: usize,
     height: usize,
-) -> (usize, Option<Averaged>) {
-    let (columns, rows) = source.size();
+) -> (usize, Option<Filter>) {
     let finest = (std::f64::consts::TAU / columns as f64).min(std::f64::consts::PI / rows as f64);
     let arc = pixel_arc(projection, width, height);
     // Source pixels across an output pixel. A map too small to probe gives 0.
@@ -60,7 +81,7 @@ pub(super) fn choose(
     let shrink = shrink as usize;
     let size = (columns.div_ceil(shrink), rows.div_ceil(shrink));
     let apart = arc / supersample as f64;
-    (supersample, Some(average(source, size, apart)))
+    (supersample, Some(Filter { size, apart }))
 }
 
 /// The arc of the globe across one output pixel, in radians: the side of the
@@ -129,6 +150,49 @@ fn running(row: impl Iterator<Item = [f64; 3]>) -> Vec<[f64; 3]> {
     std::iter::once([0.0; 3]).chain(after).collect()
 }
 
+/// The pixels over which a row is averaged, in a picture of this size: `apart`
+/// radians of arc along its row, and at least the one pixel.
+#[allow(clippy::cast_precision_loss, reason = "pixel positions")]
+fn window(row: usize, (width, height): (usize, usize), apart: f64) -> f64 {
+    let lat = std::f64::consts::PI * (0.5 - (row as f64 + 0.5) / height as f64);
+    (apart * width as f64 / (std::f64::consts::TAU * lat.cos())).clamp(1.0, width as f64)
+}
+
+/// Writes a row of pixels, each the mean over `window` pixels about it of the
+/// row whose running sums these are.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    reason = "pixel positions, and means of bytes"
+)]
+fn smooth(sums: &[[f64; 3]], window: f64, out: &mut [u8]) {
+    for (col, pixel) in out.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+        let middle = col as f64 + 0.5;
+        let mean = mean_over(sums, middle - window / 2.0, middle + window / 2.0);
+        *pixel = mean.map(|v| v.round_ties_even() as u8);
+    }
+}
+
+/// Averages each row of a `size` picture along itself, in place.
+fn along_rows(data: &mut [u8], size: (usize, usize), apart: f64) {
+    let draw = |(row, out): (usize, &mut [u8])| {
+        let window = window(row, size, apart);
+        // Over one pixel the mean is the pixel.
+        if window <= 1.0 {
+            return;
+        }
+        let pixels = out.as_chunks::<3>().0;
+        let sums = running(pixels.iter().map(|p| p.map(f64::from)));
+        smooth(&sums, window, out);
+    };
+    let row_bytes = size.0 * 3;
+    #[cfg(feature = "rayon")]
+    data.par_chunks_mut(row_bytes).enumerate().for_each(draw);
+    #[cfg(not(feature = "rayon"))]
+    data.chunks_mut(row_bytes).enumerate().for_each(draw);
+}
+
 /// The source averaged over the pixels of a `size` picture, each the area
 /// weighted mean of what it covers, then along each row over `apart` radians of
 /// arc wherever that is more than one of the new pixels.
@@ -136,11 +200,21 @@ fn running(row: impl Iterator<Item = [f64; 3]>) -> Vec<[f64; 3]> {
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
     clippy::cast_precision_loss,
-    reason = "pixel positions, and means of bytes"
+    reason = "pixel positions"
 )]
 fn average(source: &Image<'_>, size: (usize, usize), apart: f64) -> Averaged {
     let (columns, rows) = source.size();
     let (width, height) = size;
+    // A picture that keeps its size has only its rows to average.
+    if size == (columns, rows) {
+        let mut data = source.data().to_vec();
+        along_rows(&mut data, size, apart);
+        return Averaged {
+            width,
+            height,
+            data,
+        };
+    }
     let (wide, tall) = (columns as f64 / width as f64, rows as f64 / height as f64);
     let mut data = vec![0; width * height * 3];
     let draw = |(row, out): (usize, &mut [u8])| {
@@ -160,14 +234,7 @@ fn average(source: &Image<'_>, size: (usize, usize), apart: f64) -> Averaged {
             (0..width).map(|col| mean_over(&sums, col as f64 * wide, (col + 1) as f64 * wide)),
         );
 
-        let lat = std::f64::consts::PI * (0.5 - (row as f64 + 0.5) / height as f64);
-        let window =
-            (apart * width as f64 / (std::f64::consts::TAU * lat.cos())).clamp(1.0, width as f64);
-        for (col, pixel) in out.as_chunks_mut::<3>().0.iter_mut().enumerate() {
-            let middle = col as f64 + 0.5;
-            let mean = mean_over(&shrunk, middle - window / 2.0, middle + window / 2.0);
-            *pixel = mean.map(|v| v.round_ties_even() as u8);
-        }
+        smooth(&shrunk, window(row, size, apart), out);
     };
     let row_bytes = width * 3;
     #[cfg(feature = "rayon")]

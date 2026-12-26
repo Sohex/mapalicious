@@ -84,8 +84,8 @@ worlds or files.
   more than 4 times the other, and longer than 2^-20. No line is drawn on a sample
   beside one. Nothing else stops a line near a pole: meridians run into it.
 - The outline is `ceil(supersample / 2)` samples wide, half an output pixel.
-- A band of rows computed separately must overlap its neighbours by
-  `2 * supersample` sample rows.
+- A block computed separately (the Python's band of rows, the Rust's tile) must
+  overlap its neighbours by `2 * supersample` samples on every side it shares.
 - Automatic sampling (the Rust default) has no counterpart in the Python. It
   takes 2 x 2 samples, as here, up to two source pixels to an output pixel; the
   fixtures are all below that. Beyond, it is checked against closed forms and

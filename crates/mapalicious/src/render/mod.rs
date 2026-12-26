@@ -1,10 +1,11 @@
-//! Drawing a map: one inverse projection per sample, a few rows at a time.
+//! Drawing a map: one inverse projection per sample, a small tile at a time.
 
 mod lines;
 mod sampling;
 
 use std::error::Error;
 use std::fmt;
+use std::ops::Range;
 
 #[cfg(feature = "rayon")]
 use rayon::prelude::*;
@@ -21,10 +22,11 @@ const MAX_PIXELS: u64 = 1 << 28;
 /// The most samples along each side of a pixel.
 const MAX_SUPERSAMPLE: usize = 8;
 
-/// Sample rows drawn at a time, or a little over. It only trades memory against
-/// the samples computed twice where bands meet; the picture does not depend on
-/// it.
-const BAND_SAMPLES: usize = 32;
+/// The side of the tile drawn at a time, in samples, or a little over. A thread
+/// holds the samples of one tile, so this bounds its memory whatever the size of
+/// the map, against computing twice the samples where tiles meet. The picture
+/// does not depend on it.
+const TILE_SAMPLES: usize = 128;
 
 /// How to draw a map.
 #[derive(Clone, Debug, PartialEq)]
@@ -131,7 +133,62 @@ pub fn render(
     orientation: Orientation,
     options: &RenderOptions,
 ) -> Result<Map, RenderError> {
-    render_in_bands(source, projection, orientation, options, None)
+    let plan = plan(source.size(), projection, options)?;
+    let averaged = plan.filter.map(|filter| filter.average(source));
+    let source = averaged.as_ref().map_or(*source, sampling::Averaged::image);
+    Ok(draw(&source, projection, orientation, options, &plan, None))
+}
+
+/// As [`render`], for a source that is finished with: the map is the same, but
+/// where a filtered copy the size of the source would be made, `data` is
+/// filtered in place, which saves that much memory. `data` then holds no
+/// particular picture.
+///
+/// # Errors
+///
+/// As [`render`], or [`RenderError::ImageSize`] as [`Image::new`] has it. `data`
+/// is left alone if there is an error.
+pub fn render_overwriting(
+    (width, height): (usize, usize),
+    data: &mut [u8],
+    projection: &dyn Projection,
+    orientation: Orientation,
+    options: &RenderOptions,
+) -> Result<Map, RenderError> {
+    Image::new(width, height, data)?;
+    let mut plan = plan((width, height), projection, options)?;
+    if let Some(filter) = plan.filter.take_if(|f| f.size == (width, height)) {
+        filter.along_rows(data);
+    }
+    let source = Image::from_parts(width, height, data);
+    let averaged = plan.filter.map(|filter| filter.average(&source));
+    let source = averaged.as_ref().map_or(source, sampling::Averaged::image);
+    Ok(draw(&source, projection, orientation, options, &plan, None))
+}
+
+/// What is settled before drawing: the map's height and how to sample.
+struct Plan {
+    height: usize,
+    supersample: usize,
+    /// How the source has to be averaged first, if it does.
+    filter: Option<sampling::Filter>,
+}
+
+fn plan(
+    source: (usize, usize),
+    projection: &dyn Projection,
+    options: &RenderOptions,
+) -> Result<Plan, RenderError> {
+    let height = output_height(projection.extent(), options)?;
+    let (supersample, filter) = match options.supersample {
+        Some(n) => (n, None),
+        None => sampling::choose(source, projection, options.width, height),
+    };
+    Ok(Plan {
+        height,
+        supersample,
+        filter,
+    })
 }
 
 /// The width and height of the map [`render`] would draw, found without drawing
@@ -182,48 +239,76 @@ fn output_height(extent: Extent, options: &RenderOptions) -> Result<usize, Rende
     Ok(height)
 }
 
-fn render_in_bands(
+/// Draws a map as planned, in square tiles of `tile` output pixels a side.
+fn draw(
     source: &Image<'_>,
     projection: &dyn Projection,
     orientation: Orientation,
     options: &RenderOptions,
-    band_rows: Option<usize>,
-) -> Result<Map, RenderError> {
-    let extent = projection.extent();
-    let height = output_height(extent, options)?;
-    let width = options.width;
-    let (supersample, averaged) = match options.supersample {
-        Some(n) => (n, None),
-        None => sampling::choose(source, projection, width, height),
-    };
+    plan: &Plan,
+    tile: Option<usize>,
+) -> Map {
+    let (width, height, supersample) = (options.width, plan.height, plan.supersample);
     let scene = Scene {
-        source: averaged.as_ref().map_or(*source, sampling::Averaged::image),
+        source: *source,
         projection,
         matrix: orientation.matrix(),
         options,
-        extent,
+        extent: projection.extent(),
         supersample,
         columns: width * supersample,
         rows: height * supersample,
     };
-    let band_rows = band_rows.unwrap_or_else(|| BAND_SAMPLES.div_ceil(supersample));
+    let tile = tile.unwrap_or_else(|| tile_side(supersample));
     let mut data = vec![0; width * height * 3];
-    let band_bytes = width * 3 * band_rows;
+    let tiles = tiles(&mut data, width, tile);
     #[cfg(feature = "rayon")]
-    let bands = data.par_chunks_mut(band_bytes);
+    let tiles = tiles.into_par_iter();
     #[cfg(not(feature = "rayon"))]
-    let bands = data.chunks_mut(band_bytes);
-    bands.enumerate().for_each(|(band, pixels)| {
-        scene.draw(band * band_rows, pixels);
-    });
-    Ok(Map {
+    let tiles = tiles.into_iter();
+    tiles.for_each(|mut tile| scene.draw(&mut tile));
+    Map {
         width,
         height,
         data,
-    })
+    }
 }
 
-/// What every band is drawn from. Sample rows and columns are those of the
+/// The side of a tile in output pixels.
+fn tile_side(supersample: usize) -> usize {
+    TILE_SAMPLES.div_ceil(supersample)
+}
+
+/// A rectangle of the output to be drawn.
+struct Tile<'a> {
+    /// The output column and row of its first pixel.
+    left: usize,
+    top: usize,
+    /// Its part of each of its rows.
+    rows: Vec<&'a mut [u8]>,
+}
+
+/// Cuts a picture `width` pixels wide into tiles of `side` pixels a side, less
+/// at the right and bottom edges.
+fn tiles(data: &mut [u8], width: usize, side: usize) -> Vec<Tile<'_>> {
+    let mut tiles = Vec::new();
+    for (band, pixels) in data.chunks_mut(width * 3 * side).enumerate() {
+        let first = tiles.len();
+        tiles.extend((0..width).step_by(side).map(|left| Tile {
+            left,
+            top: band * side,
+            rows: Vec::new(),
+        }));
+        for row in pixels.chunks_mut(width * 3) {
+            for (tile, part) in tiles[first..].iter_mut().zip(row.chunks_mut(side * 3)) {
+                tile.rows.push(part);
+            }
+        }
+    }
+    tiles
+}
+
+/// What every tile is drawn from. Sample rows and columns are those of the
 /// supersampled picture.
 struct Scene<'a> {
     source: Image<'a>,
@@ -236,10 +321,13 @@ struct Scene<'a> {
     rows: usize,
 }
 
-/// The samples of a band and the rows around it.
+/// The samples of a tile and those around it, row-major.
 struct Samples {
-    /// The sample row the arrays start at.
-    first: usize,
+    /// The sample row and column the arrays start at.
+    top: usize,
+    left: usize,
+    /// Samples to a row of the arrays.
+    width: usize,
     /// What each sample shows, in single precision to save memory; zero where
     /// there is no map.
     vector: Vec<[f32; 3]>,
@@ -252,21 +340,28 @@ struct Samples {
 
 impl Scene<'_> {
     /// How far from the edge of the map the graticule stops, in samples. This
-    /// is also the furthest a sample looks, so bands overlap by as much.
+    /// is also the furthest a sample looks, so tiles overlap by as much.
     fn margin(&self) -> usize {
         2 * self.supersample
     }
 
-    /// The longitude and latitude of every sample in `rows`.
+    /// `range` of the `count` sample rows or columns, and the margin about it.
+    fn widened(&self, range: Range<usize>, count: usize) -> Range<usize> {
+        range.start.saturating_sub(self.margin())..(range.end + self.margin()).min(count)
+    }
+
+    /// The longitude and latitude of every sample in `rows` and `columns`.
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_precision_loss,
         reason = "sample indices are small, and vectors narrowed on purpose"
     )]
-    fn samples(&self, rows: std::ops::Range<usize>) -> Samples {
-        let count = rows.len() * self.columns;
+    fn samples(&self, rows: Range<usize>, columns: Range<usize>) -> Samples {
+        let count = rows.len() * columns.len();
         let mut samples = Samples {
-            first: rows.start,
+            top: rows.start,
+            left: columns.start,
+            width: columns.len(),
             vector: vec![[0.0; 3]; count],
             lon: vec![0.0; count],
             lat: vec![0.0; count],
@@ -276,7 +371,7 @@ impl Scene<'_> {
         let mut at = 0;
         for row in rows {
             let y = e.y_max - (row as f64 + 0.5) / self.rows as f64 * (e.y_max - e.y_min);
-            for col in 0..self.columns {
+            for col in columns.clone() {
                 let x = e.x_min + (col as f64 + 0.5) / self.columns as f64 * (e.x_max - e.x_min);
                 if let Some(v) = self.projection.inverse(x, y) {
                     let turned = self.matrix.map(|m| m[0] * v[0] + m[1] * v[1] + m[2] * v[2]);
@@ -287,15 +382,15 @@ impl Scene<'_> {
                 at += 1;
             }
         }
-        lines::distance_to_zero(&mut samples.clear, self.columns);
+        lines::distance_to_zero(&mut samples.clear, samples.width);
         samples
     }
 
     /// The colour of one sample.
     #[allow(clippy::cast_precision_loss, reason = "at most MAX_SUPERSAMPLE")]
     fn colour(&self, samples: &Samples, row: usize, col: usize) -> [f64; 3] {
-        let row = row - samples.first;
-        let at = row * self.columns + col;
+        let (row, col, width) = (row - samples.top, col - samples.left, samples.width);
+        let at = row * width + col;
         let clear = usize::from(samples.clear[at]);
         if clear == 0 {
             return BACKGROUND;
@@ -303,11 +398,11 @@ impl Scene<'_> {
         let mut colour = self.source.sample(samples.lon[at], samples.lat[at]);
         if let Some(spacing) = self.options.graticule
             && clear > self.margin()
-            && !lines::beside_cut(&samples.vector, self.columns, row, col)
+            && !lines::beside_cut(&samples.vector, width, row, col)
         {
             let field = |values: &[f64], wrap| lines::Field {
                 degrees: values[at],
-                gradient: lines::gradient(values, self.columns, row, col, wrap),
+                gradient: lines::gradient(values, width, row, col, wrap),
             };
             colour = lines::graticule(
                 colour,
@@ -324,21 +419,27 @@ impl Scene<'_> {
         colour
     }
 
-    /// Fills `pixels`, whole output rows starting at row `top`.
+    /// Fills a tile.
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         clippy::cast_precision_loss,
         reason = "a clamped, rounded mean"
     )]
-    fn draw(&self, top: usize, pixels: &mut [u8]) {
-        let (n, width) = (self.supersample, self.options.width);
-        let first = top * n;
-        let end = first + pixels.len() / (width * 3) * n;
-        let samples =
-            self.samples(first.saturating_sub(self.margin())..(end + self.margin()).min(self.rows));
-        for (i, pixel) in pixels.as_chunks_mut::<3>().0.iter_mut().enumerate() {
-            let (row, col) = (first + i / width * n, i % width * n);
+    fn draw(&self, tile: &mut Tile<'_>) {
+        let n = self.supersample;
+        let (top, left) = (tile.top * n, tile.left * n);
+        let bottom = top + tile.rows.len() * n;
+        let right = left + tile.rows[0].len() / 3 * n;
+        let samples = self.samples(
+            self.widened(top..bottom, self.rows),
+            self.widened(left..right, self.columns),
+        );
+        let pixels = tile.rows.iter_mut().enumerate().flat_map(|(j, part)| {
+            let pixels = part.as_chunks_mut::<3>().0.iter_mut().enumerate();
+            pixels.map(move |(i, pixel)| (top + j * n, left + i * n, pixel))
+        });
+        for (row, col, pixel) in pixels {
             let mut sum = [0.0; 3];
             for r in row..row + n {
                 for c in col..col + n {
@@ -354,6 +455,27 @@ impl Scene<'_> {
             }
         }
     }
+}
+
+/// [`render`] with the side of the tiles given.
+#[cfg(test)]
+fn render_in_tiles(
+    source: &Image<'_>,
+    projection: &dyn Projection,
+    orientation: Orientation,
+    options: &RenderOptions,
+    side: usize,
+) -> Result<Map, RenderError> {
+    let plan = plan(source.size(), projection, options)?;
+    assert!(plan.filter.is_none(), "for sources drawn as they are");
+    Ok(draw(
+        source,
+        projection,
+        orientation,
+        options,
+        &plan,
+        Some(side),
+    ))
 }
 
 #[cfg(test)]

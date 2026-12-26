@@ -96,6 +96,11 @@ impl<'a> Image<'a> {
         }
         sum.map(|v| f64::from(v as f32))
     }
+
+    /// All the pixels, three bytes to each.
+    pub(crate) fn data(&self) -> &'a [u8] {
+        self.data
+    }
 }
 
 #[cfg(test)]

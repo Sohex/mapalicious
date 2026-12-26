@@ -66,11 +66,11 @@ fn pattern() -> Vec<u8> {
         .collect()
 }
 
-fn holes(options: &RenderOptions, band_rows: usize) -> Map {
+fn holes(options: &RenderOptions, side: usize) -> Map {
     let data = pattern();
     let source = Image::new(64, 32, &data).unwrap();
     let turn = Orientation::new(0.9, 0.3, -0.2, 0.25).unwrap();
-    render_in_bands(&source, &Holes, turn, options, Some(band_rows)).unwrap()
+    render_in_tiles(&source, &Holes, turn, options, side).unwrap()
 }
 
 fn small(supersample: usize) -> RenderOptions {
@@ -100,19 +100,20 @@ fn areas_with_no_map_match_the_python() {
 }
 
 #[test]
-fn band_size_does_not_matter() {
+fn tile_size_does_not_matter() {
     for supersample in [1, 2, 3, 8] {
         for graticule in [Some(30.0), None] {
             let options = RenderOptions {
                 graticule,
                 ..small(supersample)
             };
-            let whole = holes(&options, 30);
-            for band_rows in [1, 2, 3, 7, 16, 29, 1000] {
+            // One tile of the whole 60 x 30 map.
+            let whole = holes(&options, 60);
+            for side in [1, 2, 3, 7, 16, 29, 59, 1000] {
                 assert_eq!(
-                    holes(&options, band_rows),
+                    holes(&options, side),
                     whole,
-                    "bands of {band_rows}, supersample {supersample}"
+                    "tiles of {side}, supersample {supersample}"
                 );
             }
         }
@@ -133,22 +134,147 @@ impl Projection for Counted {
     }
 }
 
-/// A band holds its own sample rows and `2 * supersample` more at each end,
+/// A tile holds its own samples and `2 * supersample` more on each side,
 /// within the picture, and no others.
 #[test]
-fn a_band_computes_only_its_rows_and_their_margin() {
+fn a_tile_computes_only_its_samples_and_their_margin() {
     let source = Image::new(1, 1, &[0; 3]).unwrap();
-    // 30 output rows in bands of 7: 0..7, 7..14, 14..21, 21..28 and 28..30.
-    for (supersample, sample_rows) in [
-        (1, 9 + 11 + 11 + 11 + 4),
-        (2, 18 + 22 + 22 + 22 + 8),
-        (3, 27 + 33 + 33 + 33 + 12),
+    // 60 x 30 pixels in tiles of 25: across 0..25, 25..50 and 50..60, down
+    // 0..25 and 25..30.
+    for (supersample, across, down) in [
+        (1, 27 + 29 + 12, 27 + 7),
+        (2, 54 + 58 + 24, 54 + 14),
+        (3, 81 + 87 + 36, 81 + 21),
     ] {
         let counted = Counted(AtomicUsize::new(0));
         let options = small(supersample);
-        render_in_bands(&source, &counted, Orientation::IDENTITY, &options, Some(7)).unwrap();
-        assert_eq!(counted.0.into_inner(), sample_rows * 60 * supersample);
+        render_in_tiles(&source, &counted, Orientation::IDENTITY, &options, 25).unwrap();
+        assert_eq!(counted.0.into_inner(), across * down);
     }
+}
+
+/// What a thread holds for its tile is a few MiB at most, so memory does not grow
+/// much with threads, and not at all with the width of the map.
+#[test]
+fn a_tile_is_small_whatever_the_sampling() {
+    let bytes_a_sample = size_of::<[f32; 3]>() + 2 * size_of::<f64>() + size_of::<u8>();
+    for supersample in 1..=MAX_SUPERSAMPLE {
+        let edge = tile_side(supersample) * supersample + 4 * supersample;
+        let bytes = edge * edge * bytes_a_sample;
+        assert!(bytes < 3 << 20, "{supersample}: {bytes} bytes");
+        // And the margin, computed twice, is no more than the tile itself.
+        let inner = tile_side(supersample) * supersample;
+        assert!(edge * edge < 2 * inner * inner, "{supersample}: {edge}");
+    }
+}
+
+/// The tiles `render` cuts are those of [`tile_side`].
+#[test]
+fn a_map_is_drawn_tile_by_tile() {
+    let source = Image::new(1, 1, &[0; 3]).unwrap();
+    let options = RenderOptions {
+        width: 200,
+        ..small(2)
+    };
+    // 200 x 100 pixels in tiles of 64: 0..64, 64..128, 128..192 and 192..200
+    // across, 0..64 and 64..100 down, at 2 samples to a pixel and 4 of margin.
+    let counted = Counted(AtomicUsize::new(0));
+    render(&source, &counted, Orientation::IDENTITY, &options).unwrap();
+    let (across, down) = (132 + 136 + 136 + 20, 132 + 76);
+    assert_eq!(counted.0.into_inner(), across * down);
+}
+
+#[test]
+fn every_pixel_is_in_one_tile() {
+    for (width, height, side) in [
+        (1, 1, 1),
+        (10, 7, 3),
+        (9, 6, 3),
+        (5, 5, 64),
+        (65_536, 3, 16),
+        (3, 65_536, 16),
+    ] {
+        let mut data = vec![0_u8; width * height * 3];
+        for tile in &mut tiles(&mut data, width, side) {
+            assert!(tile.rows.len() <= side);
+            for (j, row) in tile.rows.iter_mut().enumerate() {
+                assert!(row.len() <= side * 3);
+                for (i, byte) in row.iter_mut().enumerate() {
+                    // Which pixel this is meant to be, counted round 251.
+                    let at = (tile.top + j) * width * 3 + tile.left * 3 + i;
+                    *byte += u8::try_from(at % 251).unwrap() + 1;
+                }
+            }
+        }
+        for (at, &byte) in data.iter().enumerate() {
+            assert_eq!(usize::from(byte), at % 251 + 1, "{width} x {height}: {at}");
+        }
+    }
+}
+
+/// Filtering in place gives the map that filtering a copy does, and only that
+/// changes the data.
+#[test]
+fn a_source_may_be_drawn_over() {
+    let data: Vec<u8> = (0..1440 * 720 * 3_u32)
+        .map(|i| (i.wrapping_mul(2_654_435_761) >> 24).to_le_bytes()[0])
+        .collect();
+    let source = Image::new(1440, 720, &data).unwrap();
+    let turn = Orientation::new(0.9, 0.3, -0.2, 0.25).unwrap();
+    let map = TetraRect::new();
+    // Read as it is, averaged along its rows, shrunk, and read as it is
+    // because a number of samples was asked for.
+    for (width, supersample, rows_filtered) in [
+        (800, None, false),
+        (200, None, true),
+        (100, None, false),
+        (200, Some(2), false),
+    ] {
+        let options = RenderOptions {
+            width,
+            supersample,
+            ..RenderOptions::default()
+        };
+        let mut lent = data.clone();
+        let got = render_overwriting((1440, 720), &mut lent, &map, turn, &options);
+        assert_eq!(got, render(&source, &map, turn, &options), "{width}");
+        assert_eq!(lent != data, rows_filtered, "{width}");
+    }
+}
+
+#[test]
+fn data_that_cannot_be_drawn_is_left_alone() {
+    let mut data: Vec<u8> = (0..64 * 32 * 3_u32).map(|i| i.to_le_bytes()[0]).collect();
+    let was = data.clone();
+    let draw = |size, data: &mut [u8], width| {
+        let options = RenderOptions {
+            width,
+            ..RenderOptions::default()
+        };
+        render_overwriting(
+            size,
+            data,
+            &TetraRect::new(),
+            Orientation::IDENTITY,
+            &options,
+        )
+    };
+    assert_eq!(
+        draw((64, 31), &mut data, 8),
+        Err(RenderError::ImageSize {
+            width: 64,
+            height: 31,
+            bytes: was.len()
+        })
+    );
+    assert_eq!(
+        draw((64, 32), &mut data, 0),
+        Err(RenderError::OutputSize {
+            width: 0,
+            height: 0
+        })
+    );
+    assert_eq!(data, was);
 }
 
 #[cfg(feature = "rayon")]
@@ -159,7 +285,20 @@ fn thread_count_does_not_matter() {
             .num_threads(threads)
             .build()
             .unwrap()
-            .install(|| holes(&small(2), 1))
+            .install(|| {
+                // Tiles of one pixel, and a source that is filtered first.
+                let data = pattern();
+                let options = RenderOptions {
+                    width: 16,
+                    ..RenderOptions::default()
+                };
+                let mut lent = data.clone();
+                let map = TetraRect::new();
+                let turn = Orientation::IDENTITY;
+                let filtered = render_overwriting((64, 32), &mut lent, &map, turn, &options);
+                assert_ne!(lent, data);
+                (holes(&small(2), 1), filtered.unwrap())
+            })
     };
     let one = draw(1);
     for threads in [2, 7] {

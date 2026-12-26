@@ -176,7 +176,12 @@ impl Picture {
         reason = "a column count, and a mean of two bytes"
     )]
     pub fn recentre(&mut self, degrees: f64) {
-        let shift = (degrees / 360.0).rem_euclid(1.0) * self.width as f64;
+        let turns = (degrees / 360.0).rem_euclid(1.0);
+        // Nothing moves, and going through a big picture takes a while.
+        if turns <= 0.0 {
+            return;
+        }
+        let shift = turns * self.width as f64;
         let whole = shift as usize % self.width;
         // For a whole number of columns this is 0, or close enough to 0 or 1
         // that the rounding below gives the pixels back unchanged.

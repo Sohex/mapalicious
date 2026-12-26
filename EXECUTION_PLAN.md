@@ -263,7 +263,7 @@ Properties worth testing:
   unchanged, within the mask's resolution;
 - shifting an image's starting longitude, or flipping a grid's latitude order,
   gives the same map;
-- results don't depend on thread count or row-band size;
+- results don't depend on thread count or tile size;
 - no input file, however damaged, causes a panic.
 
 Rules for writing them:
@@ -388,10 +388,10 @@ Do this before writing any Rust. It is the only thing that proves the port right
 
 - [x] Bilinear sampling with longitude wrap (`BaseMap.sample`), 2x supersampling,
       graticule and outline.
-- [x] Render in small row bands across threads, holding only the source image,
-      the output and one band per thread. Each band overlaps its
-      neighbours by enough rows for the graticule's derivatives and the erosion of the
-      map's edge, so the picture never depends on band size.
+- [x] Render in small square tiles across threads, holding only the source image, the
+      output, one tile per thread, and an averaged copy when the source is shrunk. Each
+      tile overlaps its neighbours by enough samples for the graticule's derivatives and
+      the erosion of the map's edge, so the picture never depends on tile size.
 - [x] `mapalicious render world.png --orientation o.json --width 4000 -o map.png`
 - [x] After parity passes, fix what the Python gets wrong, in both the Rust and the
       reference Python so that each still checks the other:
@@ -413,10 +413,11 @@ Do this before writing any Rust. It is the only thing that proves the port right
       went from 1.301 to 1.278, the grossly mis-scaled share from 5.9% to 6.4%, and
       `inverse` from about 15 ns to 35. The reference Python has the same map, and
       only a test-only copy of the old one still reproduces the published picture.
-- [ ] Use less memory on very large sources. A 21600x10800 picture drawn 4000 wide on 32
-      threads needs more than 2 GB, and takes 12 s on 4, because each thread's band
-      holds up to 8 x 8 samples a pixel across the whole width, beside a filtered copy
-      of the source.
+- [x] Use less memory on very large sources. Drawing in small square tiles, and averaging
+      the source in place, a 21600x10800 picture drawn 4000 wide peaks at about 730 MiB
+      on any number of threads, nearly all of it the source, and takes 2.4 s on 32
+      threads and 10 s on 4. Fewer samples from a source shrunk first would be faster
+      still, but would change the picture.
 - [x] Thinner graticule lines on maps under 1000 pixels wide, by the square root of
       the width.
 

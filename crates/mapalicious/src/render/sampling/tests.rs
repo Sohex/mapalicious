@@ -91,8 +91,8 @@ fn a_map_with_nothing_on_it_has_no_scale() {
     }
     close(pixel_arc(&Empty, 10, 10), 0.0, 0.0);
     let source = Image::new(2, 1, &[0; 6]).unwrap();
-    let (supersample, averaged) = choose(&source, &Empty, 10, 10);
-    assert_eq!((supersample, averaged.is_some()), (2, false));
+    let (supersample, filter) = choose(source.size(), &Empty, 10, 10);
+    assert_eq!((supersample, filter.is_some()), (2, false));
 }
 
 /// The probes are the centres of a 64 x 64 grid over the extent, each with the
@@ -137,10 +137,8 @@ fn chosen(footprint: f64) -> (usize, Option<(usize, usize)>) {
         reason = "a source height"
     )]
     let rows = (PI * footprint / arc).round() as usize;
-    let data = vec![0; rows * 2 * rows * 3];
-    let source = Image::new(2 * rows, rows, &data).unwrap();
-    let (supersample, averaged) = choose(&source, &EqualArea, 400, 100);
-    (supersample, averaged.map(|a| (a.width, a.height)))
+    let (supersample, filter) = choose((2 * rows, rows), &EqualArea, 400, 100);
+    (supersample, filter.map(|f| f.size))
 }
 
 #[test]
@@ -181,11 +179,9 @@ fn a_finer_source_gets_more_samples_and_then_is_averaged_down() {
 #[test]
 fn the_finer_side_of_a_pixel_counts() {
     // 4000 columns of 0.09 degrees in rows of 18: the columns set the footprint.
-    let data = vec![0; 4000 * 10 * 3];
-    let source = Image::new(4000, 10, &data).unwrap();
-    assert!(choose(&source, &EqualArea, 400, 100).1.is_some());
-    let source = Image::new(10, 2000, &data[..10 * 2000 * 3]).unwrap();
-    assert!(choose(&source, &EqualArea, 400, 100).1.is_some());
+    for source in [(4000, 10), (10, 2000)] {
+        assert!(choose(source, &EqualArea, 400, 100).1.is_some());
+    }
 }
 
 /// A grey picture from its rows.
