@@ -1,10 +1,12 @@
 //! Which parts of a world are land: the one thing the solver needs to know.
 
+mod detect;
 mod rules;
 
 use std::f64::consts::PI;
 use std::fmt;
 
+pub use detect::{CONFIDENT, ColourGroup, DetectOptions, Detection, Doubt, detect_land};
 pub use rules::NotBlackAndWhite;
 
 const WORD: usize = u64::BITS as usize;

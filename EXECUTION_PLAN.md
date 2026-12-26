@@ -232,6 +232,7 @@ pub struct LandMask { /* bit-packed, equirectangular */ }
 pub struct Detection {
     pub mask: LandMask,
     pub confidence: f64,
+    pub doubt: Option<Doubt>, // what weighs most against the mask
     pub groups: Vec<ColourGroup>, // so a UI can flip one between land and sea
 }
 pub fn detect_land(image: &Image, options: &DetectOptions) -> Detection;
@@ -567,26 +568,46 @@ Settled while building the explicit sources:
 
 Automatic detection:
 
-- [ ] Shrink to about 2048 wide and convert to Oklab, where distance roughly
-      matches perceived colour difference.
-- [ ] Group the colours into about 10 clusters, weighting pixels by their true
-      area so the stretched polar rows don't dominate. Fixed seed.
-- [ ] Label each cluster as sea, land or **unsure** from its hue, how smooth it is
-      and how much of the globe it covers in one piece. Blue is strong evidence but
-      not required, or parchment maps would always fail.
-- [ ] Settle unsure areas region by region, not colour by colour, using what they
-      border. This is where sea ice and polar land get separated.
-- [ ] Clean up: remove thin lines and labels, then specks below a minimum area.
-      Regions must join across the antimeridian and at the poles.
-- [ ] Count enclosed water below a size limit as land, since tearing a map through
-      a lake is as bad as tearing it through the shore. The Python also treats lakes
-      as land.
-- [ ] Confidence, from how cleanly the clusters separate and how much was unsure.
-- [ ] (all but automatic detection) `mapalicious mask world.png -o land.png --preview
-      overlay.png`
+- [x] Shrink to at most 2048 wide and sort colours into a 32-step RGB cube, weighting
+      pixels by true area. Label each cell sea, land or **unsure** in Oklab: blue is
+      sea, grey and pale are unsure, and where the sea is one flat colour only that is
+      sea.
+- [x] Remove thin lines and labels, then settle unsure areas region by region from what
+      they border and how gently the colour changes there. This is where sea ice and
+      polar land get separated.
+- [x] Remove boxes and specks, and count small enclosed water as land, since tearing a
+      map through a lake is as bad as tearing it through the shore. Regions join across
+      the antimeridian and at the poles.
+- [x] Confidence: the worst of a set of named warning signs (`Doubt`), 0 to 1. A mask is
+      used unasked from 0.6 (`CONFIDENT`).
+- [x] Up to 10 groups of like colour, for a person to flip.
+- [x] `mapalicious mask world.png -o land.png --preview overlay.png`. Below the limit it
+      writes only the overlay and stops, unless given `--accept-low-confidence`.
 - [ ] `solve` detects automatically when given no mask, and prints the land
       fraction and confidence. Below a confidence limit it stops, writes the
       overlay, and explains the options above.
+
+How it does at the working size, weighted by area:
+
+| World | Correct | Confidence |
+|---|---|---|
+| Vesper | 97.5% | 0.73, used |
+| Earth, Blue Marble | 98.8% | 0.88, used |
+| Earth, Natural Earth (held out) | 97.9% | 0.57, stops: loses Greenland |
+| Political | 99.7% | 0.81, used |
+| Labelled (held out) | 98.3% | 0.41, stops |
+| Parchment; height map (held out) | 29%; 34% | 0, stops |
+
+What that leaves:
+
+- on 1,488 generated worlds, 475 were used, 6 of them just short of 95% (the worst
+  94.5%). The rule below is met by the test worlds, not strictly by these;
+- it is cautious: nearly half of the right masks among them were refused;
+- 32 more pictures were kept from whoever wrote the detector. Two of them were used and
+  wrong, both with **blue land and a tan sea**, which comes out exactly inverted. No
+  colour rule can know this, so the overlay must always be easy to see and to invert;
+- grey, white, black, green and red seas are refused, not solved;
+- Vesper at 1024 wide is 96.4% right, under the 97% asked of the working size.
 
 **Done when**
 
@@ -664,13 +685,15 @@ No WebAssembly yet.
 
 ### Phase 6: Detection and solver in the browser
 
-- [ ] Wasm wrapper exposing `detect_land` and Phase 4's search, run in a worker.
+- [ ] Wasm wrapper exposing `detect_land` and Phase 4's search, run in a worker. Build it
+      for speed, not size: detection took 0.5 to 0.6 s in Node at `opt-level=3` and over
+      1.5 s at `"z"`, for 30 KB and 27 KB compressed.
 - [ ] The scorer in WGSL, a compute shader that takes a batch of orientations. Its sample
       points and weights come from the Rust, and the Rust scores the finalists again.
 - [ ] Progress and cancel. Animate the map to the answer.
 - [ ] Detect land when an image is loaded for solving, and show it as an overlay
       before anything else happens. To fix it: click a colour group to flip it,
-      click a single region to flip only that, or upload a mask. Region flips are
+      click a single region to flip only that, invert the lot, or upload a mask. Region flips are
       what sort out ice.
 - [ ] PNG export, drawn in tiles. Very large output is the CLI's job, so also
       offer the orientation file for download.

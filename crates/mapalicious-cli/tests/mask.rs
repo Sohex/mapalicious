@@ -186,29 +186,140 @@ fn transparency_is_taken_when_it_is_clear_cut() {
         .unwrap();
     dir.refuse(
         &["mask", "soft.png", "-o", "no.png"],
-        2,
-        &["not clear-cut", "not available yet", "--sea-color"],
+        1,
+        &[
+            "not clear-cut",
+            "shades of grey",
+            "--sea-level",
+            "--sea-color",
+        ],
     );
     let (mask, said) = mask_of(&dir, &["soft.png", "--sea-level", "0"]);
     assert!(mask.pixels().all(|p| p.0[0] == 255));
     assert!(said.contains("not clear-cut"), "{said}");
 }
 
+/// The share of the globe on which two masks of one size agree.
+fn agreement(a: &GrayImage, b: &GrayImage) -> f64 {
+    assert_eq!(a.dimensions(), b.dimensions());
+    let same = GrayImage::from_fn(a.width(), a.height(), |x, y| {
+        Luma([if a.get_pixel(x, y) == b.get_pixel(x, y) {
+            255
+        } else {
+            0
+        }])
+    });
+    land_fraction(&same)
+}
+
+/// The number after "confidence high: " or the like.
+#[track_caller]
+fn confidence(said: &str, word: &str) -> f64 {
+    let after = said
+        .split_once(&format!("confidence {word}: "))
+        .unwrap_or_else(|| panic!("no confidence {word}: {said}"))
+        .1;
+    after.split_once(" out of 1").unwrap().0.parse().unwrap()
+}
+
 #[test]
-fn what_cannot_be_told_is_refused_with_the_ways_that_can() {
+fn a_clear_picture_needs_no_telling() {
     let dir = Dir::new("automatic");
-    let world = fixture("testworlds/synth-political.png");
-    let (_, said) = dir.run(&["mask", &world, "-o", "no.png"]);
-    assert!(said.starts_with("mapalicious: error: /"), "{said:?}");
+    for (name, word, least) in [("vesper", "fair", 0.6), ("synth-political", "fair", 0.6)] {
+        let entry = if name == "vesper" { "jpg" } else { "png" };
+        let world = fixture(&format!("testworlds/{name}.{entry}"));
+        let (mask, said) = mask_of(&dir, &[&world, "--preview", "see.png"]);
+        let want = image::open(fixture(&format!("testworlds/{name}_land.png")))
+            .unwrap()
+            .into_luma8();
+        let right = agreement(&mask, &want);
+        assert!(right >= 0.97, "{name}: {right}");
+        assert!(confidence(&said, word) >= least, "{said}");
+        assert!(said.contains("land from the look of"), "{said}");
+        assert!(said.contains("unsure: "), "{said}");
+        assert!(said.contains("wrote see.png"), "{said}");
+    }
+}
+
+#[test]
+fn what_cannot_be_told_stops_with_the_ways_that_can() {
+    let dir = Dir::new("unsure");
+    // A height map: grey, so nothing says which level is the sea's.
+    let world = fixture("testworlds/synth-height.png");
+    let (status, said) = dir.run(&["mask", &world, "-o", "no.png"]);
+    assert_eq!(status, 1, "{said}");
+    assert!(confidence(&said, "low") < 1e-9, "{said}");
+    for want in [
+        "against it: it is nearly all shades of grey",
+        "mapalicious: error: /",
+        "no mask is written",
+        "run again with --preview",
+        "A grey picture may be a height map: give --sea-level N",
+        "--mask",
+        "--sea-color",
+        "--land-file",
+        "--accept-low-confidence",
+    ] {
+        assert!(said.contains(want), "{want}: {said}");
+    }
+    assert_eq!(said.matches("--sea-level").count(), 1, "{said}");
+    assert!(!dir.files().contains(&"no.png".to_owned()));
+
+    // The preview is written all the same, and what was at -o is left alone.
+    dir.write("no.png", "keep me");
+    let (status, said) = dir.run(&["mask", &world, "-o", "no.png", "--preview", "see.png"]);
+    assert_eq!(status, 1, "{said}");
+    assert!(said.contains("wrote see.png"), "{said}");
+    assert!(said.contains("look at see.png"), "{said}");
+    assert!(dir.files().contains(&"see.png".to_owned()));
+    assert_eq!(fs::read(dir.path("no.png")).unwrap(), b"keep me");
+
+    let (mask, said) = mask_of(&dir, &[&world, "--accept-low-confidence"]);
+    assert_eq!(mask.dimensions(), (2048, 1024));
+    assert!(said.contains("confidence low"), "{said}");
+    assert!(said.contains("wrote mask.png"), "{said}");
+
+    // Parchment has no colour that says sea, and is not a grey picture.
+    let world = fixture("testworlds/synth-parchment.jpg");
+    let (status, said) = dir.run(&["mask", &world, "-o", "no2.png"]);
+    assert_eq!(status, 1, "{said}");
+    assert!(said.contains("hardly any of it looks like sea"), "{said}");
+    assert!(!said.contains("height map: give"), "{said}");
+    assert!(said.contains("--sea-level N for a greyscale"), "{said}");
+    // It was no test of the user's that went wrong.
+    assert!(!said.contains("warning"), "{said}");
+}
+
+#[test]
+fn accepting_doubt_is_only_for_a_look_that_is_taken() {
+    let dir = Dir::new("accept");
+    let world = fixture("testworlds/synth-height.png");
     dir.refuse(
-        &["mask", &world, "-o", "no.png"],
+        &[
+            "mask",
+            &world,
+            "--sea-level",
+            "96",
+            "--accept-low-confidence",
+            "-o",
+            "no.png",
+        ],
+        2,
+        &["cannot be used with"],
+    );
+    half_clear(&dir, "clear.png");
+    dir.refuse(
+        &[
+            "mask",
+            "clear.png",
+            "--accept-low-confidence",
+            "-o",
+            "no.png",
+        ],
         2,
         &[
-            "not available yet",
-            "--mask",
-            "--sea-level",
-            "--sea-color",
-            "--land-file",
+            "--accept-low-confidence is for",
+            "this one is from the transparency",
         ],
     );
 }

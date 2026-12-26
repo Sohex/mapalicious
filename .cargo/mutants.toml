@@ -42,4 +42,9 @@ exclude_re = [
   # a whole turn, and `LandMask::at` takes longitudes modulo one.
   # guard: op=- fn=preview rows=1
   'crates/mapalicious-cli/src/preview\.rs:53:65: replace - with \+ in ',
+  # Detection's `verdict`: `< CLOSE_STEP` to `<=`. `step / far` less 0.65 is a
+  # multiple of 2^-54 wherever it comes near 0.15, and 0.15 is not one, so the
+  # two are never equal.
+  # guard: op=< fn=verdict rows=1
+  'crates/mapalicious/src/mask/detect/steps\.rs:94:87: replace < with <= in ',
 ]

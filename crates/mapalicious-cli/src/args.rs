@@ -80,7 +80,8 @@ impl NetcdfArgs {
 }
 
 /// Where to learn what is land. With none of these, the input decides: a NetCDF
-/// file by the variable that says it is land, a picture by its transparency.
+/// file by the variable that says it is land, a picture by its transparency or
+/// else by the look of it.
 #[derive(Debug, Args)]
 #[allow(clippy::doc_markdown, reason = "help is shown as it is written")]
 pub(crate) struct LandArgs {
@@ -131,6 +132,16 @@ pub(crate) struct LandArgs {
     /// Do not take the picture's transparency for its sea
     #[arg(long)]
     pub(crate) ignore_alpha: bool,
+
+    /// Take the mask found by the look of the picture even if it is not to be
+    /// trusted
+    #[arg(
+        long,
+        conflicts_with_all = [
+            "mask", "land_file", "land_var", "land_when", "sea_level", "sea_color"
+        ]
+    )]
+    pub(crate) accept_low_confidence: bool,
 }
 
 /// Write the land mask of a world: what is land and what is sea.
@@ -141,14 +152,19 @@ pub(crate) struct LandArgs {
 /// It comes from the first of these that there is: --mask, --land-file or a
 /// NetCDF input; the picture's transparency, where much of it is clear, some is
 /// solid and hardly any is between (solid is land); --sea-level; --sea-color.
-/// Telling land from sea by itself is not available yet. Lakes stay as the
-/// source has them.
+/// Lakes stay as the source has them.
+///
+/// With none of those, land and sea are told apart by the look of the picture,
+/// and small lakes are land. How sure that is gets printed as a number from 0
+/// to 1. Below 0.6 no mask is written, only any --preview; look at it, and then
+/// give one of the options above, or --accept-low-confidence.
 ///
 /// In a NetCDF grid, cells with no data, and places a regional grid does not
 /// reach, are sea: nothing says there is land there to keep whole.
 #[derive(Debug, Args)]
 #[command(after_help = "Examples:\n  \
-    mapalicious mask heights.png --sea-level 96 -o land.png --preview check.png\n  \
+    mapalicious mask world.png -o land.png --preview check.png\n  \
+    mapalicious mask heights.png --sea-level 96 -o land.png\n  \
     mapalicious mask world.nc --land-var surface_class --land-when \"== 1\" -o land.png")]
 pub(crate) struct MaskArgs {
     /// The world: a NetCDF, PNG or JPEG file, told apart by content

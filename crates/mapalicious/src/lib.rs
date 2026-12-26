@@ -11,7 +11,10 @@ mod sphere;
 mod tetra;
 
 pub use image::Image;
-pub use mask::{LandMask, MaskError, NotBlackAndWhite};
+pub use mask::{
+    CONFIDENT, ColourGroup, DetectOptions, Detection, Doubt, LandMask, MaskError, NotBlackAndWhite,
+    detect_land,
+};
 pub use orientation::Orientation;
 pub use projection::{Extent, Projection};
 pub use render::{

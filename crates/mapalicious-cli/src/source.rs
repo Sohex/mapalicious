@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use image::DynamicImage;
-use mapalicious::{Image, LandMask};
+use mapalicious::{DetectOptions, Detection, Image, LandMask, detect_land};
 
 use crate::args::{LandArgs, NetcdfArgs};
 use crate::config::InputConfig;
@@ -14,10 +14,6 @@ use crate::style::Style;
 use crate::{Failure, Selection, kind};
 
 const TOLERANCE: u8 = 16;
-
-/// The ways out, for when a picture does not say what is land.
-const WAYS: &str = "give --mask FILE, --sea-level N for a greyscale height map, --sea-color \
-                    COLOUR, or a NetCDF file with --land-file";
 
 /// What is asked for, from the command line and the input config.
 pub(crate) struct Request<'a> {
@@ -34,6 +30,9 @@ pub(crate) struct Found {
     /// What the mask was made from.
     pub(crate) from: String,
     pub(crate) notes: Vec<String>,
+    /// What was found by the look of the picture, if that is where the mask is
+    /// from.
+    pub(crate) detection: Option<Detection>,
     /// The input's picture, if it was wanted.
     pub(crate) picture: Option<Picture>,
     /// Every file that was read, so that none is written over.
@@ -179,6 +178,7 @@ struct FromPicture {
     mask: LandMask,
     from: String,
     notes: Vec<String>,
+    detection: Option<Detection>,
     picture: Picture,
 }
 
@@ -201,6 +201,7 @@ fn from_picture(request: &Request, image: DynamicImage) -> Result<FromPicture, F
                 mask,
                 from: format!("the transparency of {name}: solid is land, clear is sea"),
                 notes,
+                detection: None,
                 picture: picture::to_rgb(image),
             });
         }
@@ -228,6 +229,7 @@ fn from_picture(request: &Request, image: DynamicImage) -> Result<FromPicture, F
             mask: LandMask::from_bools(width, height, &above).map_err(|e| fail(&e))?,
             from: format!("the heights of {name}: above level {level} of 0 to {white} is land"),
             notes,
+            detection: None,
             picture: picture::to_rgb(image),
         });
     }
@@ -245,20 +247,20 @@ fn from_picture(request: &Request, image: DynamicImage) -> Result<FromPicture, F
             mask,
             from,
             notes,
+            detection: None,
             picture,
         });
     }
-    Err(automatic(request.input, &notes))
-}
-
-/// Telling land from sea by the look of the picture, which is yet to come.
-fn automatic(input: &Path, notes: &[String]) -> Failure {
-    let mut said = notes.to_vec();
-    said.push(format!(
-        "{}: telling land from sea automatically is not available yet; {WAYS}",
-        input.display()
-    ));
-    Failure::Usage(said.join("\n"))
+    let picture = picture::to_rgb(image);
+    let rgb = Image::new(width, height, &picture.rgb).map_err(|e| fail(&e))?;
+    let detection = detect_land(&rgb, &DetectOptions::default());
+    Ok(FromPicture {
+        mask: detection.mask.clone(),
+        from: format!("the look of {name}"),
+        notes,
+        detection: Some(detection),
+        picture,
+    })
 }
 
 /// The mask drawn in a picture of its own.
@@ -384,6 +386,7 @@ pub(crate) fn find(request: &Request) -> Result<Found, Failure> {
     read.extend(request.netcdf.input_config.clone());
     let mut notes = Vec::new();
     let mut picture = None;
+    let mut detection = None;
 
     // A picture is read whatever the mask comes from, so that a bad one is
     // refused either way.
@@ -430,10 +433,18 @@ pub(crate) fn find(request: &Request) -> Result<Found, Failure> {
             let found = from_picture(request, image.take().ok_or_else(not_one)?)?;
             notes.extend(found.notes);
             picture = Some(found.picture);
+            detection = found.detection;
             (found.mask.recentred(center), found.from, None)
         }
     };
 
+    if request.land.accept_low_confidence && detection.is_none() {
+        return Err(Failure::Usage(format!(
+            "{}: --accept-low-confidence is for a mask found by the look of a picture, and \
+             this one is from {from}",
+            request.input.display()
+        )));
+    }
     let picture = if !request.picture {
         None
     } else if netcdf_input {
@@ -451,6 +462,7 @@ pub(crate) fn find(request: &Request) -> Result<Found, Failure> {
         mask,
         from,
         notes,
+        detection,
         picture,
         read,
     })
