@@ -13,5 +13,15 @@
   "file": "natural-earth-land/ne_10m_land.zip",
   "url": "https://naciscdn.org/naturalearth/10m/physical/ne_10m_land.zip",
   "sha256": "e547d749445eaa0964aba76738090ec88f5e63c4585122170f98c67a7ea922dc"
+ },
+ "ncep-land": {
+  "file": "ncep-land/land.sfc.gauss.nc",
+  "url": "https://downloads.psl.noaa.gov/Datasets/ncep.reanalysis/surface_gauss/land.sfc.gauss.nc",
+  "sha256": "7da97a6d508a499302002891bb11e7c284d99019698cb89de1b5f5da37df3ca3"
+ },
+ "etopo120": {
+  "file": "etopo120/etopo120.cdf",
+  "url": "https://raw.githubusercontent.com/NOAA-PMEL/FerretDatasets/6a414651a142fefe9e3e079b012b2c93164e9d3b/data/etopo120.cdf",
+  "sha256": "48a8457b6c0df6a7527714d028b360a82c299444a6c02985eb95a330f66ccc7b"
  }
 }

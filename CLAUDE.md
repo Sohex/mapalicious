@@ -1,6 +1,6 @@
 ## Status
 
-`EXECUTION_PLAN.md` is the source of truth for scope, design, phases and acceptance criteria. Read the relevant phase before starting work on it. Phase 0 is in progress: the reference Python, the core fixtures and the test worlds exist, and there is no Rust yet.
+`EXECUTION_PLAN.md` is the source of truth for scope, design, phases and acceptance criteria. Read the relevant phase before starting work on it. Phase 0 is in progress: the reference Python, the core fixtures, the test worlds and the NetCDF samples exist, and there is no Rust yet.
 
 Update this file as the workspace appears, particularly the Commands section.
 
@@ -15,6 +15,7 @@ Reference fixtures, from the repo root (`fixtures/README.md` describes the files
 ```sh
 uv run --project tools/reference python tools/reference/make_fixtures.py [--check] [--only GROUP] [--jobs N]
 uv run --project tools/reference python -I tools/reference/make_worlds.py --check   # needs fetch_sources.py and refs/
+uv run --project tools/reference python -I tools/reference/make_netcdf.py --check  # same
 uv run --project tools/reference pytest tools/reference/tests
 uv run --project tools/reference python tools/reference/check_published.py   # needs refs/
 ```

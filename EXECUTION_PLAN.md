@@ -350,7 +350,7 @@ Do this before writing any Rust. It is the only thing that proves the port right
 - [x] Get Vesper as an equirectangular image, with its true land mask. Both are in
       `refs/exoplasim-T42/basemap/`.
 - [x] Commit reduced-size copies of those two for tests and the web demo.
-- [ ] Commit a few small `.nc` files covering the layouts listed in Phase 2. Include
+- [x] Commit a few small `.nc` files covering the layouts listed in Phase 2. Include
       some **not made by Vesper**, cut down from public datasets with licences that
       allow it, such as a reanalysis land-sea mask and a global elevation grid.
 - [ ] Set up the workspace, plus CI running `fmt`, `clippy`, tests and a wasm
@@ -424,6 +424,15 @@ Drawing:
 - [ ] `--colormap NAME` and `--range MIN,MAX` turn numbers into colour. Blend
       between cells for continuous data and never for categories, where halfway
       between class 1 and class 3 is not class 2.
+
+Choices the samples in `fixtures/netcdf/` already assume (change them together):
+
+- `--at` counts from 0;
+- a grid with no coordinate variables is refused, not assumed to cover the globe;
+- a truncated file is an error. The netCDF C library opens a cut-short classic file
+  and returns zeros for the rest, so check the length;
+- a `land_area_fraction` in percent is land at 50 and above, and two variables that
+  both claim by `standard_name` to be land are ambiguous.
 
 Not supported in v1, but **recognised and explained** instead of drawn wrongly:
 curved grids with two-dimensional latitudes and longitudes, rotated poles, and

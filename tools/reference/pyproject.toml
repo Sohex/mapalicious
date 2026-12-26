@@ -6,6 +6,7 @@ requires-python = "==3.14.*"
 # Exact pins: fixtures are compared byte for byte. These are the versions the
 # published map was drawn with.
 dependencies = [
+    "netcdf4==1.7.6",
     "numpy==2.5.2",
     "pillow==11.3.0",
     "scipy==1.18.0",

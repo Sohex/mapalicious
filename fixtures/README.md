@@ -15,6 +15,11 @@ uv run --project tools/reference python tools/reference/fetch_sources.py
 uv run --project tools/reference python -I tools/reference/make_worlds.py
 uv run --project tools/reference python -I tools/reference/make_worlds.py --check
 
+# The NetCDF samples (netcdf/). The public real files need the downloads and the
+# Vesper ones need refs/.
+uv run --project tools/reference python -I tools/reference/make_netcdf.py
+uv run --project tools/reference python -I tools/reference/make_netcdf.py --check
+
 # The searches on them. seed-stats is about half an hour of CPU and is only run
 # when named; it resumes, `--jobs N` spreads it over processes without changing
 # the output, and `--world NAME` limits either group to one world.
@@ -26,7 +31,8 @@ Each group (`mesh`, `points`, `worlds`, `solver`, `renders`, `solver-worlds`,
 `renders-worlds`, `seed-stats`) is one directory with its scalars in JSON.
 `--check` is byte-exact for the pinned library versions on one machine; a CPU
 with different SIMD support may differ in the last bits. `make_worlds.py --check`
-exits 2, naming them, if it lacks the inputs for some worlds.
+and `make_netcdf.py --check` exit 2, naming them, if they lack the inputs for some
+worlds or files.
 
 ## Formats and conventions
 
@@ -226,3 +232,57 @@ seed is a different set of interior samples as well as of trials, so each
 tetrahedral result is also scored `on_standard_samples`, those of
 `solver/samples/`: compare a port's answers there. `tier` is 1 if the normal
 limits were met, 2 or 3 if the search had to loosen them.
+
+## netcdf/
+
+Small `.nc` files for the CLI's NetCDF input, and `manifest.json` saying what each
+tests and what a reader should make of it.
+
+Most hold one synthetic world in different layouts, on a 72x36 grid (5 degrees,
+cell-centred unless the file says otherwise). With latitude `a` and longitude
+`o`:
+
+- **field** `= 50 + 30 sin a + 16 cos a sin o + 8 cos a cos o + 6 sin 2a cos 2o`
+- **elevation** in whole metres `= round(1000 (0.5 sin a - 0.15 + cos a (sin o +
+  0.6 cos(2o + 60))))`; **land** is elevation > 0
+- **surface_class**: 0 ocean, 1 land, 2 inland water (land within 12 degrees of
+  30N 90E). **cover**: 0 ocean, 3 inland water, land 1 from 20N, 2 down to 20S,
+  5 below
+- **land fraction** `= clip(0.5 + elevation / 1000, 0, 1)`
+- files with missing data have none within 25 degrees of 20N 60W
+- extra dimensions add `1000 time + 100 level` (indices from 0)
+
+Per file, the manifest gives:
+
+- `outcome`, with no options: `draws`; `needs-choice` (draws once `options` are
+  given, stop and list the choices otherwise); `unsupported` (recognise it and
+  say why); `invalid`. `reason` says what the message should be about.
+- `options`: `var`, `at` (dimension to index, counted from 0), `lat_var`,
+  `lon_var`.
+- `axes`: the coordinate variables and how they are found (`cf`, `name`,
+  `override`), their length and end values as stored, their spacing, and the
+  drawn variable's dimension order.
+- `points`: decoded values, within `tolerance`, at the grid node nearest each of
+  the manifest's `places`; longitudes are given in -180..180. `missing` means no
+  data there, `outside` that a regional grid does not reach it.
+- `land`: the `--land-var` and `--land-when` to use, whether it is land at each
+  point, the area fraction (weighted by cos latitude), and `auto`: the variable
+  to use unasked, `"ambiguous"` if two claim to be land, or null. A
+  `wrong_variable` is one that must not be picked, with what it would give.
+
+A reader must not trust a successful open: the netCDF C library reads
+`invalid-truncated-classic.nc` without complaint and returns zeros for the
+missing part.
+
+### Real files
+
+| File | What it is | Licence |
+|---|---|---|
+| `real-ncep-land.nc` | NCEP-NCAR Reanalysis 1 land-sea mask (`land.sfc.gauss.nc`), unmodified | US government data, public domain; acknowledgement requested |
+| `real-etopo120.nc` | 2 degree ETOPO relief from NOAA PMEL's FerretDatasets (`etopo120.cdf`), unmodified | The Unlicense |
+| `real-vesper-classification.nc` | Vesper's `baseline_classification.nc`, unmodified | the project owner's |
+| `real-vesper-planet.nc` | Vesper's `planet.nc`, keeping `lat`, `lon`, `elevation_km`, `land_mask` and `surface_class` | the project owner's |
+
+Required credits: "NCEP-NCAR Reanalysis 1 data provided by the NOAA PSL, Boulder,
+Colorado, USA, from https://psl.noaa.gov", and "NOAA PMEL FerretDatasets; ETOPO
+from the NOAA National Geophysical Data Center".

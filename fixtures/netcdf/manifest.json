@@ -1,0 +1,7039 @@
+{
+ "versions": {
+  "netCDF4": "1.7.6",
+  "netcdf-c": "4.10.1",
+  "hdf5": "2.2.0",
+  "numpy": "2.5.2"
+ },
+ "places": {
+  "north": [
+   72,
+   -100
+  ],
+  "east": [
+   12,
+   100
+  ],
+  "southwest": [
+   -33,
+   -130
+  ],
+  "dateline_west": [
+   2,
+   178
+  ],
+  "dateline_east": [
+   2,
+   -178
+  ],
+  "greenwich": [
+   -47,
+   1
+  ],
+  "south": [
+   -86,
+   37
+  ],
+  "hole_west": [
+   20,
+   -68
+  ],
+  "hole_east": [
+   20,
+   -52
+  ],
+  "inland": [
+   30,
+   90
+  ],
+  "basin": [
+   47,
+   90
+  ]
+ },
+ "files": {
+  "axes-axis-attr.nc": {
+   "tests": "axes known only by the axis attribute",
+   "outcome": "draws",
+   "variable": "field",
+   "quantity": "field",
+   "format": "NETCDF3_CLASSIC",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "a",
+     "dimension": "a",
+     "found_by": "cf",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "b",
+     "dimension": "b",
+     "found_by": "cf",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "a",
+     "b"
+    ]
+   },
+   "units": "K",
+   "step": null,
+   "offset": null,
+   "tolerance": 1e-05,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 70.2745647,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 68.511522,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 19.8476409,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 44.5419933,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 43.1475014,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 27.7983355,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 20.5949135,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": 47.6520758,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": 53.1543979,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 74.4775595,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 77.1988026,
+     "missing": false
+    }
+   ]
+  },
+  "axes-names-lat-lon.nc": {
+   "tests": "axes with the common names 'lat' and 'lon', no attributes",
+   "outcome": "draws",
+   "variable": "field",
+   "quantity": "field",
+   "format": "NETCDF3_CLASSIC",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "name",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "name",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "lat",
+     "lon"
+    ]
+   },
+   "units": "K",
+   "step": null,
+   "offset": null,
+   "tolerance": 1e-05,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 70.2745647,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 68.511522,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 19.8476409,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 44.5419933,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 43.1475014,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 27.7983355,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 20.5949135,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": 47.6520758,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": 53.1543979,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 74.4775595,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 77.1988026,
+     "missing": false
+    }
+   ]
+  },
+  "axes-names-long.nc": {
+   "tests": "axes with the common names 'latitude' and 'longitude', no attributes",
+   "outcome": "draws",
+   "variable": "field",
+   "quantity": "field",
+   "format": "NETCDF3_CLASSIC",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "latitude",
+     "dimension": "latitude",
+     "found_by": "name",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "longitude",
+     "dimension": "longitude",
+     "found_by": "name",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "latitude",
+     "longitude"
+    ]
+   },
+   "units": "K",
+   "step": null,
+   "offset": null,
+   "tolerance": 1e-05,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 70.2745647,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 68.511522,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 19.8476409,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 44.5419933,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 43.1475014,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 27.7983355,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 20.5949135,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": 47.6520758,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": 53.1543979,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 74.4775595,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 77.1988026,
+     "missing": false
+    }
+   ]
+  },
+  "axes-names-y-x.nc": {
+   "tests": "axes with the common names 'y' and 'x', no attributes",
+   "outcome": "draws",
+   "variable": "field",
+   "quantity": "field",
+   "format": "NETCDF3_CLASSIC",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "y",
+     "dimension": "y",
+     "found_by": "name",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "x",
+     "dimension": "x",
+     "found_by": "name",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "y",
+     "x"
+    ]
+   },
+   "units": "K",
+   "step": null,
+   "offset": null,
+   "tolerance": 1e-05,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 70.2745647,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 68.511522,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 19.8476409,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 44.5419933,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 43.1475014,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 27.7983355,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 20.5949135,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": 47.6520758,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": 53.1543979,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 74.4775595,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 77.1988026,
+     "missing": false
+    }
+   ]
+  },
+  "axes-override.nc": {
+   "tests": "axes only identifiable by --lat-var and --lon-var",
+   "outcome": "needs-choice",
+   "variable": "field",
+   "quantity": "field",
+   "format": "NETCDF3_CLASSIC",
+   "options": {
+    "lat_var": "coord_1",
+    "lon_var": "coord_2"
+   },
+   "axes": {
+    "lat": {
+     "variable": "coord_1",
+     "dimension": "coord_1",
+     "found_by": "override",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "coord_2",
+     "dimension": "coord_2",
+     "found_by": "override",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "coord_1",
+     "coord_2"
+    ]
+   },
+   "units": "K",
+   "step": null,
+   "offset": null,
+   "tolerance": 1e-05,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 70.2745647,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 68.511522,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 19.8476409,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 44.5419933,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 43.1475014,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 27.7983355,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 20.5949135,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": 47.6520758,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": 53.1543979,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 74.4775595,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 77.1988026,
+     "missing": false
+    }
+   ],
+   "reason": "cannot tell which variables are latitude and longitude"
+  },
+  "axes-standard-name.nc": {
+   "tests": "axes known only by standard_name",
+   "outcome": "draws",
+   "variable": "field",
+   "quantity": "field",
+   "format": "NETCDF3_CLASSIC",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "a",
+     "dimension": "a",
+     "found_by": "cf",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "b",
+     "dimension": "b",
+     "found_by": "cf",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "a",
+     "b"
+    ]
+   },
+   "units": "K",
+   "step": null,
+   "offset": null,
+   "tolerance": 1e-05,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 70.2745647,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 68.511522,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 19.8476409,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 44.5419933,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 43.1475014,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 27.7983355,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 20.5949135,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": 47.6520758,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": 53.1543979,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 74.4775595,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 77.1988026,
+     "missing": false
+    }
+   ]
+  },
+  "axes-units.nc": {
+   "tests": "axes known only by CF units, under unhelpful names",
+   "outcome": "draws",
+   "variable": "field",
+   "quantity": "field",
+   "format": "NETCDF3_CLASSIC",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "a",
+     "dimension": "a",
+     "found_by": "cf",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "b",
+     "dimension": "b",
+     "found_by": "cf",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "a",
+     "b"
+    ]
+   },
+   "units": "K",
+   "step": null,
+   "offset": null,
+   "tolerance": 1e-05,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 70.2745647,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 68.511522,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 19.8476409,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 44.5419933,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 43.1475014,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 27.7983355,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 20.5949135,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": 47.6520758,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": 53.1543979,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 74.4775595,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 77.1988026,
+     "missing": false
+    }
+   ]
+  },
+  "base.nc": {
+   "tests": "reference layout: (lat, lon), north to south, longitudes from -177.5, CF axes",
+   "outcome": "draws",
+   "variable": "field",
+   "quantity": "field",
+   "format": "NETCDF3_CLASSIC",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "lat",
+     "lon"
+    ]
+   },
+   "units": "K",
+   "step": null,
+   "offset": null,
+   "tolerance": 1e-05,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 70.2745647,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 68.511522,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 19.8476409,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 44.5419933,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 43.1475014,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 27.7983355,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 20.5949135,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": 47.6520758,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": 53.1543979,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 74.4775595,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 77.1988026,
+     "missing": false
+    }
+   ]
+  },
+  "candidates.nc": {
+   "tests": "several drawable variables (and one that is not): one must be chosen",
+   "outcome": "needs-choice",
+   "variable": "field",
+   "quantity": "field",
+   "format": "NETCDF3_CLASSIC",
+   "options": {
+    "var": "field"
+   },
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "lat",
+     "lon"
+    ]
+   },
+   "units": "K",
+   "step": null,
+   "offset": null,
+   "extra_dimensions": [],
+   "tolerance": 0.00025,
+   "reason": "several variables can be drawn",
+   "candidates": [
+    "field",
+    "field_plus_200"
+   ],
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 70.2745647,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 68.511522,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 19.8476409,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 44.5419933,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 43.1475014,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 27.7983355,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 20.5949135,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": 47.6520758,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": 53.1543979,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 74.4775595,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 77.1988026,
+     "missing": false
+    }
+   ]
+  },
+  "combined-flipped.nc": {
+   "tests": "(lon, lat), south to north, longitudes from 0, together",
+   "outcome": "draws",
+   "variable": "field",
+   "quantity": "field",
+   "format": "NETCDF3_CLASSIC",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 36,
+     "first": -87.5,
+     "last": 87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 72,
+     "first": 2.5,
+     "last": 357.5
+    },
+    "order": [
+     "lon",
+     "lat"
+    ]
+   },
+   "units": "K",
+   "step": null,
+   "offset": null,
+   "tolerance": 1e-05,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 70.2745647,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 68.511522,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 19.8476409,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 44.5419933,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 43.1475014,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 27.7983355,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 20.5949135,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 17.5,
+     "lon": -67.5,
+     "value": 45.4095555,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 17.5,
+     "lon": -52.5,
+     "value": 50.6689952,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 27.5,
+     "lon": 87.5,
+     "value": 73.4444413,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 77.1988026,
+     "missing": false
+    }
+   ]
+  },
+  "dims-lon-lat.nc": {
+   "tests": "dimension order (lon, lat)",
+   "outcome": "draws",
+   "variable": "field",
+   "quantity": "field",
+   "format": "NETCDF3_CLASSIC",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "lon",
+     "lat"
+    ]
+   },
+   "units": "K",
+   "step": null,
+   "offset": null,
+   "tolerance": 1e-05,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 70.2745647,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 68.511522,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 19.8476409,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 44.5419933,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 43.1475014,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 27.7983355,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 20.5949135,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": 47.6520758,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": 53.1543979,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 74.4775595,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 77.1988026,
+     "missing": false
+    }
+   ]
+  },
+  "extra-dim-trailing.nc": {
+   "tests": "the extra dimension last: (lon, lat, time)",
+   "outcome": "needs-choice",
+   "variable": "field",
+   "quantity": "field",
+   "format": "NETCDF3_CLASSIC",
+   "options": {
+    "at": {
+     "time": 1
+    }
+   },
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "lon",
+     "lat",
+     "time"
+    ]
+   },
+   "units": "K",
+   "step": null,
+   "offset": null,
+   "extra_dimensions": [
+    {
+     "name": "time",
+     "size": 3
+    }
+   ],
+   "tolerance": 0.00025,
+   "reason": "choose a time",
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 1070.2745647,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 1068.511522,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 1019.8476409,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 1044.5419933,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 1043.1475014,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 1027.7983355,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 1020.5949135,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": 1047.6520758,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": 1053.1543979,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 1074.4775595,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 1077.1988026,
+     "missing": false
+    }
+   ]
+  },
+  "extra-dims.nc": {
+   "tests": "time (unlimited) and level, two variables: slice t, k is field + 1000 t + 100 k, and other_time its negative",
+   "outcome": "needs-choice",
+   "variable": "field",
+   "quantity": "field",
+   "format": "NETCDF3_CLASSIC",
+   "options": {
+    "var": "field",
+    "at": {
+     "time": 2,
+     "level": 1
+    }
+   },
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "time",
+     "level",
+     "lat",
+     "lon"
+    ]
+   },
+   "units": "K",
+   "step": null,
+   "offset": null,
+   "extra_dimensions": [
+    {
+     "name": "time",
+     "size": 3
+    },
+    {
+     "name": "level",
+     "size": 2
+    }
+   ],
+   "tolerance": 0.00025,
+   "reason": "choose a variable, a time and a level",
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 2170.2745647,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 2168.511522,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 2119.8476409,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 2144.5419933,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 2143.1475014,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 2127.7983355,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 2120.5949135,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": 2147.6520758,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": 2153.1543979,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 2174.4775595,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 2177.1988026,
+     "missing": false
+    }
+   ]
+  },
+  "format-64bit-offset.nc": {
+   "tests": "64-bit offset (CDF2), f64",
+   "outcome": "draws",
+   "variable": "field",
+   "quantity": "field",
+   "format": "NETCDF3_64BIT_OFFSET",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "lat",
+     "lon"
+    ]
+   },
+   "units": "K",
+   "step": null,
+   "offset": null,
+   "tolerance": 1e-05,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 70.2745647,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 68.511522,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 19.8476409,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 44.5419933,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 43.1475014,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 27.7983355,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 20.5949135,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": 47.6520758,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": 53.1543979,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 74.4775595,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 77.1988026,
+     "missing": false
+    }
+   ]
+  },
+  "format-cdf5.nc": {
+   "tests": "64-bit data (CDF5), i32 packed",
+   "outcome": "draws",
+   "variable": "field",
+   "quantity": "field",
+   "format": "NETCDF3_64BIT_DATA",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "lat",
+     "lon"
+    ]
+   },
+   "units": "K",
+   "step": 0.001,
+   "offset": 0.0,
+   "tolerance": 1e-06,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 70.275,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 68.512,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 19.848,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 44.542,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 43.148,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 27.798,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 20.595,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": 47.652,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": 53.154,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 74.478,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 77.199,
+     "missing": false
+    }
+   ]
+  },
+  "format-netcdf4-bigendian.nc": {
+   "tests": "NetCDF-4 with big-endian storage, f32",
+   "outcome": "draws",
+   "variable": "field",
+   "quantity": "field",
+   "format": "NETCDF4",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "lat",
+     "lon"
+    ]
+   },
+   "units": "K",
+   "step": null,
+   "offset": null,
+   "tolerance": 1e-05,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 70.2745647,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 68.511522,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 19.8476409,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 44.5419933,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 43.1475014,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 27.7983355,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 20.5949135,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": 47.6520758,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": 53.1543979,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 74.4775595,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 77.1988026,
+     "missing": false
+    }
+   ]
+  },
+  "format-netcdf4-classic.nc": {
+   "tests": "NetCDF-4 classic model, i16 packed, f32 coordinates",
+   "outcome": "draws",
+   "variable": "field",
+   "quantity": "field",
+   "format": "NETCDF4_CLASSIC",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "lat",
+     "lon"
+    ]
+   },
+   "units": "K",
+   "step": 0.01,
+   "offset": 0.0,
+   "tolerance": 1e-06,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 70.27,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 68.51,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 19.85,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 44.54,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 43.15,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 27.8,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 20.59,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": 47.65,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": 53.15,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 74.48,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 77.2,
+     "missing": false
+    }
+   ]
+  },
+  "format-netcdf4-deflate.nc": {
+   "tests": "NetCDF-4 with deflate, shuffle and chunks that do not divide the grid, f64",
+   "outcome": "draws",
+   "variable": "field",
+   "quantity": "field",
+   "format": "NETCDF4",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "lat",
+     "lon"
+    ]
+   },
+   "units": "K",
+   "step": null,
+   "offset": null,
+   "tolerance": 1e-05,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 70.2745647,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 68.511522,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 19.8476409,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 44.5419933,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 43.1475014,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 27.7983355,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 20.5949135,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": 47.6520758,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": 53.1543979,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 74.4775595,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 77.1988026,
+     "missing": false
+    }
+   ]
+  },
+  "format-netcdf4-strings.nc": {
+   "tests": "attributes stored as NC_STRING rather than characters",
+   "outcome": "draws",
+   "variable": "field",
+   "quantity": "field",
+   "format": "NETCDF4",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "lat",
+     "lon"
+    ]
+   },
+   "units": "K",
+   "step": null,
+   "offset": null,
+   "tolerance": 1e-05,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 70.2745647,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 68.511522,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 19.8476409,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 44.5419933,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 43.1475014,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 27.7983355,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 20.5949135,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": 47.6520758,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": 53.1543979,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 74.4775595,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 77.1988026,
+     "missing": false
+    }
+   ]
+  },
+  "invalid-dimension.nc": {
+   "tests": "the header gives a dimension more values than the file holds",
+   "outcome": "invalid",
+   "options": {},
+   "derived": "base.nc with the size of dimension lat changed from 36 to 100000",
+   "reason": "damaged or not a NetCDF file"
+  },
+  "invalid-empty.nc": {
+   "tests": "a zero-length file",
+   "outcome": "invalid",
+   "options": {},
+   "derived": "nothing",
+   "reason": "damaged or not a NetCDF file"
+  },
+  "invalid-magic.nc": {
+   "tests": "wrong magic number",
+   "outcome": "invalid",
+   "options": {},
+   "derived": "base.nc with its first 4 bytes replaced",
+   "reason": "damaged or not a NetCDF file"
+  },
+  "invalid-truncated-classic.nc": {
+   "tests": "a classic file cut short: the netCDF C library opens it regardless",
+   "outcome": "invalid",
+   "options": {},
+   "derived": "first half of base.nc",
+   "reason": "damaged or not a NetCDF file"
+  },
+  "invalid-truncated-hdf5.nc": {
+   "tests": "a NetCDF-4 file cut short",
+   "outcome": "invalid",
+   "options": {},
+   "derived": "first half of format-netcdf4-deflate.nc",
+   "reason": "damaged or not a NetCDF file"
+  },
+  "land-area-fraction.nc": {
+   "tests": "CF standard_name land_area_fraction, in percent",
+   "outcome": "draws",
+   "variable": "sftlf",
+   "quantity": "land_percent",
+   "format": "NETCDF3_CLASSIC",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "lat",
+     "lon"
+    ]
+   },
+   "units": "%",
+   "step": null,
+   "offset": null,
+   "tolerance": 1e-05,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 38.5,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 100,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 75.9,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 58.2,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 18.2,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": 20,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 100,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 100,
+     "missing": false
+    }
+   ],
+   "land": {
+    "options": {
+     "land_var": "sftlf",
+     "land_when": ">= 50"
+    },
+    "auto": "sftlf",
+    "area_fraction": 0.4728836,
+    "points": [
+     {
+      "name": "north",
+      "lat": 72.5,
+      "lon": -102.5,
+      "land": false
+     },
+     {
+      "name": "east",
+      "lat": 12.5,
+      "lon": 97.5,
+      "land": true
+     },
+     {
+      "name": "southwest",
+      "lat": -32.5,
+      "lon": -132.5,
+      "land": false
+     },
+     {
+      "name": "dateline_west",
+      "lat": 2.5,
+      "lon": 177.5,
+      "land": true
+     },
+     {
+      "name": "dateline_east",
+      "lat": 2.5,
+      "lon": -177.5,
+      "land": true
+     },
+     {
+      "name": "greenwich",
+      "lat": -47.5,
+      "lon": 2.5,
+      "land": false
+     },
+     {
+      "name": "south",
+      "lat": -87.5,
+      "lon": 37.5,
+      "land": false
+     },
+     {
+      "name": "hole_west",
+      "lat": 22.5,
+      "lon": -67.5,
+      "land": false
+     },
+     {
+      "name": "hole_east",
+      "lat": 22.5,
+      "lon": -52.5,
+      "land": false
+     },
+     {
+      "name": "inland",
+      "lat": 32.5,
+      "lon": 87.5,
+      "land": true
+     },
+     {
+      "name": "basin",
+      "lat": 47.5,
+      "lon": 87.5,
+      "land": true
+     }
+    ]
+   }
+  },
+  "land-binary-mask.nc": {
+   "tests": "CF standard_name land_binary_mask: used without being asked",
+   "outcome": "draws",
+   "variable": "mask",
+   "quantity": "land_binary",
+   "format": "NETCDF3_CLASSIC",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "lat",
+     "lon"
+    ]
+   },
+   "units": null,
+   "step": 1.0,
+   "offset": 0.0,
+   "tolerance": 1e-06,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 1,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 1,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 1,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 1,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 1,
+     "missing": false
+    }
+   ],
+   "categorical": true,
+   "land": {
+    "options": {
+     "land_var": "mask",
+     "land_when": "== 1"
+    },
+    "auto": "mask",
+    "area_fraction": 0.4728836,
+    "points": [
+     {
+      "name": "north",
+      "lat": 72.5,
+      "lon": -102.5,
+      "land": false
+     },
+     {
+      "name": "east",
+      "lat": 12.5,
+      "lon": 97.5,
+      "land": true
+     },
+     {
+      "name": "southwest",
+      "lat": -32.5,
+      "lon": -132.5,
+      "land": false
+     },
+     {
+      "name": "dateline_west",
+      "lat": 2.5,
+      "lon": 177.5,
+      "land": true
+     },
+     {
+      "name": "dateline_east",
+      "lat": 2.5,
+      "lon": -177.5,
+      "land": true
+     },
+     {
+      "name": "greenwich",
+      "lat": -47.5,
+      "lon": 2.5,
+      "land": false
+     },
+     {
+      "name": "south",
+      "lat": -87.5,
+      "lon": 37.5,
+      "land": false
+     },
+     {
+      "name": "hole_west",
+      "lat": 22.5,
+      "lon": -67.5,
+      "land": false
+     },
+     {
+      "name": "hole_east",
+      "lat": 22.5,
+      "lon": -52.5,
+      "land": false
+     },
+     {
+      "name": "inland",
+      "lat": 32.5,
+      "lon": 87.5,
+      "land": true
+     },
+     {
+      "name": "basin",
+      "lat": 47.5,
+      "lon": 87.5,
+      "land": true
+     }
+    ]
+   }
+  },
+  "land-classes.nc": {
+   "tests": "land as one class of several",
+   "outcome": "draws",
+   "variable": "surface_class",
+   "quantity": "surface_class",
+   "format": "NETCDF3_CLASSIC",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "lat",
+     "lon"
+    ]
+   },
+   "units": null,
+   "step": 1.0,
+   "offset": 0.0,
+   "tolerance": 1e-06,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 1,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 1,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 1,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 2,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 1,
+     "missing": false
+    }
+   ],
+   "categorical": true,
+   "land": {
+    "options": {
+     "land_var": "surface_class",
+     "land_when": "== 1"
+    },
+    "auto": null,
+    "area_fraction": 0.4624323,
+    "points": [
+     {
+      "name": "north",
+      "lat": 72.5,
+      "lon": -102.5,
+      "land": false
+     },
+     {
+      "name": "east",
+      "lat": 12.5,
+      "lon": 97.5,
+      "land": true
+     },
+     {
+      "name": "southwest",
+      "lat": -32.5,
+      "lon": -132.5,
+      "land": false
+     },
+     {
+      "name": "dateline_west",
+      "lat": 2.5,
+      "lon": 177.5,
+      "land": true
+     },
+     {
+      "name": "dateline_east",
+      "lat": 2.5,
+      "lon": -177.5,
+      "land": true
+     },
+     {
+      "name": "greenwich",
+      "lat": -47.5,
+      "lon": 2.5,
+      "land": false
+     },
+     {
+      "name": "south",
+      "lat": -87.5,
+      "lon": 37.5,
+      "land": false
+     },
+     {
+      "name": "hole_west",
+      "lat": 22.5,
+      "lon": -67.5,
+      "land": false
+     },
+     {
+      "name": "hole_east",
+      "lat": 22.5,
+      "lon": -52.5,
+      "land": false
+     },
+     {
+      "name": "inland",
+      "lat": 32.5,
+      "lon": 87.5,
+      "land": false
+     },
+     {
+      "name": "basin",
+      "lat": 47.5,
+      "lon": 87.5,
+      "land": true
+     }
+    ]
+   }
+  },
+  "land-elevation.nc": {
+   "tests": "land as positive elevation, int16 metres",
+   "outcome": "draws",
+   "variable": "z",
+   "quantity": "elevation",
+   "format": "NETCDF3_CLASSIC",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "lat",
+     "lon"
+    ]
+   },
+   "units": "m",
+   "step": 1.0,
+   "offset": 0.0,
+   "tolerance": 1e-06,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": -115,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 775,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": -1499,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 259,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 82,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": -318,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": -641,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": -669,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": -300,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 671,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 661,
+     "missing": false
+    }
+   ],
+   "land": {
+    "options": {
+     "land_var": "z",
+     "land_when": "> 0"
+    },
+    "auto": null,
+    "area_fraction": 0.4728836,
+    "points": [
+     {
+      "name": "north",
+      "lat": 72.5,
+      "lon": -102.5,
+      "land": false
+     },
+     {
+      "name": "east",
+      "lat": 12.5,
+      "lon": 97.5,
+      "land": true
+     },
+     {
+      "name": "southwest",
+      "lat": -32.5,
+      "lon": -132.5,
+      "land": false
+     },
+     {
+      "name": "dateline_west",
+      "lat": 2.5,
+      "lon": 177.5,
+      "land": true
+     },
+     {
+      "name": "dateline_east",
+      "lat": 2.5,
+      "lon": -177.5,
+      "land": true
+     },
+     {
+      "name": "greenwich",
+      "lat": -47.5,
+      "lon": 2.5,
+      "land": false
+     },
+     {
+      "name": "south",
+      "lat": -87.5,
+      "lon": 37.5,
+      "land": false
+     },
+     {
+      "name": "hole_west",
+      "lat": 22.5,
+      "lon": -67.5,
+      "land": false
+     },
+     {
+      "name": "hole_east",
+      "lat": 22.5,
+      "lon": -52.5,
+      "land": false
+     },
+     {
+      "name": "inland",
+      "lat": 32.5,
+      "lon": 87.5,
+      "land": true
+     },
+     {
+      "name": "basin",
+      "lat": 47.5,
+      "lon": 87.5,
+      "land": true
+     }
+    ]
+   }
+  },
+  "land-fraction.nc": {
+   "tests": "land as a fraction from 0 to 1, no standard_name",
+   "outcome": "draws",
+   "variable": "lsm",
+   "quantity": "land_fraction",
+   "format": "NETCDF3_CLASSIC",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "lat",
+     "lon"
+    ]
+   },
+   "units": "1",
+   "step": null,
+   "offset": null,
+   "tolerance": 1e-05,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 0.385,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 1,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 0.759,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 0.582,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 0.182,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": 0.2,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 1,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 1,
+     "missing": false
+    }
+   ],
+   "land": {
+    "options": {
+     "land_var": "lsm",
+     "land_when": ">= 0.5"
+    },
+    "auto": null,
+    "area_fraction": 0.4728836,
+    "points": [
+     {
+      "name": "north",
+      "lat": 72.5,
+      "lon": -102.5,
+      "land": false
+     },
+     {
+      "name": "east",
+      "lat": 12.5,
+      "lon": 97.5,
+      "land": true
+     },
+     {
+      "name": "southwest",
+      "lat": -32.5,
+      "lon": -132.5,
+      "land": false
+     },
+     {
+      "name": "dateline_west",
+      "lat": 2.5,
+      "lon": 177.5,
+      "land": true
+     },
+     {
+      "name": "dateline_east",
+      "lat": 2.5,
+      "lon": -177.5,
+      "land": true
+     },
+     {
+      "name": "greenwich",
+      "lat": -47.5,
+      "lon": 2.5,
+      "land": false
+     },
+     {
+      "name": "south",
+      "lat": -87.5,
+      "lon": 37.5,
+      "land": false
+     },
+     {
+      "name": "hole_west",
+      "lat": 22.5,
+      "lon": -67.5,
+      "land": false
+     },
+     {
+      "name": "hole_east",
+      "lat": 22.5,
+      "lon": -52.5,
+      "land": false
+     },
+     {
+      "name": "inland",
+      "lat": 32.5,
+      "lon": 87.5,
+      "land": true
+     },
+     {
+      "name": "basin",
+      "lat": 47.5,
+      "lon": 87.5,
+      "land": true
+     }
+    ]
+   }
+  },
+  "land-ocean-mask.nc": {
+   "tests": "an ocean mask: land is 0",
+   "outcome": "draws",
+   "variable": "ocean",
+   "quantity": "ocean",
+   "format": "NETCDF3_CLASSIC",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "lat",
+     "lon"
+    ]
+   },
+   "units": null,
+   "step": 1.0,
+   "offset": 0.0,
+   "tolerance": 1e-06,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 1,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 1,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 1,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 1,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": 1,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": 1,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 0,
+     "missing": false
+    }
+   ],
+   "categorical": true,
+   "land": {
+    "options": {
+     "land_var": "ocean",
+     "land_when": "== 0"
+    },
+    "auto": null,
+    "area_fraction": 0.4728836,
+    "points": [
+     {
+      "name": "north",
+      "lat": 72.5,
+      "lon": -102.5,
+      "land": false
+     },
+     {
+      "name": "east",
+      "lat": 12.5,
+      "lon": 97.5,
+      "land": true
+     },
+     {
+      "name": "southwest",
+      "lat": -32.5,
+      "lon": -132.5,
+      "land": false
+     },
+     {
+      "name": "dateline_west",
+      "lat": 2.5,
+      "lon": 177.5,
+      "land": true
+     },
+     {
+      "name": "dateline_east",
+      "lat": 2.5,
+      "lon": -177.5,
+      "land": true
+     },
+     {
+      "name": "greenwich",
+      "lat": -47.5,
+      "lon": 2.5,
+      "land": false
+     },
+     {
+      "name": "south",
+      "lat": -87.5,
+      "lon": 37.5,
+      "land": false
+     },
+     {
+      "name": "hole_west",
+      "lat": 22.5,
+      "lon": -67.5,
+      "land": false
+     },
+     {
+      "name": "hole_east",
+      "lat": 22.5,
+      "lon": -52.5,
+      "land": false
+     },
+     {
+      "name": "inland",
+      "lat": 32.5,
+      "lon": 87.5,
+      "land": true
+     },
+     {
+      "name": "basin",
+      "lat": 47.5,
+      "lon": 87.5,
+      "land": true
+     }
+    ]
+   }
+  },
+  "land-several-classes.nc": {
+   "tests": "land as several classes",
+   "outcome": "draws",
+   "variable": "cover",
+   "quantity": "cover",
+   "format": "NETCDF3_CLASSIC",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "lat",
+     "lon"
+    ]
+   },
+   "units": null,
+   "step": 1.0,
+   "offset": 0.0,
+   "tolerance": 1e-06,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 2,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 2,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 2,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 3,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 1,
+     "missing": false
+    }
+   ],
+   "categorical": true,
+   "land": {
+    "options": {
+     "land_var": "cover",
+     "land_when": "in 1,2,5"
+    },
+    "auto": null,
+    "area_fraction": 0.4624323,
+    "points": [
+     {
+      "name": "north",
+      "lat": 72.5,
+      "lon": -102.5,
+      "land": false
+     },
+     {
+      "name": "east",
+      "lat": 12.5,
+      "lon": 97.5,
+      "land": true
+     },
+     {
+      "name": "southwest",
+      "lat": -32.5,
+      "lon": -132.5,
+      "land": false
+     },
+     {
+      "name": "dateline_west",
+      "lat": 2.5,
+      "lon": 177.5,
+      "land": true
+     },
+     {
+      "name": "dateline_east",
+      "lat": 2.5,
+      "lon": -177.5,
+      "land": true
+     },
+     {
+      "name": "greenwich",
+      "lat": -47.5,
+      "lon": 2.5,
+      "land": false
+     },
+     {
+      "name": "south",
+      "lat": -87.5,
+      "lon": 37.5,
+      "land": false
+     },
+     {
+      "name": "hole_west",
+      "lat": 22.5,
+      "lon": -67.5,
+      "land": false
+     },
+     {
+      "name": "hole_east",
+      "lat": 22.5,
+      "lon": -52.5,
+      "land": false
+     },
+     {
+      "name": "inland",
+      "lat": 32.5,
+      "lon": 87.5,
+      "land": false
+     },
+     {
+      "name": "basin",
+      "lat": 47.5,
+      "lon": 87.5,
+      "land": true
+     }
+    ]
+   }
+  },
+  "land-trap.nc": {
+   "tests": "a variable called land_mask that says it is not the land mask",
+   "outcome": "needs-choice",
+   "variable": "surface_class",
+   "quantity": "surface_class",
+   "format": "NETCDF3_CLASSIC",
+   "options": {
+    "var": "surface_class"
+   },
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "lat",
+     "lon"
+    ]
+   },
+   "units": null,
+   "step": null,
+   "offset": null,
+   "tolerance": 1e-06,
+   "reason": "several variables can be drawn",
+   "candidates": [
+    "land_mask",
+    "surface_class"
+   ],
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 1,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 1,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 1,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 2,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 1,
+     "missing": false
+    }
+   ],
+   "land": {
+    "options": {
+     "land_var": "surface_class",
+     "land_when": "== 1"
+    },
+    "auto": null,
+    "area_fraction": 0.4624323,
+    "points": [
+     {
+      "name": "north",
+      "lat": 72.5,
+      "lon": -102.5,
+      "land": false
+     },
+     {
+      "name": "east",
+      "lat": 12.5,
+      "lon": 97.5,
+      "land": true
+     },
+     {
+      "name": "southwest",
+      "lat": -32.5,
+      "lon": -132.5,
+      "land": false
+     },
+     {
+      "name": "dateline_west",
+      "lat": 2.5,
+      "lon": 177.5,
+      "land": true
+     },
+     {
+      "name": "dateline_east",
+      "lat": 2.5,
+      "lon": -177.5,
+      "land": true
+     },
+     {
+      "name": "greenwich",
+      "lat": -47.5,
+      "lon": 2.5,
+      "land": false
+     },
+     {
+      "name": "south",
+      "lat": -87.5,
+      "lon": 37.5,
+      "land": false
+     },
+     {
+      "name": "hole_west",
+      "lat": 22.5,
+      "lon": -67.5,
+      "land": false
+     },
+     {
+      "name": "hole_east",
+      "lat": 22.5,
+      "lon": -52.5,
+      "land": false
+     },
+     {
+      "name": "inland",
+      "lat": 32.5,
+      "lon": 87.5,
+      "land": false
+     },
+     {
+      "name": "basin",
+      "lat": 47.5,
+      "lon": 87.5,
+      "land": true
+     }
+    ],
+    "wrong_variable": {
+     "land_var": "land_mask",
+     "points": [
+      {
+       "name": "north",
+       "lat": 72.5,
+       "lon": -102.5,
+       "land": false
+      },
+      {
+       "name": "east",
+       "lat": 12.5,
+       "lon": 97.5,
+       "land": true
+      },
+      {
+       "name": "southwest",
+       "lat": -32.5,
+       "lon": -132.5,
+       "land": false
+      },
+      {
+       "name": "dateline_west",
+       "lat": 2.5,
+       "lon": 177.5,
+       "land": true
+      },
+      {
+       "name": "dateline_east",
+       "lat": 2.5,
+       "lon": -177.5,
+       "land": true
+      },
+      {
+       "name": "greenwich",
+       "lat": -47.5,
+       "lon": 2.5,
+       "land": false
+      },
+      {
+       "name": "south",
+       "lat": -87.5,
+       "lon": 37.5,
+       "land": false
+      },
+      {
+       "name": "hole_west",
+       "lat": 22.5,
+       "lon": -67.5,
+       "land": false
+      },
+      {
+       "name": "hole_east",
+       "lat": 22.5,
+       "lon": -52.5,
+       "land": false
+      },
+      {
+       "name": "inland",
+       "lat": 32.5,
+       "lon": 87.5,
+       "land": false
+      },
+      {
+       "name": "basin",
+       "lat": 47.5,
+       "lon": 87.5,
+       "land": false
+      }
+     ]
+    }
+   }
+  },
+  "land-two-candidates.nc": {
+   "tests": "two variables claim to be land (and disagree): neither may be picked silently",
+   "outcome": "needs-choice",
+   "variable": "mask",
+   "quantity": "land_binary",
+   "format": "NETCDF3_CLASSIC",
+   "options": {
+    "var": "mask"
+   },
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "lat",
+     "lon"
+    ]
+   },
+   "units": null,
+   "step": null,
+   "offset": null,
+   "tolerance": 1e-06,
+   "reason": "two land variables",
+   "candidates": [
+    "mask",
+    "sftlf"
+   ],
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 1,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 1,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 1,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 1,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 1,
+     "missing": false
+    }
+   ],
+   "land": {
+    "options": {
+     "land_var": "mask",
+     "land_when": "== 1"
+    },
+    "auto": "ambiguous",
+    "area_fraction": 0.4728836,
+    "points": [
+     {
+      "name": "north",
+      "lat": 72.5,
+      "lon": -102.5,
+      "land": false
+     },
+     {
+      "name": "east",
+      "lat": 12.5,
+      "lon": 97.5,
+      "land": true
+     },
+     {
+      "name": "southwest",
+      "lat": -32.5,
+      "lon": -132.5,
+      "land": false
+     },
+     {
+      "name": "dateline_west",
+      "lat": 2.5,
+      "lon": 177.5,
+      "land": true
+     },
+     {
+      "name": "dateline_east",
+      "lat": 2.5,
+      "lon": -177.5,
+      "land": true
+     },
+     {
+      "name": "greenwich",
+      "lat": -47.5,
+      "lon": 2.5,
+      "land": false
+     },
+     {
+      "name": "south",
+      "lat": -87.5,
+      "lon": 37.5,
+      "land": false
+     },
+     {
+      "name": "hole_west",
+      "lat": 22.5,
+      "lon": -67.5,
+      "land": false
+     },
+     {
+      "name": "hole_east",
+      "lat": 22.5,
+      "lon": -52.5,
+      "land": false
+     },
+     {
+      "name": "inland",
+      "lat": 32.5,
+      "lon": 87.5,
+      "land": true
+     },
+     {
+      "name": "basin",
+      "lat": 47.5,
+      "lon": 87.5,
+      "land": true
+     }
+    ]
+   }
+  },
+  "lat-gaussian.nc": {
+   "tests": "uneven Gaussian latitudes, the field evaluated at them",
+   "outcome": "draws",
+   "variable": "field",
+   "quantity": "field",
+   "format": "NETCDF3_CLASSIC",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 36,
+     "first": 86.2251495,
+     "last": -86.2251495,
+     "spacing": "gaussian"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "lat",
+     "lon"
+    ]
+   },
+   "units": "K",
+   "step": null,
+   "offset": null,
+   "tolerance": 1e-05,
+   "points": [
+    {
+     "name": "north",
+     "lat": 71.4908525,
+     "lon": -102.5,
+     "value": 69.6656473,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.3275928,
+     "lon": 97.5,
+     "value": 68.464601,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.0514305,
+     "lon": -132.5,
+     "value": 19.9707904,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.465522,
+     "lon": 177.5,
+     "value": 44.5166009,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.465522,
+     "lon": -177.5,
+     "value": 43.1220727,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -46.8435866,
+     "lon": 2.5,
+     "value": 28.0946252,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -86.2251495,
+     "lon": 37.5,
+     "value": 20.9201577,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.1895892,
+     "lon": -67.5,
+     "value": 47.5102901,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.1895892,
+     "lon": -52.5,
+     "value": 52.9999196,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 32.0514305,
+     "lon": 87.5,
+     "value": 74.3874808,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 46.8435866,
+     "lon": 87.5,
+     "value": 77.0920237,
+     "missing": false
+    }
+   ]
+  },
+  "lat-poles.nc": {
+   "tests": "latitudes include both poles",
+   "outcome": "draws",
+   "variable": "field",
+   "quantity": "field",
+   "format": "NETCDF3_CLASSIC",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 37,
+     "first": 90,
+     "last": -90,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "lat",
+     "lon"
+    ]
+   },
+   "units": "K",
+   "step": null,
+   "offset": null,
+   "tolerance": 1e-05,
+   "points": [
+    {
+     "name": "north",
+     "lat": 70,
+     "lon": -102.5,
+     "value": 68.7605781,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 10,
+     "lon": 97.5,
+     "value": 67.8210245,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -35,
+     "lon": -132.5,
+     "value": 19.19374,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 0,
+     "lon": 177.5,
+     "value": 42.7055244,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 0,
+     "lon": -177.5,
+     "value": 41.309704,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -45,
+     "lon": 2.5,
+     "value": 28.9545956,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -85,
+     "lon": 37.5,
+     "value": 21.2465736,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 20,
+     "lon": -67.5,
+     "value": 46.5197213,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 20,
+     "lon": -52.5,
+     "value": 51.9106668,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 30,
+     "lon": 87.5,
+     "value": 73.9690427,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 45,
+     "lon": 87.5,
+     "value": 76.7857241,
+     "missing": false
+    }
+   ]
+  },
+  "lat-south-north.nc": {
+   "tests": "latitudes south to north",
+   "outcome": "draws",
+   "variable": "field",
+   "quantity": "field",
+   "format": "NETCDF3_CLASSIC",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 36,
+     "first": -87.5,
+     "last": 87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "lat",
+     "lon"
+    ]
+   },
+   "units": "K",
+   "step": null,
+   "offset": null,
+   "tolerance": 1e-05,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 70.2745647,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 68.511522,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 19.8476409,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 44.5419933,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 43.1475014,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 27.7983355,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 20.5949135,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 17.5,
+     "lon": -67.5,
+     "value": 45.4095555,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 17.5,
+     "lon": -52.5,
+     "value": 50.6689952,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 27.5,
+     "lon": 87.5,
+     "value": 73.4444413,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 77.1988026,
+     "missing": false
+    }
+   ]
+  },
+  "lon-cyclic.nc": {
+   "tests": "0 and 360 both present, holding the same column",
+   "outcome": "draws",
+   "variable": "field",
+   "quantity": "field",
+   "format": "NETCDF3_CLASSIC",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 73,
+     "first": 0,
+     "last": 360
+    },
+    "order": [
+     "lat",
+     "lon"
+    ]
+   },
+   "units": "K",
+   "step": null,
+   "offset": null,
+   "tolerance": 1e-05,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -100,
+     "value": 70.2216607,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 100,
+     "value": 68.1375667,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -130,
+     "value": 20.1511061,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": -180,
+     "value": 43.8391303,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -180,
+     "value": 43.8391303,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 0,
+     "value": 27.3092334,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 35,
+     "value": 20.5358514,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -70,
+     "value": 46.8677305,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -50,
+     "value": 54.1709182,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 90,
+     "value": 74.1754047,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 90,
+     "value": 76.9505952,
+     "missing": false
+    }
+   ]
+  },
+  "lon-from-0.nc": {
+   "tests": "longitudes from 0 to 360",
+   "outcome": "draws",
+   "variable": "field",
+   "quantity": "field",
+   "format": "NETCDF3_CLASSIC",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 72,
+     "first": 2.5,
+     "last": 357.5
+    },
+    "order": [
+     "lat",
+     "lon"
+    ]
+   },
+   "units": "K",
+   "step": null,
+   "offset": null,
+   "tolerance": 1e-05,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 70.2745647,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 68.511522,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 19.8476409,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 44.5419933,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 43.1475014,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 27.7983355,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 20.5949135,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": 47.6520758,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": 53.1543979,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 74.4775595,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 77.1988026,
+     "missing": false
+    }
+   ]
+  },
+  "lon-from-102.nc": {
+   "tests": "longitudes from an arbitrary start, running past 360",
+   "outcome": "draws",
+   "variable": "field",
+   "quantity": "field",
+   "format": "NETCDF3_CLASSIC",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 72,
+     "first": 102.5,
+     "last": 457.5
+    },
+    "order": [
+     "lat",
+     "lon"
+    ]
+   },
+   "units": "K",
+   "step": null,
+   "offset": null,
+   "tolerance": 1e-05,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 70.2745647,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 102.5,
+     "value": 67.7550443,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 19.8476409,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 44.5419933,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 43.1475014,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 27.7983355,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 20.5949135,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": 47.6520758,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": 53.1543979,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 74.4775595,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 77.1988026,
+     "missing": false
+    }
+   ]
+  },
+  "missing-both.nc": {
+   "tests": "_FillValue west of 60W and a different missing_value east of it",
+   "outcome": "draws",
+   "variable": "field",
+   "quantity": "field",
+   "format": "NETCDF3_CLASSIC",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "lat",
+     "lon"
+    ]
+   },
+   "units": "K",
+   "step": 0.01,
+   "offset": 50.0,
+   "tolerance": 1e-06,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 70.27,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 68.51,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 19.85,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 44.54,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 43.15,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 27.8,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 20.59,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": null,
+     "missing": true
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": null,
+     "missing": true
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 74.48,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 77.2,
+     "missing": false
+    }
+   ]
+  },
+  "missing-fillvalue.nc": {
+   "tests": "_FillValue on packed int16 (compared before unpacking)",
+   "outcome": "draws",
+   "variable": "field",
+   "quantity": "field",
+   "format": "NETCDF3_CLASSIC",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "lat",
+     "lon"
+    ]
+   },
+   "units": "K",
+   "step": 0.01,
+   "offset": 50.0,
+   "tolerance": 1e-06,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 70.27,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 68.51,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 19.85,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 44.54,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 43.15,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 27.8,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 20.59,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": null,
+     "missing": true
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": null,
+     "missing": true
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 74.48,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 77.2,
+     "missing": false
+    }
+   ]
+  },
+  "missing-missingvalue.nc": {
+   "tests": "missing_value only",
+   "outcome": "draws",
+   "variable": "field",
+   "quantity": "field",
+   "format": "NETCDF3_CLASSIC",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "lat",
+     "lon"
+    ]
+   },
+   "units": "K",
+   "step": null,
+   "offset": null,
+   "tolerance": 1e-05,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 70.2745647,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 68.511522,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 19.8476409,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 44.5419933,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 43.1475014,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 27.7983355,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 20.5949135,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": null,
+     "missing": true
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": null,
+     "missing": true
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 74.4775595,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 77.1988026,
+     "missing": false
+    }
+   ]
+  },
+  "missing-nan-fillvalue.nc": {
+   "tests": "_FillValue = NaN",
+   "outcome": "draws",
+   "variable": "field",
+   "quantity": "field",
+   "format": "NETCDF4",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "lat",
+     "lon"
+    ]
+   },
+   "units": "K",
+   "step": null,
+   "offset": null,
+   "tolerance": 1e-05,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 70.2745647,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 68.511522,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 19.8476409,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 44.5419933,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 43.1475014,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 27.7983355,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 20.5949135,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": null,
+     "missing": true
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": null,
+     "missing": true
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 74.4775595,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 77.1988026,
+     "missing": false
+    }
+   ]
+  },
+  "missing-nan.nc": {
+   "tests": "NaN as missing, with no attribute saying so",
+   "outcome": "draws",
+   "variable": "field",
+   "quantity": "field",
+   "format": "NETCDF3_CLASSIC",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "lat",
+     "lon"
+    ]
+   },
+   "units": "K",
+   "step": null,
+   "offset": null,
+   "tolerance": 1e-05,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 70.2745647,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 68.511522,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 19.8476409,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 44.5419933,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 43.1475014,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 27.7983355,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 20.5949135,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": null,
+     "missing": true
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": null,
+     "missing": true
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 74.4775595,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 77.1988026,
+     "missing": false
+    }
+   ]
+  },
+  "no-coordinates.nc": {
+   "tests": "a grid with no coordinate variables: its place is unknown",
+   "outcome": "unsupported",
+   "variable": "field",
+   "quantity": "field",
+   "format": "NETCDF3_CLASSIC",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": null,
+     "dimension": "y",
+     "found_by": "none",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": null,
+     "dimension": "x",
+     "found_by": "none",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "y",
+     "x"
+    ]
+   },
+   "units": "K",
+   "step": null,
+   "offset": null,
+   "tolerance": 1e-05,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 70.2745647,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 68.511522,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 19.8476409,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 44.5419933,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 43.1475014,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 27.7983355,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 20.5949135,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": 47.6520758,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": 53.1543979,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 74.4775595,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 77.1988026,
+     "missing": false
+    }
+   ],
+   "reason": "no coordinate variables"
+  },
+  "packed-int16.nc": {
+   "tests": "int16 with scale_factor and add_offset",
+   "outcome": "draws",
+   "variable": "field",
+   "quantity": "field",
+   "format": "NETCDF3_CLASSIC",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "lat",
+     "lon"
+    ]
+   },
+   "units": "K",
+   "step": 0.01,
+   "offset": 50.0,
+   "tolerance": 1e-06,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 70.27,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 68.51,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 19.85,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 44.54,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 43.15,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 27.8,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 20.59,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": 47.65,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": 53.15,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 74.48,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 77.2,
+     "missing": false
+    }
+   ]
+  },
+  "real-etopo120.nc": {
+   "tests": "a global elevation grid as published: longitudes from 21 to 379, south to north, unhelpful dimension names, variable ROSE",
+   "outcome": "draws",
+   "variable": "ROSE",
+   "quantity": null,
+   "format": "NETCDF3_CLASSIC",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "ETOPO120Y",
+     "dimension": "ETOPO120Y",
+     "found_by": "cf",
+     "count": 90,
+     "first": -89,
+     "last": 89,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "ETOPO120X",
+     "dimension": "ETOPO120X",
+     "found_by": "cf",
+     "count": 180,
+     "first": 21,
+     "last": 379
+    },
+    "order": [
+     "ETOPO120Y",
+     "ETOPO120X"
+    ]
+   },
+   "units": "METERS",
+   "step": null,
+   "offset": null,
+   "tolerance": 0.0001,
+   "points": [
+    {
+     "name": "north",
+     "lat": 71,
+     "lon": -101,
+     "value": -79.6736145,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 11,
+     "lon": 99,
+     "value": 59.7916679,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -33,
+     "lon": -131,
+     "value": -4123.7744141,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 1,
+     "lon": 177,
+     "value": -4923.972168,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 1,
+     "lon": -179,
+     "value": -5220.8125,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47,
+     "lon": 1,
+     "value": -4375.2758789,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87,
+     "lon": 37,
+     "value": 2910,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 19,
+     "lon": -69,
+     "value": -1639.979126,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 19,
+     "lon": -53,
+     "value": -5050.140625,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 29,
+     "lon": 89,
+     "value": 4805.1772461,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47,
+     "lon": 89,
+     "value": 1247.171875,
+     "missing": false
+    }
+   ],
+   "land": {
+    "options": {
+     "land_var": "ROSE",
+     "land_when": "> 0"
+    },
+    "auto": null,
+    "area_fraction": 0.2891841,
+    "points": [
+     {
+      "name": "north",
+      "lat": 71,
+      "lon": -101,
+      "land": false
+     },
+     {
+      "name": "east",
+      "lat": 11,
+      "lon": 99,
+      "land": true
+     },
+     {
+      "name": "southwest",
+      "lat": -33,
+      "lon": -131,
+      "land": false
+     },
+     {
+      "name": "dateline_west",
+      "lat": 1,
+      "lon": 177,
+      "land": false
+     },
+     {
+      "name": "dateline_east",
+      "lat": 1,
+      "lon": -179,
+      "land": false
+     },
+     {
+      "name": "greenwich",
+      "lat": -47,
+      "lon": 1,
+      "land": false
+     },
+     {
+      "name": "south",
+      "lat": -87,
+      "lon": 37,
+      "land": true
+     },
+     {
+      "name": "hole_west",
+      "lat": 19,
+      "lon": -69,
+      "land": false
+     },
+     {
+      "name": "hole_east",
+      "lat": 19,
+      "lon": -53,
+      "land": false
+     },
+     {
+      "name": "inland",
+      "lat": 29,
+      "lon": 89,
+      "land": true
+     },
+     {
+      "name": "basin",
+      "lat": 47,
+      "lon": 89,
+      "land": true
+     }
+    ]
+   },
+   "provenance": {
+    "source": "etopo120.cdf, NOAA PMEL FerretDatasets (2 degree relief from ETOPO)",
+    "url": "https://raw.githubusercontent.com/NOAA-PMEL/FerretDatasets/6a414651a142fefe9e3e079b012b2c93164e9d3b/data/etopo120.cdf",
+    "licence": "The Unlicense (public domain), as the repository states",
+    "credit": "NOAA PMEL FerretDatasets; ETOPO from the NOAA National Geophysical Data Center",
+    "processing": "none; only renamed from .cdf to .nc",
+    "input_sha256": "48a8457b6c0df6a7527714d028b360a82c299444a6c02985eb95a330f66ccc7b"
+   }
+  },
+  "real-ncep-land.nc": {
+   "tests": "a reanalysis land-sea mask as published: Gaussian latitudes, longitudes from 0, a time of length 1, a time_bnds variable, NetCDF-4",
+   "outcome": "draws",
+   "variable": "land",
+   "quantity": null,
+   "format": "NETCDF4_CLASSIC",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 94,
+     "first": 88.5419998,
+     "last": -88.5419998,
+     "spacing": "gaussian"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 192,
+     "first": 0,
+     "last": 358.125
+    },
+    "order": [
+     "time",
+     "lat",
+     "lon"
+    ]
+   },
+   "units": " ",
+   "step": null,
+   "offset": null,
+   "tolerance": 0.0001,
+   "points": [
+    {
+     "name": "north",
+     "lat": 71.4262009,
+     "lon": -99.375,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.3808002,
+     "lon": 99.375,
+     "value": 1,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -33.3328018,
+     "lon": -129.375,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.8571,
+     "lon": 178.125,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.8571,
+     "lon": -178.125,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -46.6657982,
+     "lon": 1.875,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -86.6530991,
+     "lon": 37.5,
+     "value": 1,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 19.9997005,
+     "lon": -67.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 19.9997005,
+     "lon": -52.5,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 29.5233994,
+     "lon": 90,
+     "value": 1,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 46.6657982,
+     "lon": 90,
+     "value": 1,
+     "missing": false
+    }
+   ],
+   "land": {
+    "options": {
+     "land_var": "land",
+     "land_when": ">= 0.5"
+    },
+    "auto": null,
+    "area_fraction": 0.2844065,
+    "points": [
+     {
+      "name": "north",
+      "lat": 71.4262009,
+      "lon": -99.375,
+      "land": false
+     },
+     {
+      "name": "east",
+      "lat": 12.3808002,
+      "lon": 99.375,
+      "land": true
+     },
+     {
+      "name": "southwest",
+      "lat": -33.3328018,
+      "lon": -129.375,
+      "land": false
+     },
+     {
+      "name": "dateline_west",
+      "lat": 2.8571,
+      "lon": 178.125,
+      "land": false
+     },
+     {
+      "name": "dateline_east",
+      "lat": 2.8571,
+      "lon": -178.125,
+      "land": false
+     },
+     {
+      "name": "greenwich",
+      "lat": -46.6657982,
+      "lon": 1.875,
+      "land": false
+     },
+     {
+      "name": "south",
+      "lat": -86.6530991,
+      "lon": 37.5,
+      "land": true
+     },
+     {
+      "name": "hole_west",
+      "lat": 19.9997005,
+      "lon": -67.5,
+      "land": false
+     },
+     {
+      "name": "hole_east",
+      "lat": 19.9997005,
+      "lon": -52.5,
+      "land": false
+     },
+     {
+      "name": "inland",
+      "lat": 29.5233994,
+      "lon": 90,
+      "land": true
+     },
+     {
+      "name": "basin",
+      "lat": 46.6657982,
+      "lon": 90,
+      "land": true
+     }
+    ]
+   },
+   "extra_dimensions": [
+    {
+     "name": "time",
+     "size": 1
+    }
+   ],
+   "provenance": {
+    "source": "NCEP-NCAR Reanalysis 1, land.sfc.gauss.nc, from NOAA PSL",
+    "url": "https://downloads.psl.noaa.gov/Datasets/ncep.reanalysis/surface_gauss/land.sfc.gauss.nc",
+    "licence": "US government data, public domain; acknowledgement requested (psl.noaa.gov/data/reanalysis.html)",
+    "credit": "NCEP-NCAR Reanalysis 1 data provided by the NOAA PSL, Boulder, Colorado, USA, from https://psl.noaa.gov",
+    "processing": "none",
+    "input_sha256": "7da97a6d508a499302002891bb11e7c284d99019698cb89de1b5f5da37df3ca3"
+   }
+  },
+  "real-vesper-classification.nc": {
+   "tests": "Vesper, unmodified: latitudes and longitudes without units, Gaussian, several variables, int16 categories",
+   "outcome": "needs-choice",
+   "variable": "annual_surface_temperature",
+   "quantity": null,
+   "format": "NETCDF4",
+   "options": {
+    "var": "annual_surface_temperature"
+   },
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "name",
+     "count": 32,
+     "first": 85.7605896,
+     "last": -85.7605896,
+     "spacing": "gaussian"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "name",
+     "count": 64,
+     "first": 0,
+     "last": 354.375
+    },
+    "order": [
+     "lat",
+     "lon"
+    ]
+   },
+   "units": "K",
+   "step": null,
+   "offset": null,
+   "tolerance": 0.0001,
+   "points": [
+    {
+     "name": "north",
+     "lat": 74.7445374,
+     "lon": -101.25,
+     "value": 243.1455231,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 13.8444834,
+     "lon": 101.25,
+     "value": 295.8688965,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -30.4575539,
+     "lon": -129.375,
+     "value": 288.6404724,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.7689028,
+     "lon": -180,
+     "value": 291.6531677,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.7689028,
+     "lon": -180,
+     "value": 291.6531677,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.0696411,
+     "lon": 0,
+     "value": 273.311676,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -85.7605896,
+     "lon": 39.375,
+     "value": 242.9148712,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 19.3822308,
+     "lon": -67.5,
+     "value": 297.2264404,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 19.3822308,
+     "lon": -50.625,
+     "value": 297.7845154,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 30.4575539,
+     "lon": 90,
+     "value": 288.7639771,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.0696411,
+     "lon": 90,
+     "value": 274.7408752,
+     "missing": false
+    }
+   ],
+   "reason": "several variables can be drawn",
+   "candidates": [
+    "koppen_class_index",
+    "biome_index",
+    "annual_surface_temperature",
+    "annual_precipitation_rate",
+    "surface_elevation"
+   ],
+   "provenance": {
+    "source": "Vesper: refs/exoplasim-T42/climatology/baseline_classification.nc",
+    "licence": "The project owner's own world, from the Vesper project",
+    "credit": "Vesper",
+    "processing": "none; only renamed",
+    "input_sha256": "3ef8451019955673e89ee2cbed516174d194af135418f06fb15c8d89cc231110"
+   }
+  },
+  "real-vesper-planet.nc": {
+   "tests": "Vesper, cut to three variables: land_mask is not the land mask",
+   "outcome": "needs-choice",
+   "variable": "surface_class",
+   "quantity": null,
+   "format": "NETCDF3_CLASSIC",
+   "options": {
+    "var": "surface_class"
+   },
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 64,
+     "first": 87.8637988,
+     "last": -87.8637988,
+     "spacing": "gaussian"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 128,
+     "first": -178.59375,
+     "last": 178.59375
+    },
+    "order": [
+     "lat",
+     "lon"
+    ]
+   },
+   "units": "1",
+   "step": null,
+   "offset": null,
+   "tolerance": 0.0001,
+   "points": [
+    {
+     "name": "north",
+     "lat": 71.157752,
+     "lon": -99.84375,
+     "value": 1,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5577561,
+     "lon": 99.84375,
+     "value": 1,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.0919439,
+     "lon": -130.78125,
+     "value": 1,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 1.3953069,
+     "lon": 178.59375,
+     "value": 1,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 1.3953069,
+     "lon": -178.59375,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -46.0447266,
+     "lon": 1.40625,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -85.096527,
+     "lon": 37.96875,
+     "value": 1,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 20.9295743,
+     "lon": -68.90625,
+     "value": 1,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 20.9295743,
+     "lon": -52.03125,
+     "value": 1,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 29.3013596,
+     "lon": 88.59375,
+     "value": 1,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 46.0447266,
+     "lon": 88.59375,
+     "value": 0,
+     "missing": false
+    },
+    {
+     "name": "flooded",
+     "lat": 85.096527,
+     "lon": -127.96875,
+     "value": 1,
+     "missing": false
+    }
+   ],
+   "reason": "several variables can be drawn",
+   "candidates": [
+    "elevation_km",
+    "land_mask",
+    "surface_class"
+   ],
+   "land": {
+    "options": {
+     "land_var": "surface_class",
+     "land_when": "== 1"
+    },
+    "auto": null,
+    "area_fraction": 0.433587,
+    "points": [
+     {
+      "name": "north",
+      "lat": 71.157752,
+      "lon": -99.84375,
+      "land": true
+     },
+     {
+      "name": "east",
+      "lat": 12.5577561,
+      "lon": 99.84375,
+      "land": true
+     },
+     {
+      "name": "southwest",
+      "lat": -32.0919439,
+      "lon": -130.78125,
+      "land": true
+     },
+     {
+      "name": "dateline_west",
+      "lat": 1.3953069,
+      "lon": 178.59375,
+      "land": true
+     },
+     {
+      "name": "dateline_east",
+      "lat": 1.3953069,
+      "lon": -178.59375,
+      "land": false
+     },
+     {
+      "name": "greenwich",
+      "lat": -46.0447266,
+      "lon": 1.40625,
+      "land": false
+     },
+     {
+      "name": "south",
+      "lat": -85.096527,
+      "lon": 37.96875,
+      "land": true
+     },
+     {
+      "name": "hole_west",
+      "lat": 20.9295743,
+      "lon": -68.90625,
+      "land": true
+     },
+     {
+      "name": "hole_east",
+      "lat": 20.9295743,
+      "lon": -52.03125,
+      "land": true
+     },
+     {
+      "name": "inland",
+      "lat": 29.3013596,
+      "lon": 88.59375,
+      "land": true
+     },
+     {
+      "name": "basin",
+      "lat": 46.0447266,
+      "lon": 88.59375,
+      "land": false
+     },
+     {
+      "name": "flooded",
+      "lat": 85.096527,
+      "lon": -127.96875,
+      "land": true
+     }
+    ],
+    "wrong_variable": {
+     "land_var": "land_mask",
+     "points": [
+      {
+       "name": "north",
+       "lat": 71.157752,
+       "lon": -99.84375,
+       "land": true
+      },
+      {
+       "name": "east",
+       "lat": 12.5577561,
+       "lon": 99.84375,
+       "land": true
+      },
+      {
+       "name": "southwest",
+       "lat": -32.0919439,
+       "lon": -130.78125,
+       "land": true
+      },
+      {
+       "name": "dateline_west",
+       "lat": 1.3953069,
+       "lon": 178.59375,
+       "land": true
+      },
+      {
+       "name": "dateline_east",
+       "lat": 1.3953069,
+       "lon": -178.59375,
+       "land": false
+      },
+      {
+       "name": "greenwich",
+       "lat": -46.0447266,
+       "lon": 1.40625,
+       "land": false
+      },
+      {
+       "name": "south",
+       "lat": -85.096527,
+       "lon": 37.96875,
+       "land": false
+      },
+      {
+       "name": "hole_west",
+       "lat": 20.9295743,
+       "lon": -68.90625,
+       "land": true
+      },
+      {
+       "name": "hole_east",
+       "lat": 20.9295743,
+       "lon": -52.03125,
+       "land": true
+      },
+      {
+       "name": "inland",
+       "lat": 29.3013596,
+       "lon": 88.59375,
+       "land": true
+      },
+      {
+       "name": "basin",
+       "lat": 46.0447266,
+       "lon": 88.59375,
+       "land": false
+      },
+      {
+       "name": "flooded",
+       "lat": 85.096527,
+       "lon": -127.96875,
+       "land": false
+      }
+     ]
+    }
+   },
+   "provenance": {
+    "source": "Vesper: refs/exoplasim-T42/planet.nc",
+    "licence": "The project owner's own world, from the Vesper project",
+    "credit": "Vesper",
+    "processing": "only lat, lon, elevation_km, land_mask and surface_class kept; their values and attributes and the global attributes are unchanged",
+    "input_sha256": "3569627144c82c25bb8c7fa1d4d55f3aec8eef67c5ec2a29adda4c28eefebda8"
+   }
+  },
+  "regional-dateline.nc": {
+   "tests": "regional coverage crossing the antimeridian, longitudes from 0",
+   "outcome": "draws",
+   "variable": "field",
+   "quantity": "field",
+   "format": "NETCDF3_CLASSIC",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 12,
+     "first": 27.5,
+     "last": -27.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 24,
+     "first": 122.5,
+     "last": 237.5
+    },
+    "order": [
+     "lat",
+     "lon"
+    ]
+   },
+   "units": "K",
+   "step": null,
+   "offset": null,
+   "tolerance": 1e-05,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72,
+     "lon": -100,
+     "value": null,
+     "outside": true
+    },
+    {
+     "name": "east",
+     "lat": 12,
+     "lon": 100,
+     "value": null,
+     "outside": true
+    },
+    {
+     "name": "southwest",
+     "lat": -33,
+     "lon": -130,
+     "value": null,
+     "outside": true
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 44.5419933,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 43.1475014,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47,
+     "lon": 1,
+     "value": null,
+     "outside": true
+    },
+    {
+     "name": "south",
+     "lat": -86,
+     "lon": 37,
+     "value": null,
+     "outside": true
+    },
+    {
+     "name": "hole_west",
+     "lat": 20,
+     "lon": -68,
+     "value": null,
+     "outside": true
+    },
+    {
+     "name": "hole_east",
+     "lat": 20,
+     "lon": -52,
+     "value": null,
+     "outside": true
+    },
+    {
+     "name": "inland",
+     "lat": 30,
+     "lon": 90,
+     "value": null,
+     "outside": true
+    },
+    {
+     "name": "basin",
+     "lat": 47,
+     "lon": 90,
+     "value": null,
+     "outside": true
+    }
+   ],
+   "coverage": "regional"
+  },
+  "regional.nc": {
+   "tests": "regional coverage: the rest is background, and the solver warns",
+   "outcome": "draws",
+   "variable": "field",
+   "quantity": "field",
+   "format": "NETCDF3_CLASSIC",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 18,
+     "first": 57.5,
+     "last": -27.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 24,
+     "first": -37.5,
+     "last": 77.5
+    },
+    "order": [
+     "lat",
+     "lon"
+    ]
+   },
+   "units": "K",
+   "step": null,
+   "offset": null,
+   "tolerance": 1e-05,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72,
+     "lon": -100,
+     "value": null,
+     "outside": true
+    },
+    {
+     "name": "east",
+     "lat": 12,
+     "lon": 100,
+     "value": null,
+     "outside": true
+    },
+    {
+     "name": "southwest",
+     "lat": -33,
+     "lon": -130,
+     "value": null,
+     "outside": true
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2,
+     "lon": 178,
+     "value": null,
+     "outside": true
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2,
+     "lon": -178,
+     "value": null,
+     "outside": true
+    },
+    {
+     "name": "greenwich",
+     "lat": -47,
+     "lon": 1,
+     "value": null,
+     "outside": true
+    },
+    {
+     "name": "south",
+     "lat": -86,
+     "lon": 37,
+     "value": null,
+     "outside": true
+    },
+    {
+     "name": "hole_west",
+     "lat": 20,
+     "lon": -68,
+     "value": null,
+     "outside": true
+    },
+    {
+     "name": "hole_east",
+     "lat": 20,
+     "lon": -52,
+     "value": null,
+     "outside": true
+    },
+    {
+     "name": "inland",
+     "lat": 30,
+     "lon": 90,
+     "value": null,
+     "outside": true
+    },
+    {
+     "name": "basin",
+     "lat": 47,
+     "lon": 90,
+     "value": null,
+     "outside": true
+    }
+   ],
+   "coverage": "regional"
+  },
+  "time-length-1.nc": {
+   "tests": "a time of length 1 needs no choice",
+   "outcome": "draws",
+   "variable": "field",
+   "quantity": "field",
+   "format": "NETCDF3_CLASSIC",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "time",
+     "lat",
+     "lon"
+    ]
+   },
+   "units": "K",
+   "step": null,
+   "offset": null,
+   "extra_dimensions": [
+    {
+     "name": "time",
+     "size": 1
+    }
+   ],
+   "tolerance": 0.00025,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 70.2745647,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 68.511522,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 19.8476409,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 44.5419933,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 43.1475014,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 27.7983355,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 20.5949135,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": 47.6520758,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": 53.1543979,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 74.4775595,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 77.1988026,
+     "missing": false
+    }
+   ]
+  },
+  "type-int8.nc": {
+   "tests": "signed bytes, unpacked",
+   "outcome": "draws",
+   "variable": "field",
+   "quantity": "field",
+   "format": "NETCDF3_CLASSIC",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "lat",
+     "lon"
+    ]
+   },
+   "units": "K",
+   "step": 1.0,
+   "offset": 0.0,
+   "tolerance": 1e-06,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 70,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 69,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 20,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 45,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 43,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 28,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 21,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": 48,
+     "missing": false
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": 53,
+     "missing": false
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 74,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 77,
+     "missing": false
+    }
+   ]
+  },
+  "unsigned-byte.nc": {
+   "tests": "unsigned bytes in a signed type via _Unsigned, packed, with fill",
+   "outcome": "draws",
+   "variable": "field",
+   "quantity": "field",
+   "format": "NETCDF3_CLASSIC",
+   "options": {},
+   "axes": {
+    "lat": {
+     "variable": "lat",
+     "dimension": "lat",
+     "found_by": "cf",
+     "count": 36,
+     "first": 87.5,
+     "last": -87.5,
+     "spacing": "even"
+    },
+    "lon": {
+     "variable": "lon",
+     "dimension": "lon",
+     "found_by": "cf",
+     "count": 72,
+     "first": -177.5,
+     "last": 177.5
+    },
+    "order": [
+     "lat",
+     "lon"
+    ]
+   },
+   "units": "K",
+   "step": 0.5,
+   "offset": -20.0,
+   "tolerance": 1e-06,
+   "points": [
+    {
+     "name": "north",
+     "lat": 72.5,
+     "lon": -102.5,
+     "value": 70.5,
+     "missing": false
+    },
+    {
+     "name": "east",
+     "lat": 12.5,
+     "lon": 97.5,
+     "value": 68.5,
+     "missing": false
+    },
+    {
+     "name": "southwest",
+     "lat": -32.5,
+     "lon": -132.5,
+     "value": 20,
+     "missing": false
+    },
+    {
+     "name": "dateline_west",
+     "lat": 2.5,
+     "lon": 177.5,
+     "value": 44.5,
+     "missing": false
+    },
+    {
+     "name": "dateline_east",
+     "lat": 2.5,
+     "lon": -177.5,
+     "value": 43,
+     "missing": false
+    },
+    {
+     "name": "greenwich",
+     "lat": -47.5,
+     "lon": 2.5,
+     "value": 28,
+     "missing": false
+    },
+    {
+     "name": "south",
+     "lat": -87.5,
+     "lon": 37.5,
+     "value": 20.5,
+     "missing": false
+    },
+    {
+     "name": "hole_west",
+     "lat": 22.5,
+     "lon": -67.5,
+     "value": null,
+     "missing": true
+    },
+    {
+     "name": "hole_east",
+     "lat": 22.5,
+     "lon": -52.5,
+     "value": null,
+     "missing": true
+    },
+    {
+     "name": "inland",
+     "lat": 32.5,
+     "lon": 87.5,
+     "value": 74.5,
+     "missing": false
+    },
+    {
+     "name": "basin",
+     "lat": 47.5,
+     "lon": 87.5,
+     "value": 77,
+     "missing": false
+    }
+   ]
+  },
+  "unsupported-curvilinear.nc": {
+   "tests": "two-dimensional latitudes and longitudes",
+   "outcome": "unsupported",
+   "reason": "curvilinear grid",
+   "format": "NETCDF3_CLASSIC",
+   "options": {}
+  },
+  "unsupported-mesh-coordinates.nc": {
+   "tests": "unstructured points: lat and lon along one dimension",
+   "outcome": "unsupported",
+   "reason": "unstructured grid",
+   "format": "NETCDF3_CLASSIC",
+   "options": {}
+  },
+  "unsupported-mesh.nc": {
+   "tests": "one value per mesh region and no coordinates",
+   "outcome": "unsupported",
+   "reason": "per-region mesh with no coordinates",
+   "format": "NETCDF3_CLASSIC",
+   "options": {}
+  },
+  "unsupported-projected.nc": {
+   "tests": "a projected grid: axes called y and x, but in metres",
+   "outcome": "unsupported",
+   "reason": "projected coordinates in metres",
+   "format": "NETCDF3_CLASSIC",
+   "options": {}
+  },
+  "unsupported-rotated-pole.nc": {
+   "tests": "a rotated pole, whose rlat and rlon look like axes (axis Y and X, degrees)",
+   "outcome": "unsupported",
+   "reason": "rotated pole",
+   "format": "NETCDF3_CLASSIC",
+   "options": {}
+  },
+  "unsupported-scalar-only.nc": {
+   "tests": "only scalars",
+   "outcome": "unsupported",
+   "reason": "nothing drawable",
+   "format": "NETCDF3_CLASSIC",
+   "options": {}
+  },
+  "unsupported-text-only.nc": {
+   "tests": "only text",
+   "outcome": "unsupported",
+   "reason": "nothing drawable",
+   "format": "NETCDF3_CLASSIC",
+   "options": {}
+  }
+ }
+}
