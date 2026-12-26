@@ -498,7 +498,7 @@ Where the mask comes from, in order:
 For NetCDF, **which variable means land, and which of its values, are both
 configurable**. The mask can come from the same file as the picture or another one.
 
-- [ ] `--land-file`, `--land-var NAME` and `--land-when TEST`, where the test is a
+- [x] `--land-file`, `--land-var NAME` and `--land-when TEST`, where the test is a
       comparison or a list. These cover the usual ways files store it:
 
   | File stores | Options |
@@ -509,15 +509,27 @@ configurable**. The mask can come from the same file as the picture or another o
   | Elevation | `--land-var z --land-when "> 0"` |
   | An ocean mask | `--land-var ocean --land-when "== 0"` |
 
-- [ ] The same keys work in `--input-config`.
-- [ ] With no `--land-var`, use a variable only if its CF `standard_name` says it is
+- [x] The same keys work in `--input-config`.
+- [x] With no `--land-var`, use a variable only if its CF `standard_name` says it is
       land (`land_binary_mask` or `land_area_fraction`) and there is just one. Print
       which was used. Otherwise list likely candidates and stop.
-- [ ] Never choose on an ordinary name alone. `planet.nc` has a variable called
+- [x] Never choose on an ordinary name alone. `planet.nc` has a variable called
       `land_mask` whose own description says it is not the land mask, and that
       `surface_class` is.
-- [ ] Always print the resulting land fraction, and warn if it is near 0% or 100%,
+- [x] Always print the resulting land fraction, and warn if it is near 0% or 100%,
       which usually means the test is backwards or wrong.
+
+Settled while building the explicit sources:
+
+- a mask picture is grey and opaque, white for land, with at most 5% of its pixels away
+  from black and white; anything else is refused with advice;
+- transparency is meant if at least 5% of the globe is clear, 1% solid and at most 2%
+  between; `--ignore-alpha` sets it aside;
+- `--sea-level` compares the file's own levels, up to 65535 in a 16-bit picture;
+- missing cells, and places a regional grid does not reach, are sea, and the output says
+  so. A field missing over land, such as sea-surface temperature, therefore needs
+  another land variable;
+- explicit masks are used as given, lakes included.
 
 Automatic detection:
 
@@ -536,7 +548,8 @@ Automatic detection:
       a lake is as bad as tearing it through the shore. The Python also treats lakes
       as land.
 - [ ] Confidence, from how cleanly the clusters separate and how much was unsure.
-- [ ] `mapalicious mask world.png -o land.png --preview overlay.png`
+- [ ] (all but automatic detection) `mapalicious mask world.png -o land.png --preview
+      overlay.png`
 - [ ] `solve` detects automatically when given no mask, and prints the land
       fraction and confidence. Below a confidence limit it stops, writes the
       overlay, and explains the options above.

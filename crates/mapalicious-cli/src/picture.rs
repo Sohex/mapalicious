@@ -38,10 +38,15 @@ pub struct Picture {
 ///
 /// A [`Failure`] naming the file.
 pub fn read(path: &Path) -> Result<Picture, Failure> {
+    open(path).map(to_rgb)
+}
+
+/// As [`read`], but keeping the pixels as the file has them.
+pub(crate) fn open(path: &Path) -> Result<DynamicImage, Failure> {
     let fail = |why: String| Failure::Failed(format!("{}: {why}", path.display()));
     let file = File::open(path).map_err(|e| fail(cannot(e)))?;
     let data = read_up_to(file, MAX_BYTES).map_err(fail)?;
-    decode(&data).map_err(fail)
+    decode_image(&data).map_err(fail)
 }
 
 fn cannot(e: impl std::fmt::Display) -> String {
@@ -99,6 +104,10 @@ pub(crate) fn size(path: &Path) -> Result<(ImageFormat, u32, u32), Failure> {
 ///
 /// A sentence saying what is wrong with them.
 pub fn decode(data: &[u8]) -> Result<Picture, String> {
+    decode_image(data).map(to_rgb)
+}
+
+fn decode_image(data: &[u8]) -> Result<DynamicImage, String> {
     let format = format(data)?;
     let damaged = |e: image::ImageError| format!("the image is damaged or unsupported: {e}");
     // The decoder accepts a cut-short JPEG and makes up the rest.
@@ -113,8 +122,51 @@ pub fn decode(data: &[u8]) -> Result<Picture, String> {
     let (width, height) = decoder.dimensions();
     check_size(width, height)?;
     decoder.set_limits(limits).map_err(damaged)?;
-    let image = DynamicImage::from_decoder(decoder).map_err(damaged)?;
-    Ok(to_rgb(image))
+    DynamicImage::from_decoder(decoder).map_err(damaged)
+}
+
+/// The alpha of each pixel in 8 bits, for a picture that has any.
+pub(crate) fn alpha(image: &DynamicImage) -> Option<Vec<u8>> {
+    /// From 16 bits to the nearest of 8.
+    #[allow(clippy::cast_possible_truncation, reason = "at most 255")]
+    fn narrow(a: u16) -> u8 {
+        ((u32::from(a) + 128) / 257) as u8
+    }
+    match image {
+        DynamicImage::ImageLumaA8(i) => Some(i.pixels().map(|p| p.0[1]).collect()),
+        DynamicImage::ImageRgba8(i) => Some(i.pixels().map(|p| p.0[3]).collect()),
+        DynamicImage::ImageLumaA16(i) => Some(i.pixels().map(|p| narrow(p.0[1])).collect()),
+        DynamicImage::ImageRgba16(i) => Some(i.pixels().map(|p| narrow(p.0[3])).collect()),
+        _ => None,
+    }
+}
+
+/// Grey levels as the file has them, and the level that is white.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Grey {
+    pub(crate) levels: Vec<u16>,
+    pub(crate) white: u16,
+}
+
+/// The levels of a picture that is grey all over, whatever it is stored as;
+/// `None` if any pixel has a colour. Alpha is passed over.
+pub(crate) fn grey(image: &DynamicImage) -> Option<Grey> {
+    fn alike<T: PartialEq + Copy + Into<u16>>(p: &[T]) -> Option<u16> {
+        (p[0] == p[1] && p[1] == p[2]).then(|| p[0].into())
+    }
+    let (levels, white): (Option<Vec<u16>>, u16) = match image {
+        DynamicImage::ImageLuma8(i) => (Some(i.pixels().map(|p| p.0[0].into()).collect()), 255),
+        DynamicImage::ImageLumaA8(i) => (Some(i.pixels().map(|p| p.0[0].into()).collect()), 255),
+        DynamicImage::ImageRgb8(i) => (i.pixels().map(|p| alike(&p.0)).collect(), 255),
+        DynamicImage::ImageRgba8(i) => (i.pixels().map(|p| alike(&p.0)).collect(), 255),
+        DynamicImage::ImageLuma16(i) => (Some(i.pixels().map(|p| p.0[0]).collect()), u16::MAX),
+        DynamicImage::ImageLumaA16(i) => (Some(i.pixels().map(|p| p.0[0]).collect()), u16::MAX),
+        DynamicImage::ImageRgb16(i) => (i.pixels().map(|p| alike(&p.0)).collect(), u16::MAX),
+        DynamicImage::ImageRgba16(i) => (i.pixels().map(|p| alike(&p.0)).collect(), u16::MAX),
+        // Not what a PNG or JPEG decodes to.
+        _ => (None, 0),
+    };
+    levels.map(|levels| Grey { levels, white })
 }
 
 fn check_size(width: u32, height: u32) -> Result<(), String> {
@@ -150,7 +202,7 @@ fn jpeg_is_complete(data: &[u8]) -> bool {
 }
 
 /// Drops to 8-bit RGB, blending anything transparent onto white.
-fn to_rgb(image: DynamicImage) -> Picture {
+pub(crate) fn to_rgb(image: DynamicImage) -> Picture {
     let (width, height) = (image.width() as usize, image.height() as usize);
     let mut was_transparent = false;
     let rgb = if image.color().has_alpha() {
@@ -267,6 +319,51 @@ mod tests {
             let got = decode(&png(1, 1, colour, &data)).unwrap();
             assert_eq!(got.rgb, want, "{colour:?}");
             assert!(!got.was_transparent);
+        }
+    }
+
+    #[test]
+    fn grey_levels_and_alpha_keep_their_16_bits() {
+        let bytes = |v: &[u16]| v.iter().flat_map(|c| c.to_ne_bytes()).collect::<Vec<_>>();
+        let image = |colour, data: &[u8]| decode_image(&png(2, 1, colour, data)).unwrap();
+        let got = image(ExtendedColorType::L16, &bytes(&[1, 40000]));
+        let want = |levels: [u16; 2], white| {
+            Some(Grey {
+                levels: levels.to_vec(),
+                white,
+            })
+        };
+        assert_eq!(grey(&got), want([1, 40000], u16::MAX));
+        assert_eq!(alpha(&got), None);
+        let got = image(ExtendedColorType::La16, &bytes(&[7, 128, 9, 385]));
+        assert_eq!(grey(&got), want([7, 9], u16::MAX));
+        // 128 / 257 rounds to 0, and 385 to 1.
+        assert_eq!(alpha(&got), Some(vec![0, 1]));
+        let got = image(
+            ExtendedColorType::Rgba16,
+            &bytes(&[5, 5, 5, 65535, 6, 6, 6, 129]),
+        );
+        assert_eq!(grey(&got), want([5, 6], u16::MAX));
+        assert_eq!(alpha(&got), Some(vec![255, 1]));
+        let got = image(ExtendedColorType::Rgb16, &bytes(&[5, 5, 5, 6, 6, 7]));
+        assert_eq!(grey(&got), None);
+        let got = image(ExtendedColorType::Rgb16, &bytes(&[5, 5, 5, 600, 600, 600]));
+        assert_eq!(grey(&got), want([5, 600], u16::MAX));
+        assert_eq!(
+            grey(&image(ExtendedColorType::L8, &[3, 250])),
+            want([3, 250], 255)
+        );
+        let got = image(ExtendedColorType::La8, &[3, 10, 250, 20]);
+        assert_eq!(grey(&got), want([3, 250], 255));
+        assert_eq!(alpha(&got), Some(vec![10, 20]));
+        let got = image(ExtendedColorType::Rgb8, &[3, 3, 3, 4, 4, 4]);
+        assert_eq!(grey(&got), want([3, 4], 255));
+        let got = image(ExtendedColorType::Rgba8, &[3, 3, 3, 10, 4, 5, 4, 20]);
+        assert_eq!(grey(&got), None);
+        assert_eq!(alpha(&got), Some(vec![10, 20]));
+        for coloured in [[2, 1, 1], [1, 2, 1], [1, 1, 2]] {
+            let data = [coloured, [9, 9, 9]].concat();
+            assert_eq!(grey(&image(ExtendedColorType::Rgb8, &data)), None);
         }
     }
 

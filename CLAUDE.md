@@ -1,6 +1,6 @@
 ## Status
 
-`EXECUTION_PLAN.md` is the source of truth for scope, design, phases and acceptance criteria. Read the relevant phase before starting work on it. Phase 0 (reference data, workspace, tooling) and Phase 1 (tetrahedral geometry) are done; Phase 2 (renderer and CLI) is done; Phase 3 (land and sea detection) is next.
+`EXECUTION_PLAN.md` is the source of truth for scope, design, phases and acceptance criteria. Read the relevant phase before starting work on it. Phase 0 (reference data, workspace, tooling) and Phase 1 (tetrahedral geometry) are done; Phase 2 (renderer and CLI) is done; Phase 3 (land and sea detection) is in progress: explicit masks work, automatic detection does not exist yet.
 
 Update this file as the workspace appears, particularly the Commands section.
 
@@ -45,7 +45,7 @@ git config core.hooksPath .githooks                   # enable the pre-commit ho
 
 On `main` with no remote, `mutants-diff.sh` sees only uncommitted changes, so run it before committing or give it a BASE.
 
-`mapalicious render world.png --orientation o.json -o map.png` draws PNG, JPEG and NetCDF input, and `mapalicious info FILE` says what a file holds and how to draw it. Planned, not yet existing: `solve` and `mask`.
+`mapalicious render world.png --orientation o.json -o map.png` draws PNG, JPEG and NetCDF input, and `mapalicious info FILE` says what a file holds and how to draw it. `mapalicious mask FILE -o land.png --preview overlay.png` makes a land mask from a mask, transparency, `--sea-level`, `--sea-color` or a NetCDF variable. Planned, not yet existing: automatic detection and `solve`.
 
 The wasm build needs `rustup target add wasm32-unknown-unknown`.
 

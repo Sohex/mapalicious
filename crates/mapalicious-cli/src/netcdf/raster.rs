@@ -16,11 +16,11 @@ use crate::picture::Picture;
 /// under a map pixel, and the renderer still reads it as it is.
 const FINENESS: usize = 2;
 /// The widest picture made, which is 384 MiB. A grid finer than this is sampled.
-const MAX_COLUMNS: usize = 1 << 14;
+pub(super) const MAX_COLUMNS: usize = 1 << 14;
 
 /// Where a row or column of the picture takes its value from.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Take {
+pub(super) struct Take {
     first: usize,
     second: usize,
     /// How far from the first to the second.
@@ -37,7 +37,7 @@ impl Take {
     }
 
     /// The cell the place is in.
-    fn nearest(self) -> usize {
+    pub(super) fn nearest(self) -> usize {
         if self.t <= 0.5 {
             self.first
         } else {
@@ -166,7 +166,7 @@ fn value(grid: &Grid, row: Take, column: Take, categories: bool) -> f64 {
     clippy::cast_sign_loss,
     reason = "`as` saturates, and the result is limited"
 )]
-fn picture_columns(width: usize, lat: &[f64], lon: &[f64]) -> usize {
+pub(super) fn picture_columns(width: usize, lat: &[f64], lon: &[f64]) -> usize {
     let across = lon.windows(2).map(|w| turn(w[0], w[1]).abs());
     let down = lat.windows(2).map(|w| (w[1] - w[0]).abs());
     let finest = across.chain(down).fold(360.0, f64::min);
@@ -176,15 +176,26 @@ fn picture_columns(width: usize, lat: &[f64], lon: &[f64]) -> usize {
     wanted.min(MAX_COLUMNS).next_multiple_of(2)
 }
 
+/// The cells that the rows and the columns of an equirectangular picture
+/// `across` wide take, `None` where the grid does not reach.
+pub(super) fn places(
+    lat: &[f64],
+    lon: &[f64],
+    across: usize,
+) -> (Vec<Option<Take>>, Vec<Option<Take>>) {
+    let down = across / 2;
+    #[allow(clippy::cast_precision_loss, reason = "a picture's pixel")]
+    let longitudes = (0..across).map(|c| (c as f64 + 0.5) / across as f64 * 360.0 - 180.0);
+    #[allow(clippy::cast_precision_loss, reason = "a picture's pixel")]
+    let latitudes = (0..down).map(|r| 90.0 - (r as f64 + 0.5) / down as f64 * 180.0);
+    (rows(lat, latitudes), columns(lon, longitudes))
+}
+
 /// The picture of a grid, to be drawn into a map `width` pixels wide.
-#[allow(clippy::cast_precision_loss, reason = "a picture's pixel")]
 pub(super) fn picture(grid: &Grid, paint: &Paint, width: usize) -> Picture {
     let across = picture_columns(width, &grid.lat.values, &grid.lon.values);
     let down = across / 2;
-    let longitudes = (0..across).map(|c| (c as f64 + 0.5) / across as f64 * 360.0 - 180.0);
-    let latitudes = (0..down).map(|r| 90.0 - (r as f64 + 0.5) / down as f64 * 180.0);
-    let columns = columns(&grid.lon.values, longitudes);
-    let rows = rows(&grid.lat.values, latitudes);
+    let (rows, columns) = places(&grid.lat.values, &grid.lon.values, across);
     let categories = paint.is_categories();
     let mut rgb = vec![0; across * down * 3];
     rgb.par_chunks_mut(across * 3)

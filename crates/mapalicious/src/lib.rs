@@ -3,6 +3,7 @@
 //! The library does no file I/O and knows no file formats.
 
 mod image;
+mod mask;
 mod orientation;
 mod projection;
 mod render;
@@ -10,6 +11,7 @@ mod sphere;
 mod tetra;
 
 pub use image::Image;
+pub use mask::{LandMask, MaskError, NotBlackAndWhite};
 pub use orientation::Orientation;
 pub use projection::{Extent, Projection};
 pub use render::{

@@ -3,10 +3,12 @@
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::de::Error;
+use serde::{Deserialize, Deserializer};
 
+use crate::land_test::LandTest;
 use crate::style::{Colormap, Style, Values, check_range};
 use crate::{Failure, Selection};
 
@@ -25,6 +27,18 @@ pub(crate) struct InputConfig {
     colormap: Option<Colormap>,
     range: Option<[f64; 2]>,
     values: Option<Values>,
+    /// A relative path is from the config's own directory.
+    pub(crate) land_file: Option<PathBuf>,
+    pub(crate) land_var: Option<String>,
+    #[serde(default, deserialize_with = "land_test")]
+    pub(crate) land_when: Option<LandTest>,
+}
+
+fn land_test<'de, D: Deserializer<'de>>(from: D) -> Result<Option<LandTest>, D::Error> {
+    String::deserialize(from)?
+        .parse()
+        .map(Some)
+        .map_err(|e| Error::custom(format!("land-when: {e}")))
 }
 
 impl InputConfig {
@@ -37,7 +51,12 @@ impl InputConfig {
         if text.len() as u64 > MAX_BYTES {
             return Err(fail("too long to be an input config".to_owned()));
         }
-        Self::parse(&text).map_err(fail)
+        let mut config = Self::parse(&text).map_err(fail)?;
+        config.land_file = config.land_file.map(|file| {
+            // An absolute one replaces the directory.
+            path.parent().unwrap_or(Path::new("")).join(file)
+        });
+        Ok(config)
     }
 
     fn parse(text: &str) -> Result<Self, String> {
@@ -85,6 +104,9 @@ lon-var = "x"
 colormap = "blue-red"
 range = [-2, 30.5]
 values = "continuous"
+land-file = "land.nc"
+land-var = "lsm"
+land-when = ">= 0.5"
 "#;
 
     #[allow(clippy::unnecessary_wraps, reason = "every key is optional")]
@@ -110,6 +132,14 @@ values = "continuous"
             values: Some(Values::Continuous),
         };
         assert_eq!(style, want);
+    }
+
+    #[test]
+    fn the_land_keys_are_read() {
+        let config = InputConfig::parse(ALL).unwrap();
+        assert_eq!(config.land_file, Some(PathBuf::from("land.nc")));
+        assert_eq!(config.land_var, owned("lsm"));
+        assert_eq!(config.land_when, Some(">= 0.5".parse().unwrap()));
     }
 
     #[test]
@@ -147,6 +177,12 @@ values = "continuous"
             ("range = [4, 4]", "range: the two ends"),
             ("range = [0, inf]", "range: the ends"),
             ("var = ", "var"),
+            (
+                "land-when = \"about 1\"",
+                "land-when: expected a comparison",
+            ),
+            ("land-when = 1", "land-when"),
+            ("land_var = \"lsm\"", "unknown field `land_var`"),
         ] {
             let got = InputConfig::parse(text).unwrap_err();
             assert!(got.contains(want), "{text}: {got}");

@@ -27,7 +27,7 @@ uv run --project tools/reference python tools/reference/make_fixtures.py --only 
 uv run --project tools/reference python tools/reference/make_fixtures.py --only seed-stats
 ```
 
-Each group (`mesh`, `points`, `worlds`, `solver`, `renders`, `solver-worlds`,
+Each group (`mesh`, `points`, `worlds`, `lookup`, `solver`, `renders`, `solver-worlds`,
 `renders-worlds`, `seed-stats`) is one directory with its scalars in JSON.
 `--check` is byte-exact for the pinned library versions on one machine; a CPU
 with different SIMD support may differ in the last bits. `make_worlds.py --check`
@@ -187,6 +187,17 @@ near poles with that much slack.
 |---|---|
 | `synthetic.png` | 1440x720 RGB test world, made by `tools/reference/testworld.py` (noise seed 7001) |
 | `synthetic_land.png` | its true land mask, 1-bit, white is land |
+
+## lookup/
+
+The land lookup by itself, for `coarse` (16 x 8) and `fine` (1440 x 3) masks of
+random pixels.
+
+| File | Shape | Meaning |
+|---|---|---|
+| `<name>_mask.npy` | (H, W) u8 | the mask |
+| `<name>_points.npy` | (N, 2) | `lon, lat`: centres, places exactly half way between, past the ends, and random |
+| `<name>_land.npy` | (N,) u8 | what `BaseMap.land_at` gives there |
 
 ## solver/
 

@@ -265,6 +265,11 @@ impl Dataset {
             return Ok(page.0);
         }
 
+        if let Some(hint) = super::land::hint(&survey) {
+            page.blank();
+            page.line(0, &hint);
+        }
+
         match choose(&survey, selection)? {
             Choice::Read(variable, ranges) if asked => {
                 page.blank();

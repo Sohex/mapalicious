@@ -113,6 +113,12 @@ impl Target {
         })
     }
 
+    /// Whether this is the file at `other`, or will be once it is written.
+    #[must_use]
+    pub fn is(&self, other: &Path) -> bool {
+        place(&self.path) == place(other)
+    }
+
     /// Writes the file's contents beside it and then moves them into place, so
     /// that a failure leaves what was there.
     ///
@@ -138,6 +144,16 @@ impl Target {
         drop(file);
         fs::rename(&temporary.0, &self.path).map_err(io)
     }
+}
+
+/// Where a path leads, so far as that can be told of a file not yet there.
+fn place(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| {
+        match (fs::canonicalize(directory_of(path)), path.file_name()) {
+            (Ok(directory), Some(name)) => directory.join(name),
+            _ => path.to_owned(),
+        }
+    })
 }
 
 fn directory_of(path: &Path) -> &Path {
@@ -225,6 +241,18 @@ mod tests {
             let got = Format::of(Path::new(name)).unwrap_err();
             assert_eq!(got.status(), 2, "{name}: {got}");
         }
+    }
+
+    #[test]
+    fn a_file_is_known_by_another_way_of_writing_it() {
+        let dir = Dir::new("same");
+        let map = target(&dir.0.join("map.png"));
+        // Not there yet.
+        assert!(map.is(&dir.0.join(".").join("map.png")));
+        assert!(!map.is(&dir.0.join("other.png")));
+        assert!(!map.is(&dir.0.join("no/map.png")));
+        fs::write(dir.0.join("map.png"), "there").unwrap();
+        assert!(map.is(&dir.0.join(".").join("map.png")));
     }
 
     #[test]

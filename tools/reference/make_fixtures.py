@@ -652,6 +652,37 @@ def worlds_group(ctx, out):
 
 
 # --------------------------------------------------------------------------
+# lookup/
+
+# name: (width, height). The fine one is as wide as the equator sweep's samples.
+LOOKUP_MASKS = {"coarse": (16, 8), "fine": (1440, 3)}
+
+
+def lookup_points(width, height, rng):
+    """(lon, lat): every pixel centre and every place half way between two, past
+    both ends of both, and places at random."""
+    lon = -180.0 + np.arange(-3, 2 * width + 4) * (180.0 / width)
+    lat = 90.0 - np.arange(-2, 2 * height + 3) * (90.0 / height)
+    # Each longitude with a latitude, and each latitude with a longitude.
+    n = max(len(lon), len(lat))
+    grid = np.stack([np.resize(lon, n), np.resize(lat, n)], 1)
+    across = np.stack([np.resize(lon[::7], len(lat) * 3), np.tile(lat, 3)], 1)
+    at_random = rng.uniform([-540.0, -90.0], [540.0, 90.0], (500, 2))
+    return np.concatenate([grid, across, at_random])
+
+
+def lookup_group(ctx, out):
+    rng = np.random.default_rng(SEED + 3)
+    for name, (width, height) in LOOKUP_MASKS.items():
+        land = rng.random((height, width)) < 0.5
+        points = lookup_points(width, height, rng)
+        base = R.BaseMap(np.zeros((height, width, 3), np.uint8), land)
+        save(out / f"{name}_mask.npy", land, "|u1")
+        save(out / f"{name}_points.npy", points)
+        save(out / f"{name}_land.npy", base.land_at(points[:, 0], points[:, 1]), "|u1")
+
+
+# --------------------------------------------------------------------------
 # solver/
 
 
@@ -921,6 +952,7 @@ GROUPS = {
     "mesh": mesh_group,
     "points": points_group,
     "worlds": worlds_group,
+    "lookup": lookup_group,
     "solver": solver_group,
     "renders": renders_group,
     "solver-worlds": solver_worlds_group,

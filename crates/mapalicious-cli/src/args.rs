@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use clap::{Args, Parser, Subcommand};
 use mapalicious::Orientation;
 
+use crate::land_test::LandTest;
 use crate::selection::{self, Selection};
 use crate::style::{self, Colormap, Style, Values};
 
@@ -19,6 +20,7 @@ pub(crate) struct Cli {
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
     Render(RenderArgs),
+    Mask(MaskArgs),
     Info(InfoArgs),
 }
 
@@ -60,7 +62,8 @@ pub(crate) struct NetcdfArgs {
     pub(crate) lon_var: Option<String>,
 
     /// A TOML file saving these choices for a NetCDF file, with the keys var,
-    /// at, lat-var, lon-var, colormap, range and values. The command line wins
+    /// at, lat-var, lon-var, colormap, range, values, land-file, land-var and
+    /// land-when. The command line wins
     #[arg(long, value_name = "FILE")]
     pub(crate) input_config: Option<PathBuf>,
 }
@@ -74,6 +77,109 @@ impl NetcdfArgs {
             lon_var: self.lon_var.clone(),
         }
     }
+}
+
+/// Where to learn what is land. With none of these, the input decides: a NetCDF
+/// file by the variable that says it is land, a picture by its transparency.
+#[derive(Debug, Args)]
+#[allow(clippy::doc_markdown, reason = "help is shown as it is written")]
+pub(crate) struct LandArgs {
+    /// A mask: a black-and-white picture, land white and sea black, laid out as
+    /// the input is; or a NetCDF file, read as with --land-file
+    #[arg(
+        long,
+        value_name = "FILE",
+        conflicts_with_all = ["land_file", "sea_level", "sea_color"]
+    )]
+    pub(crate) mask: Option<PathBuf>,
+
+    /// The NetCDF file that says where land is [default: a NetCDF input]
+    #[arg(long, value_name = "FILE", conflicts_with_all = ["sea_level", "sea_color"])]
+    pub(crate) land_file: Option<PathBuf>,
+
+    /// The NetCDF variable that says where land is [default: the only one whose
+    /// CF standard_name is land_binary_mask or land_area_fraction]
+    #[arg(long, value_name = "NAME", conflicts_with_all = ["sea_level", "sea_color"])]
+    pub(crate) land_var: Option<String>,
+
+    /// Which of its values are land: ==, !=, <, <=, > or >= and a number, or
+    /// `in` and a list such as "in 1,2,5". Quote it. A variable with one of the
+    /// standard_names above needs none
+    #[arg(
+        long,
+        value_name = "TEST",
+        allow_hyphen_values = true,
+        conflicts_with_all = ["sea_level", "sea_color"]
+    )]
+    pub(crate) land_when: Option<LandTest>,
+
+    /// For a greyscale height map: levels above N are land, the rest sea. In the
+    /// picture's own levels as stored, 0 to 255, or 0 to 65535 for a 16-bit one
+    #[arg(long, value_name = "N", conflicts_with = "sea_color")]
+    pub(crate) sea_level: Option<u16>,
+
+    /// The colour of the sea in the picture, such as "#1e3c78" or 30,60,120.
+    /// Every other colour is land
+    #[arg(long, value_name = "COLOUR", value_parser = colour)]
+    pub(crate) sea_color: Option<[u8; 3]>,
+
+    /// How far each of red, green and blue may be from --sea-color and still be
+    /// sea, 0 to 255 [default: 16]
+    #[arg(long, value_name = "N", requires = "sea_color")]
+    pub(crate) sea_tolerance: Option<u8>,
+
+    /// Do not take the picture's transparency for its sea
+    #[arg(long)]
+    pub(crate) ignore_alpha: bool,
+}
+
+/// Write the land mask of a world: what is land and what is sea.
+///
+/// The mask is a black-and-white PNG, land white and sea black, equirectangular,
+/// with longitude -180 at the left edge. --mask reads it back exactly.
+///
+/// It comes from the first of these that there is: --mask, --land-file or a
+/// NetCDF input; the picture's transparency, where much of it is clear, some is
+/// solid and hardly any is between (solid is land); --sea-level; --sea-color.
+/// Telling land from sea by itself is not available yet. Lakes stay as the
+/// source has them.
+///
+/// In a NetCDF grid, cells with no data, and places a regional grid does not
+/// reach, are sea: nothing says there is land there to keep whole.
+#[derive(Debug, Args)]
+#[command(after_help = "Examples:\n  \
+    mapalicious mask heights.png --sea-level 96 -o land.png --preview check.png\n  \
+    mapalicious mask world.nc --land-var surface_class --land-when \"== 1\" -o land.png")]
+pub(crate) struct MaskArgs {
+    /// The world: a NetCDF, PNG or JPEG file, told apart by content
+    #[arg(value_name = "INPUT")]
+    pub(crate) input: PathBuf,
+
+    /// Where to write the mask: a .png file
+    #[arg(short, long, value_name = "FILE")]
+    pub(crate) output: PathBuf,
+
+    /// Also write the picture with land and sea marked over it, to check them
+    /// by eye: a .png, .jpg or .jpeg file. A NetCDF input is drawn by --var, or
+    /// by the land variable
+    #[arg(long, value_name = "FILE")]
+    pub(crate) preview: Option<PathBuf>,
+
+    #[command(flatten)]
+    pub(crate) land: LandArgs,
+
+    /// Longitude at the middle of the input pictures, if it is not 0. The mask
+    /// written always has 0 there
+    #[arg(
+        long,
+        value_name = "DEG",
+        value_parser = degrees,
+        allow_negative_numbers = true
+    )]
+    pub(crate) center_lon: Option<f64>,
+
+    #[command(flatten)]
+    pub(crate) netcdf: NetcdfArgs,
 }
 
 /// Draw a map on the tetrahedral rectangle.
@@ -188,6 +294,25 @@ fn degrees(text: &str) -> Result<f64, String> {
     }
 }
 
+/// `#rrggbb`, with or without the `#`, or `r,g,b`.
+fn colour(text: &str) -> Result<[u8; 3], String> {
+    let wanted = || "expected a colour such as #1e3c78 or 30,60,120".to_owned();
+    let parts: Vec<&str> = text.split(',').collect();
+    let channels = if let [r, g, b] = parts[..] {
+        [r, g, b].map(|part| part.trim().parse().ok())
+    } else {
+        let hex = text.strip_prefix('#').unwrap_or(text);
+        if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(wanted());
+        }
+        [0, 2, 4].map(|at| u8::from_str_radix(&hex[at..at + 2], 16).ok())
+    };
+    match channels {
+        [Some(r), Some(g), Some(b)] => Ok([r, g, b]),
+        _ => Err(wanted()),
+    }
+}
+
 fn quaternion(text: &str) -> Result<Orientation, String> {
     let parts: Vec<f64> = text
         .split(',')
@@ -232,6 +357,19 @@ mod tests {
         ] {
             let got = quaternion(text).unwrap_err();
             assert!(got.contains(want), "{text}: {got}");
+        }
+    }
+
+    #[test]
+    fn a_colour_is_hexadecimal_or_three_numbers() {
+        for text in ["#1e3C78", "1E3c78", "30,60,120", "30, 60, 120"] {
+            assert_eq!(colour(text), Ok([30, 60, 120]), "{text}");
+        }
+        for text in [
+            "", "#12345", "#1234567", "#12345g", "#+1+2+3", "1,2", "1,2,3,4", "1,2,256", "a,b,c",
+            "éé", "blue",
+        ] {
+            assert!(colour(text).unwrap_err().contains("colour"), "{text}");
         }
     }
 
