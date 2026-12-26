@@ -21,6 +21,7 @@ pub(crate) struct Cli {
 pub(crate) enum Command {
     Render(RenderArgs),
     Mask(MaskArgs),
+    Solve(SolveArgs),
     Info(InfoArgs),
 }
 
@@ -193,6 +194,61 @@ pub(crate) struct MaskArgs {
         allow_negative_numbers = true
     )]
     pub(crate) center_lon: Option<f64>,
+
+    #[command(flatten)]
+    pub(crate) netcdf: NetcdfArgs,
+}
+
+/// Find the orientation that keeps land off the map's cuts and out of its
+/// distortion, and write it to an orientation file for render --orientation.
+///
+/// What is land comes from --mask or the input, as for the mask command, which
+/// says how. A mask found by the look of a picture that is not to be trusted
+/// stops the command, unless given --accept-low-confidence.
+///
+/// The search tries 40,000 random orientations and refines the best of them. It
+/// looks for true shapes on land, with at most 11% of the map's border on land
+/// and at most 3% of the land badly mis-sized, and says when it had to allow
+/// more. The same seed gives the same answer.
+#[derive(Debug, Args)]
+#[command(after_help = "Examples:\n  \
+    mapalicious solve world.png -o orientation.json --preview check.png\n  \
+    mapalicious solve world.png --mask land.png -o orientation.json\n  \
+    mapalicious solve world.nc --land-var surface_class --land-when \"== 1\" -o o.json")]
+pub(crate) struct SolveArgs {
+    /// The world: a NetCDF, PNG or JPEG file, told apart by content
+    #[arg(value_name = "INPUT")]
+    pub(crate) input: PathBuf,
+
+    /// Where to write the orientation: a .json file
+    #[arg(short, long, value_name = "FILE")]
+    pub(crate) output: PathBuf,
+
+    /// Also write the picture with land and sea marked over it, to check them
+    /// by eye: a .png, .jpg or .jpeg file
+    #[arg(long, value_name = "FILE")]
+    pub(crate) preview: Option<PathBuf>,
+
+    #[command(flatten)]
+    pub(crate) land: LandArgs,
+
+    /// Longitude at the middle of the input pictures, if it is not 0. Give
+    /// render the same
+    #[arg(
+        long,
+        value_name = "DEG",
+        value_parser = degrees,
+        allow_negative_numbers = true
+    )]
+    pub(crate) center_lon: Option<f64>,
+
+    /// Which random numbers to search with [default: 0]
+    #[arg(long, value_name = "N")]
+    pub(crate) seed: Option<u64>,
+
+    /// Random orientations to start from [default: 40000]
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=10_000_000))]
+    pub(crate) trials: Option<u32>,
 
     #[command(flatten)]
     pub(crate) netcdf: NetcdfArgs,

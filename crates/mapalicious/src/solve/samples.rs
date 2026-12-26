@@ -1,0 +1,420 @@
+//! The places of the map that an orientation is judged by. They are fixed to
+//! the map, so they are worked out once and only turned from then on.
+
+use crate::{Projection, TetraRect};
+
+/// Border samples along each side.
+const SIDE: u16 = 400;
+/// How far inside the border they lie.
+const INSET: f64 = 1e-4;
+/// The grid the distortion is measured on, columns by rows.
+const GRID: (u16, u16) = (460, 265);
+/// The half step of the central differences.
+const STEP: f64 = 2e-5;
+/// The interior samples: a regular grid this many columns by rows, taken from
+/// [`GRID`]. It stands for the whole map far more evenly than the same number
+/// of places picked at random.
+const PICK: (u16, u16) = (110, 64);
+/// An area scale outside these is a gross error of size.
+const SCALES: (f64, f64) = (0.6, 1.67);
+
+/// The sample points of a map at rest, as unit vectors, and for each one inside
+/// what it counts for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Samples {
+    border: Vec<[f64; 3]>,
+    interior: Vec<[f64; 3]>,
+    globe: Vec<f64>,
+    excess: Vec<f64>,
+    misscaled: Vec<bool>,
+}
+
+/// Samples that cannot be used: none on the border or inside, lists of
+/// different lengths, or a weight that is not a positive number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BadSamples;
+
+impl std::fmt::Display for BadSamples {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the solver's samples do not fit together")
+    }
+}
+
+impl std::error::Error for BadSamples {}
+
+/// How a map stretches the globe at one place of the plane.
+#[derive(Clone, Copy, Debug)]
+struct Stretch {
+    /// The longer axis of the ellipse a small circle becomes over the shorter.
+    anisotropy: f64,
+    /// Area on the globe per area of the plane.
+    area: f64,
+}
+
+/// The vector shown at a plane point inside the map.
+fn seen(map: &TetraRect, x: f64, y: f64) -> [f64; 3] {
+    map.inverse(x, y).expect("a point of the map")
+}
+
+/// From central differences, as the Python measures it.
+#[allow(clippy::many_single_char_names, reason = "the metric's usual names")]
+fn stretch(map: &TetraRect, x: f64, y: f64) -> Stretch {
+    let slope = |a: [f64; 3], b: [f64; 3]| -> [f64; 3] {
+        std::array::from_fn(|i| (a[i] - b[i]) / (2.0 * STEP))
+    };
+    let dx = slope(seen(map, x + STEP, y), seen(map, x - STEP, y));
+    let dy = slope(seen(map, x, y + STEP), seen(map, x, y - STEP));
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let (e, f, g) = (dot(dx, dx), dot(dx, dy), dot(dy, dy));
+    let trace = e + g;
+    let det = (e * g - f * f).max(1e-30);
+    let disc = (trace * trace / 4.0 - det).max(0.0).sqrt();
+    Stretch {
+        anisotropy: ((trace / 2.0 + disc) / (trace / 2.0 - disc).max(1e-30)).sqrt(),
+        area: det.sqrt(),
+    }
+}
+
+/// Whether sizes are grossly wrong where areas are `scale` times the median.
+fn grossly(scale: f64) -> bool {
+    scale < SCALES.0 || scale > SCALES.1
+}
+
+/// Place `index` of `count` evenly spaced from `from` to `to`, ends included.
+fn spaced(from: f64, to: f64, index: u16, count: u16) -> f64 {
+    from + f64::from(index) / f64::from(count - 1) * (to - from)
+}
+
+/// Where grid point `(column, row)` is.
+fn grid_point(map: &TetraRect, column: u16, row: u16) -> (f64, f64) {
+    let e = map.extent();
+    let margin = 3.0 * STEP;
+    (
+        spaced(e.x_min + margin, e.x_max - margin, column, GRID.0),
+        spaced(e.y_min + margin, e.y_max - margin, row, GRID.1),
+    )
+}
+
+/// The median area scale of the grid, which areas are measured against.
+fn median_area(areas: &mut [f64]) -> f64 {
+    areas.sort_unstable_by(f64::total_cmp);
+    let n = areas.len();
+    f64::midpoint(areas[(n - 1) / 2], areas[n / 2])
+}
+
+/// The index along a side of `of` points that sample `index` of `count` takes:
+/// the middle of its share.
+fn middle(index: u16, count: u16, of: u16) -> u16 {
+    let at = (2 * u32::from(index) + 1) * u32::from(of) / (2 * u32::from(count));
+    u16::try_from(at).expect("less than the side")
+}
+
+impl Samples {
+    /// The samples of the tetrahedral rectangle. The border has 400 along each
+    /// side, and the interior is a regular grid weighted by what each place
+    /// stands for on the globe. Takes some tens of milliseconds.
+    #[must_use]
+    pub fn new(map: &TetraRect) -> Self {
+        let e = map.extent();
+        let along = |i| spaced(e.x_min, e.x_max, i, SIDE);
+        let up = |i| spaced(e.y_min, e.y_max, i, SIDE);
+        let border = (0..SIDE)
+            .map(|i| seen(map, along(i), e.y_min + INSET))
+            .chain((0..SIDE).map(|i| seen(map, along(i), e.y_max - INSET)))
+            .chain((0..SIDE).map(|i| seen(map, e.x_min + INSET, up(i))))
+            .chain((0..SIDE).map(|i| seen(map, e.x_max - INSET, up(i))))
+            .collect();
+
+        let mut areas: Vec<f64> = (0..GRID.1)
+            .flat_map(|row| (0..GRID.0).map(move |column| (column, row)))
+            .map(|(column, row)| {
+                let (x, y) = grid_point(map, column, row);
+                stretch(map, x, y).area
+            })
+            .collect();
+        let median = median_area(&mut areas);
+
+        let points = (0..PICK.1).flat_map(|row| {
+            (0..PICK.0)
+                .map(move |column| (middle(column, PICK.0, GRID.0), middle(row, PICK.1, GRID.1)))
+        });
+        let points: Vec<(f64, f64)> = points
+            .map(|(column, row)| grid_point(map, column, row))
+            .collect();
+        Self::interior_of(map, border, &points, median)
+    }
+
+    /// The samples at these plane points, with areas against `median`.
+    fn interior_of(
+        map: &TetraRect,
+        border: Vec<[f64; 3]>,
+        points: &[(f64, f64)],
+        median: f64,
+    ) -> Self {
+        let mut samples = Self {
+            border,
+            interior: Vec::with_capacity(points.len()),
+            globe: Vec::with_capacity(points.len()),
+            excess: Vec::with_capacity(points.len()),
+            misscaled: Vec::with_capacity(points.len()),
+        };
+        for &(x, y) in points {
+            let s = stretch(map, x, y);
+            let scale = s.area / median;
+            samples.interior.push(seen(map, x, y));
+            samples.globe.push(1.0 / scale.max(1e-3));
+            samples.excess.push((s.anisotropy - 1.0).max(0.0));
+            samples.misscaled.push(grossly(scale));
+        }
+        samples
+    }
+
+    /// Samples from their parts, such as those of the reference fixtures.
+    ///
+    /// # Errors
+    ///
+    /// [`BadSamples`] if `border` or `interior` is empty, `globe`, `excess` and
+    /// `misscaled` are not as long as `interior`, a weight in `globe` is not a
+    /// positive number, or an excess is not a number of at least 0.
+    pub fn from_parts(
+        border: Vec<[f64; 3]>,
+        interior: Vec<[f64; 3]>,
+        globe: Vec<f64>,
+        excess: Vec<f64>,
+        misscaled: Vec<bool>,
+    ) -> Result<Self, BadSamples> {
+        let n = interior.len();
+        let lengths = globe.len() == n && excess.len() == n && misscaled.len() == n;
+        if border.is_empty()
+            || n == 0
+            || !lengths
+            || !globe.iter().all(|&w| w > 0.0 && w.is_finite())
+            || !excess.iter().all(|&v| v >= 0.0 && v.is_finite())
+        {
+            return Err(BadSamples);
+        }
+        Ok(Self {
+            border,
+            interior,
+            globe,
+            excess,
+            misscaled,
+        })
+    }
+
+    /// The points just inside the border.
+    #[must_use]
+    pub fn border(&self) -> &[[f64; 3]] {
+        &self.border
+    }
+
+    /// The points inside the map.
+    #[must_use]
+    pub fn interior(&self) -> &[[f64; 3]] {
+        &self.interior
+    }
+
+    /// For each interior point, the area of the globe it stands for.
+    #[must_use]
+    pub fn globe(&self) -> &[f64] {
+        &self.globe
+    }
+
+    /// For each interior point, how far its shapes are from true: anisotropy
+    /// less 1.
+    #[must_use]
+    pub fn excess(&self) -> &[f64] {
+        &self.excess
+    }
+
+    /// For each interior point, whether sizes there are grossly wrong.
+    #[must_use]
+    pub fn misscaled(&self) -> &[bool] {
+        &self.misscaled
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tetra::mesh_support::{read_f64, read_i32, read_u8};
+
+    fn vectors(name: &str) -> Vec<[f64; 3]> {
+        let a = read_f64(name);
+        a.data.chunks(3).map(|v| [v[0], v[1], v[2]]).collect()
+    }
+
+    #[track_caller]
+    fn close(got: &[[f64; 3]], want: &[[f64; 3]], tolerance: f64) {
+        assert_eq!(got.len(), want.len());
+        for (i, (g, w)) in got.iter().zip(want).enumerate() {
+            for axis in 0..3 {
+                assert!((g[axis] - w[axis]).abs() < tolerance, "{i}: {g:?} {w:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_border_is_the_pythons() {
+        let samples = Samples::new(&TetraRect::new());
+        close(
+            samples.border(),
+            &vectors("solver/samples/border_vectors.npy"),
+            1e-14,
+        );
+    }
+
+    /// The Python's own sample places, measured here.
+    #[test]
+    fn the_distortion_is_the_pythons() {
+        let map = TetraRect::new();
+        let mut areas: Vec<f64> = (0..GRID.1)
+            .flat_map(|row| (0..GRID.0).map(move |column| (column, row)))
+            .map(|(column, row)| {
+                let (x, y) = grid_point(&map, column, row);
+                stretch(&map, x, y).area
+            })
+            .collect();
+        let median = median_area(&mut areas);
+        let points = read_f64("solver/samples/interior_points.npy");
+        let points: Vec<(f64, f64)> = points.data.chunks(2).map(|p| (p[0], p[1])).collect();
+        // The Python's picks are grid points by number, row by row.
+        let pick = read_i32("solver/samples/interior_pick.npy");
+        for (&flat, &(x, y)) in pick.data.iter().zip(&points) {
+            let flat = u32::try_from(flat).unwrap();
+            let [column, row] = [flat % 460, flat / 460].map(|c| u16::try_from(c).unwrap());
+            let got = grid_point(&map, column, row);
+            assert!((got.0 - x).abs() < 1e-15 && (got.1 - y).abs() < 1e-15);
+        }
+        let got = Samples::interior_of(&map, Vec::new(), &points, median);
+        close(
+            got.interior(),
+            &vectors("solver/samples/interior_vectors.npy"),
+            // They went through longitude and latitude, and the latitude
+            // loses digits near the poles.
+            1e-13,
+        );
+        // The differences lose the digits that the step is short of 1.
+        for (name, got) in [("globe", got.globe()), ("excess", got.excess())] {
+            let want = read_f64(&format!("solver/samples/interior_{name}.npy"));
+            assert_eq!(got.len(), want.data.len());
+            for (g, w) in got.iter().zip(&want.data) {
+                assert!((g - w).abs() < 1e-9, "{name}: {g} {w}");
+            }
+        }
+        let want = read_u8("solver/samples/interior_misscaled.npy");
+        let got: Vec<u8> = got.misscaled().iter().map(|&m| u8::from(m)).collect();
+        assert_eq!(got, want.data);
+    }
+
+    /// The interior is a regular grid: every row holds the same columns, and
+    /// each sample sits in the middle of its share of the Python's grid.
+    #[test]
+    fn the_interior_is_an_even_grid() {
+        let map = TetraRect::new();
+        let samples = Samples::new(&map);
+        assert_eq!(samples.interior().len(), 110 * 64);
+        assert_eq!(samples.globe().len(), 110 * 64);
+        assert_eq!(samples.excess().len(), 110 * 64);
+        assert_eq!(samples.misscaled().len(), 110 * 64);
+        // 460 / 110 to a column: the middle of the first share is grid column 2,
+        // of the last 457. 265 / 64 to a row: rows 2 and 262.
+        for (at, column, row) in [(0, 2, 2), (109, 457, 2), (110 * 63, 2, 262), (111, 6, 6)] {
+            let (x, y) = grid_point(&map, column, row);
+            let bits = |v: [f64; 3]| v.map(f64::to_bits);
+            assert_eq!(bits(samples.interior()[at]), bits(seen(&map, x, y)), "{at}");
+        }
+    }
+
+    /// Area on the globe for each area of the plane, over the whole map, is the
+    /// sphere: `4 pi`.
+    #[test]
+    fn the_areas_add_up_to_the_sphere() {
+        let map = TetraRect::new();
+        let e = map.extent();
+        let (columns, rows) = (173_u16, 100_u16);
+        let mut sum = 0.0;
+        for row in 0..rows {
+            for column in 0..columns {
+                let at = |i: u16, n: u16| (f64::from(i) + 0.5) / f64::from(n);
+                let x = e.x_min + at(column, columns) * (e.x_max - e.x_min);
+                let y = e.y_min + at(row, rows) * (e.y_max - e.y_min);
+                sum += stretch(&map, x, y).area;
+            }
+        }
+        let plane = (e.x_max - e.x_min) * (e.y_max - e.y_min);
+        let globe = sum / f64::from(columns) / f64::from(rows) * plane;
+        let sphere = 4.0 * std::f64::consts::PI;
+        assert!((globe / sphere - 1.0).abs() < 1e-4, "{globe}");
+    }
+
+    #[test]
+    fn sizes_are_gross_only_beyond_the_limits() {
+        for (scale, wrong) in [
+            (0.6_f64.next_down(), true),
+            (0.6, false),
+            (1.0, false),
+            (1.67, false),
+            (1.67_f64.next_up(), true),
+        ] {
+            assert_eq!(grossly(scale), wrong, "{scale}");
+        }
+    }
+
+    #[test]
+    fn a_place_is_the_middle_of_its_share() {
+        assert_eq!([0, 1, 2].map(|i| middle(i, 3, 9)), [1, 4, 7]);
+        assert_eq!([0, 1].map(|i| middle(i, 2, 265)), [66, 198]);
+    }
+
+    #[test]
+    fn the_median_is_the_mean_of_the_two_middle_ones() {
+        assert!((median_area(&mut [4.0, 1.0, 3.0, 9.0]) - 3.5).abs() < 1e-15);
+        assert!((median_area(&mut [4.0, 1.0, 9.0]) - 4.0).abs() < 1e-15);
+    }
+
+    type Parts = (Vec<[f64; 3]>, Vec<[f64; 3]>, Vec<f64>, Vec<f64>, Vec<bool>);
+
+    #[test]
+    fn parts_must_fit_together() {
+        let v = [0.0, 0.0, 1.0];
+        let good = || {
+            (
+                vec![v],
+                vec![v, v],
+                vec![1.0, 2.0],
+                vec![0.0, 0.5],
+                vec![false, true],
+            )
+        };
+        let make = |p: Parts| Samples::from_parts(p.0, p.1, p.2, p.3, p.4);
+        let samples = make(good()).unwrap();
+        assert_eq!(samples.border(), [v]);
+        assert_eq!(samples.globe(), [1.0, 2.0]);
+        assert_eq!(samples.excess(), [0.0, 0.5]);
+        assert_eq!(samples.misscaled(), [false, true]);
+        let bad: [fn(&mut Parts); 10] = [
+            |p| p.0.clear(),
+            |p| {
+                p.1.clear();
+                p.2.clear();
+                p.3.clear();
+                p.4.clear();
+            },
+            |p| p.2.truncate(1),
+            |p| p.3.truncate(1),
+            |p| p.4.truncate(1),
+            |p| p.2[1] = 0.0,
+            |p| p.2[1] = f64::INFINITY,
+            |p| p.3[1] = -0.1,
+            |p| p.3[1] = f64::NAN,
+            |p| p.3[1] = f64::INFINITY,
+        ];
+        for (n, spoil) in bad.iter().enumerate() {
+            let mut parts = good();
+            spoil(&mut parts);
+            assert_eq!(make(parts), Err(BadSamples), "{n}");
+        }
+        assert!(BadSamples.to_string().contains("samples"));
+    }
+}

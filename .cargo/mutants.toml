@@ -47,4 +47,8 @@ exclude_re = [
   # two are never equal.
   # guard: op=< fn=verdict rows=1
   'crates/mapalicious/src/mask/detect/steps\.rs:94:87: replace < with <= in ',
+  # The solver's `Rng::stream`: `|` to `^` in a stream's name. The two halves
+  # have no bit in common.
+  # guard: op=| fn=Rng::stream rows=1
+  'crates/mapalicious/src/solve/random\.rs:29:43: replace \| with \^ in ',
 ]

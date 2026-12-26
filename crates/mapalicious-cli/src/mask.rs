@@ -1,6 +1,7 @@
 //! `mapalicious mask`.
 
 use std::io::Write;
+use std::path::{Path, PathBuf};
 
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::{ExtendedColorType, ImageEncoder};
@@ -8,7 +9,8 @@ use mapalicious::{CONFIDENT, Detection, Doubt, LandMask};
 
 use crate::args::MaskArgs;
 use crate::output::{Format, Target};
-use crate::source::{self, Request};
+use crate::picture::Picture;
+use crate::source::{self, Found, Request};
 use crate::{Failure, preview};
 
 /// Less land than this, or less sea, and something is probably wrong.
@@ -24,36 +26,118 @@ pub(crate) fn run(args: &MaskArgs, log: &mut dyn Write) -> Result<(), Failure> {
             args.output.display()
         )));
     }
-    let format = args.preview.as_deref().map(Format::of).transpose()?;
     let target = Target::new(&args.output, &args.input)?;
-    let preview_to = match &args.preview {
-        Some(path) => Some(Target::new(path, &args.input)?),
-        None => None,
-    };
-    if args.preview.as_deref().is_some_and(|p| target.is(p)) {
-        return Err(Failure::Usage(
-            "--preview and --output are the same file".to_owned(),
-        ));
-    }
+    let preview = Preview::new(args.preview.as_deref(), &args.input, &target)?;
 
     let found = source::find(&Request {
         input: &args.input,
         land: &args.land,
         netcdf: &args.netcdf,
         center_lon: args.center_lon,
-        picture: args.preview.is_some(),
+        picture: preview.is_some(),
     })?;
+    spare_what_was_read(&found, &target, preview.as_ref())?;
+    let (mut notes, refused) = account(&found, args.land.accept_low_confidence);
+    let mask = &found.mask;
+
+    if refused.is_none() {
+        target.write(|to| encode(to, mask))?;
+        notes.push(format!(
+            "wrote {} ({} x {}, land white)",
+            args.output.display(),
+            mask.width(),
+            mask.height()
+        ));
+    }
+    if let (Some(preview), Some(picture)) = (preview, &found.picture) {
+        notes.push(preview.write(picture, mask)?);
+    }
+    say(log, notes);
+    match refused {
+        Some(Refused(doubt)) => Err(Failure::Failed(refusal(
+            &args.input,
+            args.preview.as_deref(),
+            doubt,
+            "no mask is written",
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// Where the picture that marks land and sea goes.
+pub(crate) struct Preview {
+    target: Target,
+    format: Format,
+    path: PathBuf,
+}
+
+impl Preview {
+    /// Checks that `path`, if given, can be written and is neither `input` nor
+    /// the command's `output`.
+    pub(crate) fn new(
+        path: Option<&Path>,
+        input: &Path,
+        output: &Target,
+    ) -> Result<Option<Self>, Failure> {
+        let Some(path) = path else {
+            return Ok(None);
+        };
+        let format = Format::of(path)?;
+        let target = Target::new(path, input)?;
+        if output.is(path) {
+            return Err(Failure::Usage(
+                "--preview and --output are the same file".to_owned(),
+            ));
+        }
+        Ok(Some(Self {
+            target,
+            format,
+            path: path.to_owned(),
+        }))
+    }
+
+    /// Writes it, and says so.
+    pub(crate) fn write(&self, picture: &Picture, mask: &LandMask) -> Result<String, Failure> {
+        let shown = preview::preview(picture, mask);
+        let (width, height) = (side(shown.width), side(shown.height));
+        self.target
+            .write(|to| self.format.encode(to, width, height, &shown.rgb))?;
+        Ok(format!(
+            "wrote {} ({width} x {height})",
+            self.path.display()
+        ))
+    }
+}
+
+/// The sides of a picture are limited well below `u32`.
+fn side(n: usize) -> u32 {
+    u32::try_from(n).expect("a picture's side")
+}
+
+/// Refuses to write over a file that the land was read from.
+pub(crate) fn spare_what_was_read(
+    found: &Found,
+    output: &Target,
+    preview: Option<&Preview>,
+) -> Result<(), Failure> {
     for file in &found.read {
-        if target.is(file) || preview_to.as_ref().is_some_and(|p| p.is(file)) {
+        if output.is(file) || preview.is_some_and(|p| p.target.is(file)) {
             return Err(Failure::Failed(format!(
                 "{}: would be written over, but is read; give another name",
                 file.display()
             )));
         }
     }
-    let mask = &found.mask;
-    let fraction = mask.land_fraction();
-    let mut notes = found.notes;
+    Ok(())
+}
+
+/// A mask that is not to be used, and what weighs against it.
+pub(crate) struct Refused(pub(crate) Option<Doubt>);
+
+/// What to say of the land that was found, and whether it is to be used.
+pub(crate) fn account(found: &Found, accepted: bool) -> (Vec<String>, Option<Refused>) {
+    let fraction = found.mask.land_fraction();
+    let mut notes = found.notes.clone();
     notes.push(format!("land from {}", found.from));
     notes.push(format!(
         "{:.1}% of the globe's area is land",
@@ -65,37 +149,17 @@ pub(crate) fn run(args: &MaskArgs, log: &mut dyn Write) -> Result<(), Failure> {
     }
     let refused = found.detection.as_ref().and_then(|detection| {
         notes.extend(judgement(detection));
-        refuses(detection.confidence, args.land.accept_low_confidence).then_some(detection.doubt)
+        refuses(detection.confidence, accepted).then_some(Refused(detection.doubt))
     });
+    (notes, refused)
+}
 
-    // The sides of a picture are limited well below `u32`.
-    let side = |n: usize| u32::try_from(n).expect("a picture's side");
-    if refused.is_none() {
-        target.write(|to| encode(to, mask))?;
-        notes.push(format!(
-            "wrote {} ({} x {}, land white)",
-            args.output.display(),
-            mask.width(),
-            mask.height()
-        ));
-    }
-    if let (Some(to), Some(format), Some(picture), Some(path)) =
-        (preview_to, format, found.picture, &args.preview)
-    {
-        let shown = preview::preview(&picture, mask);
-        let (width, height) = (side(shown.width), side(shown.height));
-        to.write(|to| format.encode(to, width, height, &shown.rgb))?;
-        notes.push(format!("wrote {} ({width} x {height})", path.display()));
-    }
+pub(crate) fn say(log: &mut dyn Write, notes: Vec<String>) {
     for said in notes {
         // Names from a file must not steer the terminal. The files are written
         // whether or not anyone hears of it.
         let said = said.replace(char::is_control, "?");
         let _ = writeln!(log, "mapalicious: {said}");
-    }
-    match refused {
-        Some(doubt) => Err(Failure::Failed(refusal(args, doubt))),
-        None => Ok(()),
     }
 }
 
@@ -133,9 +197,15 @@ fn judgement(detection: &Detection) -> Vec<String> {
     said
 }
 
-/// Why no mask was written, and what to do instead.
-fn refusal(args: &MaskArgs, doubt: Option<Doubt>) -> String {
-    let look = match &args.preview {
+/// Why the command stopped, `stopped` saying what it did not do, and what to
+/// do instead.
+pub(crate) fn refusal(
+    input: &Path,
+    preview: Option<&Path>,
+    doubt: Option<Doubt>,
+    stopped: &str,
+) -> String {
+    let look = match preview {
         Some(path) => format!("look at {}", path.display()),
         None => "run again with --preview FILE to see what was found".to_owned(),
     };
@@ -148,9 +218,9 @@ fn refusal(args: &MaskArgs, doubt: Option<Doubt>) -> String {
         (" Give", " --sea-level N for a greyscale height map,")
     };
     format!(
-        "{}: not sure enough what is land, so no mask is written; {look}.{heights} --mask \
+        "{}: not sure enough what is land, so {stopped}; {look}.{heights} --mask \
          FILE,{level} --sea-color COLOUR or a NetCDF file with --land-file; or --accept-low-confidence to take the mask as it is",
-        args.input.display()
+        input.display()
     )
     .replace(char::is_control, "?")
 }

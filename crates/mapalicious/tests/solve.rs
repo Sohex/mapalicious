@@ -1,0 +1,421 @@
+//! The solver against the Python: its samples, its scores and its searches.
+//! The quality runs, ten seeds on every test world, are ignored by default:
+//!
+//! ```sh
+//! cargo test --release -p mapalicious --features rayon --test solve -- --ignored --nocapture
+//! ```
+
+use std::fmt::Write;
+use std::time::Instant;
+
+use mapalicious::{
+    DetectOptions, Image, LandMask, Orientation, Projection, Samples, Score, SearchOptions,
+    Solution, Solver, TetraRect, Tier, detect_land,
+};
+
+mod support;
+
+use support::{read_f64, read_i32, read_u8, repo_root};
+
+const WORLDS: [&str; 7] = [
+    "vesper",
+    "earth-blue-marble",
+    "earth-natural-earth",
+    "synth-height",
+    "synth-labelled",
+    "synth-parchment",
+    "synth-political",
+];
+
+fn vectors(name: &str) -> Vec<[f64; 3]> {
+    let a = read_f64(name);
+    a.data.chunks(3).map(|v| [v[0], v[1], v[2]]).collect()
+}
+
+/// The samples the Python searched.
+fn pythons_samples() -> Samples {
+    let file = |name: &str| format!("solver/samples/{name}.npy");
+    Samples::from_parts(
+        vectors(&file("border_vectors")),
+        vectors(&file("interior_vectors")),
+        read_f64(&file("interior_globe")).data,
+        read_f64(&file("interior_excess")).data,
+        read_u8(&file("interior_misscaled"))
+            .data
+            .iter()
+            .map(|&v| v != 0)
+            .collect(),
+    )
+    .unwrap()
+}
+
+/// A true land mask of the fixtures: white is land.
+fn mask(name: &str) -> LandMask {
+    let path = repo_root().join("fixtures").join(name);
+    let image = image::open(&path)
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+        .into_luma8();
+    let land: Vec<bool> = image.as_raw().iter().map(|&v| v >= 128).collect();
+    LandMask::from_bools(image.width() as usize, image.height() as usize, &land).unwrap()
+}
+
+fn world(name: &str) -> LandMask {
+    mask(&format!("testworlds/{name}_land.png"))
+}
+
+/// Holds [`Solver::score`] to the 100 orientations of a directory of fixtures.
+fn check_scores(directory: &str, mask: &LandMask, samples: &Samples) {
+    let solver = Solver::new(mask, samples).unwrap();
+    let quats = read_f64(&format!("{directory}/metric_quaternions.npy"));
+    let want = read_f64(&format!("{directory}/metrics.npy"));
+    assert_eq!(quats.shape, [100, 4]);
+    assert_eq!(want.shape, [100, 3]);
+    for (i, (q, want)) in quats.data.chunks(4).zip(want.data.chunks(3)).enumerate() {
+        let q = Orientation::new(q[0], q[1], q[2], q[3]).unwrap();
+        let got = solver.score(q);
+        for (name, got, want) in [
+            ("cut", got.cut, want[0]),
+            ("shape excess", got.shape_excess, want[1]),
+            ("mis-scaled", got.misscaled, want[2]),
+        ] {
+            assert!(
+                (got - want).abs() < 1e-3,
+                "{directory} {i}: {name} {got} is not {want}"
+            );
+        }
+    }
+}
+
+#[test]
+fn scores_are_the_pythons_on_every_world() {
+    let samples = pythons_samples();
+    check_scores(
+        "solver/synthetic",
+        &mask("worlds/synthetic_land.png"),
+        &samples,
+    );
+    for name in WORLDS {
+        check_scores(&format!("solver-worlds/{name}"), &world(name), &samples);
+    }
+}
+
+fn median(values: &[f64]) -> f64 {
+    let mut values = values.to_vec();
+    values.sort_unstable_by(f64::total_cmp);
+    let n = values.len();
+    f64::midpoint(values[(n - 1) / 2], values[n / 2])
+}
+
+/// Every point of the grid that the Python takes its samples from, and a border
+/// ten times as fine: what both searches' samples are estimates of.
+fn every_point(map: &TetraRect) -> Samples {
+    const STEP: f64 = 2e-5;
+    let extent = map.extent();
+    let at = |x: f64, y: f64| map.inverse(x, y).unwrap();
+    let spread =
+        |from: f64, to: f64, i: u32, n: u32| from + f64::from(i) / f64::from(n - 1) * (to - from);
+    let points: Vec<(f64, f64)> = (0..265)
+        .flat_map(|row| (0..460).map(move |column| (column, row)))
+        .map(|(column, row)| {
+            let margin = 3.0 * STEP;
+            (
+                spread(extent.x_min + margin, extent.x_max - margin, column, 460),
+                spread(extent.y_min + margin, extent.y_max - margin, row, 265),
+            )
+        })
+        .collect();
+    // Anisotropy and area scale, as `distortion_fields` has them.
+    let stretch: Vec<(f64, f64)> = points
+        .iter()
+        .map(|&(x, y)| {
+            let slope = |a: [f64; 3], b: [f64; 3]| [0, 1, 2].map(|i| (a[i] - b[i]) / (2.0 * STEP));
+            let dx = slope(at(x + STEP, y), at(x - STEP, y));
+            let dy = slope(at(x, y + STEP), at(x, y - STEP));
+            let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+            let (e, f, g) = (dot(dx, dx), dot(dx, dy), dot(dy, dy));
+            let (trace, det) = (e + g, (e * g - f * f).max(1e-30));
+            let disc = (trace * trace / 4.0 - det).max(0.0).sqrt();
+            let ratio = (trace / 2.0 + disc) / (trace / 2.0 - disc).max(1e-30);
+            (ratio.sqrt(), det.sqrt())
+        })
+        .collect();
+    let areas: Vec<f64> = stretch.iter().map(|s| s.1).collect();
+    let middle = median(&areas);
+    let border = (0..4)
+        .flat_map(|side| (0..4000).map(move |i| (side, i)))
+        .map(|(side, i)| {
+            let t = spread(0.0, 1.0, i, 4000);
+            let along = extent.x_min + t * (extent.x_max - extent.x_min);
+            match side {
+                0 => at(along, extent.y_min + 1e-4),
+                1 => at(along, extent.y_max - 1e-4),
+                2 => at(extent.x_min + 1e-4, t),
+                _ => at(extent.x_max - 1e-4, t),
+            }
+        })
+        .collect();
+    Samples::from_parts(
+        border,
+        points.iter().map(|&(x, y)| at(x, y)).collect(),
+        stretch
+            .iter()
+            .map(|s| 1.0 / (s.1 / middle).max(1e-3))
+            .collect(),
+        stretch.iter().map(|s| (s.0 - 1.0).max(0.0)).collect(),
+        stretch
+            .iter()
+            .map(|s| !(0.6..=1.67).contains(&(s.1 / middle)))
+            .collect(),
+    )
+    .unwrap()
+}
+
+/// The orientations the Python's ten searches of a world found.
+fn pythons_answers(record: &serde_json::Value) -> Vec<Orientation> {
+    record["tetra-rect"]
+        .as_object()
+        .unwrap()
+        .values()
+        .map(|run| {
+            let q = |i: usize| run["quaternion"][i].as_f64().unwrap();
+            Orientation::new(q(0), q(1), q(2), q(3)).unwrap()
+        })
+        .collect()
+}
+
+fn medians(scores: &[Score]) -> (f64, Score) {
+    let of =
+        |value: fn(Score) -> f64| median(&scores.iter().map(|&s| value(s)).collect::<Vec<_>>());
+    (
+        of(tier_of),
+        Score {
+            cut: of(|s| s.cut),
+            shape_excess: of(|s| s.shape_excess),
+            misscaled: of(|s| s.misscaled),
+        },
+    )
+}
+
+/// Over ten seeds on every world, the median result does as well as the
+/// Python's. Both searches steer by some 7000 sample places, different ones, so
+/// the judge is [`every_point`]: there the tier must be as good and the shape no
+/// more than 0.0005 worse. The scores on the Python's own samples, which
+/// `seed-stats` records, are printed beside them; they are one more estimate,
+/// some 0.002 either way, and are held to that.
+#[test]
+#[ignore = "sixty searches: run in release"]
+fn ten_seeds_do_as_well_as_the_python() {
+    let map = TetraRect::new();
+    let ours = Samples::new(&map);
+    let theirs = pythons_samples();
+    let dense = every_point(&map);
+    // The dense samples are measured as the Python's are.
+    let picks = read_i32("solver/samples/interior_pick.npy");
+    for (at, &pick) in picks.data.iter().enumerate() {
+        let pick = usize::try_from(pick).unwrap();
+        assert!((dense.excess()[pick] - theirs.excess()[at]).abs() < 1e-9);
+        assert!((dense.globe()[pick] - theirs.globe()[at]).abs() < 1e-9);
+    }
+
+    let mut short = Vec::new();
+    // The two Earths share a mask, and so their searches.
+    for name in WORLDS.into_iter().filter(|&n| n != "earth-natural-earth") {
+        let mask = world(name);
+        let solver = Solver::new(&mask, &ours).unwrap();
+        let standard = Solver::new(&mask, &theirs).unwrap();
+        let truth = Solver::new(&mask, &dense).unwrap();
+        let start = Instant::now();
+        let found: Vec<Solution> = (0..10).map(|seed| solve(&solver, seed)).collect();
+        let seconds = start.elapsed().as_secs_f64() / 10.0;
+
+        let path = repo_root().join(format!("fixtures/seed-stats/{name}.json"));
+        let record: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let python = pythons_answers(&record);
+        assert_eq!(python.len(), 10);
+        let pythons_tier = median(
+            &record["tetra-rect"]
+                .as_object()
+                .unwrap()
+                .values()
+                .map(|r| r["tier"].as_f64().unwrap())
+                .collect::<Vec<_>>(),
+        );
+        let tiers: Vec<f64> = found.iter().map(|f| tier_number(f.tier)).collect();
+
+        println!("{name}: {seconds:.2} s a search; tier {tiers:?}, Python's median {pythons_tier}");
+        if median(&tiers) > pythons_tier {
+            short.push(format!("{name}: tier"));
+        }
+        for (judge, label, within) in [
+            (&truth, "every point", 0.0005),
+            (&standard, "the Python's samples", 0.002),
+        ] {
+            let got: Vec<Score> = found.iter().map(|f| judge.score(f.orientation)).collect();
+            let want: Vec<Score> = python.iter().map(|&q| judge.score(q)).collect();
+            let worst = got.iter().map(|s| s.shape_excess).fold(0.0, f64::max);
+            let ((tier, got), (their_tier, want)) = (medians(&got), medians(&want));
+            println!(
+                "  {label:21} tier {tier} ({their_tier})  shape {:.5} ({:.5}) worst {worst:.5}  \
+                 cut {:.4} ({:.4})  mis-scaled {:.4} ({:.4})",
+                got.shape_excess,
+                want.shape_excess,
+                got.cut,
+                want.cut,
+                got.misscaled,
+                want.misscaled,
+            );
+            if tier > their_tier || got.shape_excess > want.shape_excess + within {
+                short.push(format!("{name}: {label}"));
+            }
+        }
+    }
+    assert!(short.is_empty(), "behind the Python: {short:?}");
+}
+
+/// A search small enough to run unoptimised.
+fn short() -> SearchOptions {
+    SearchOptions {
+        trials: 2000,
+        keep: 8,
+        steps: [0.06, 0.02, 0.007, 0.003]
+            .into_iter()
+            .flat_map(|step| [step; 2])
+            .collect(),
+        tries: 32,
+        ..SearchOptions::default()
+    }
+}
+
+fn bits(found: &Solution) -> ([u64; 4], [u64; 3], Tier) {
+    let Score {
+        cut,
+        shape_excess,
+        misscaled,
+    } = found.score;
+    (
+        found.orientation.quaternion().map(f64::to_bits),
+        [cut, shape_excess, misscaled].map(f64::to_bits),
+        found.tier,
+    )
+}
+
+/// The Python's best of 40000 random orientations is beaten by 2000 refined.
+#[test]
+fn refining_beats_the_pythons_best_random_trial() {
+    let (mask, samples) = (mask("worlds/synthetic_land.png"), pythons_samples());
+    let solver = Solver::new(&mask, &samples).unwrap();
+    let found = solver.solve(short(), |_| {}).unwrap();
+    let best = read_f64("solver/synthetic/tetra_initial_penalised.npy").data[0];
+    let Score {
+        cut,
+        shape_excess,
+        misscaled,
+    } = found.score;
+    // The cost that refinement descends, as the Python has it.
+    let cost = shape_excess + 20.0 * (cut - 0.11).max(0.0) + 6.0 * (misscaled - 0.03).max(0.0);
+    assert!(cost < best, "{cost} {best}");
+    assert_eq!(found.score, solver.score(found.orientation));
+}
+
+/// Bit for bit, on however many threads and in whatever batches.
+#[test]
+fn neither_threads_nor_batches_change_the_answer() {
+    let (mask, samples) = (world("vesper"), Samples::new(&TetraRect::new()));
+    let solver = Solver::new(&mask, &samples).unwrap();
+    let want = bits(&solver.solve(short(), |_| {}).unwrap());
+    for batch in [97, 1000, usize::MAX] {
+        let options = SearchOptions { batch, ..short() };
+        let got = solver.solve(options, |_| {}).unwrap();
+        assert_eq!(bits(&got), want, "batches of {batch}");
+    }
+    #[cfg(feature = "rayon")]
+    for threads in [1, 3, 8] {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap();
+        let got = pool.install(|| solver.solve(short(), |_| {}).unwrap());
+        assert_eq!(bits(&got), want, "{threads} threads");
+    }
+}
+
+fn solve(solver: &Solver, seed: u64) -> Solution {
+    let options = SearchOptions {
+        seed,
+        ..SearchOptions::default()
+    };
+    solver.solve(options, |_| {}).unwrap()
+}
+
+fn tier_number(tier: Tier) -> f64 {
+    f64::from(u8::try_from(Tier::ALL.iter().position(|&t| t == tier).unwrap()).unwrap() + 1)
+}
+
+/// The strictest tier whose limits a score is within, from 1.
+fn tier_of(score: Score) -> f64 {
+    let at = Tier::ALL.iter().position(|tier| {
+        let (cut, misscaled) = tier.limits();
+        score.cut <= cut && score.misscaled <= misscaled
+    });
+    f64::from(u8::try_from(at.unwrap()).unwrap() + 1)
+}
+
+/// Solving a mask found by the look of a picture, and scoring the answer on the
+/// true mask, does about as well as solving the true mask: the same tier or
+/// better, and a shape no more than 0.02 worse, over ten seeds.
+#[test]
+#[ignore = "sixty searches: run in release"]
+fn a_detected_mask_solves_nearly_as_well_as_the_true_one() {
+    let samples = Samples::new(&TetraRect::new());
+    let mut short = Vec::new();
+    for (name, picture) in [
+        ("vesper", "vesper.jpg"),
+        ("earth-blue-marble", "earth-blue-marble.jpg"),
+        ("earth-natural-earth", "earth-natural-earth.jpg"),
+    ] {
+        let path = repo_root().join("fixtures/testworlds").join(picture);
+        let image = image::open(path).unwrap().into_rgb8();
+        let (width, height) = (image.width() as usize, image.height() as usize);
+        let rgb = Image::new(width, height, image.as_raw()).unwrap();
+        let detection = detect_land(&rgb, &DetectOptions::default());
+        let truth = world(name);
+        let exact = Solver::new(&truth, &samples).unwrap();
+        let guess = Solver::new(&detection.mask, &samples).unwrap();
+        let on_truth = |solver: &Solver| -> Vec<Score> {
+            (0..10)
+                .map(|seed| exact.score(solve(solver, seed).orientation))
+                .collect()
+        };
+        let (want, got) = (on_truth(&exact), on_truth(&guess));
+        let of = |scores: &[Score], value: fn(Score) -> f64| {
+            median(&scores.iter().map(|&s| value(s)).collect::<Vec<_>>())
+        };
+        let mut said = format!("{name:20} confidence {:.2}", detection.confidence);
+        for (label, scores) in [("true", &want), ("detected", &got)] {
+            write!(
+                said,
+                " | {label}: tier {} shape {:.5} cut {:.4} mis-scaled {:.4}",
+                of(scores, tier_of),
+                of(scores, |s| s.shape_excess),
+                of(scores, |s| s.cut),
+                of(scores, |s| s.misscaled),
+            )
+            .unwrap();
+        }
+        let worst = got.iter().zip(&want);
+        let worst = worst
+            .map(|(g, w)| g.shape_excess - w.shape_excess)
+            .fold(f64::MIN, f64::max);
+        println!("{said} | worst seed's shape {worst:+.5}");
+        if of(&got, tier_of) > of(&want, tier_of)
+            || of(&got, |s| s.shape_excess) > of(&want, |s| s.shape_excess) + 0.02
+        {
+            short.push(name);
+        }
+    }
+    // Known: the detected mask of the Natural Earth picture loses Greenland, and
+    // detection itself does not trust it, so the search puts Greenland where it
+    // should not be. A change either way is news.
+    assert_eq!(short, ["earth-natural-earth"], "how detected masks solve");
+}

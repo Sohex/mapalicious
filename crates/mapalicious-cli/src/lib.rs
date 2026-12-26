@@ -15,6 +15,7 @@ pub mod picture;
 mod preview;
 mod render;
 mod selection;
+mod solve;
 mod source;
 mod style;
 
@@ -52,6 +53,7 @@ pub fn run(
     let done = match cli.command {
         args::Command::Render(args) => render::run(&args, log),
         args::Command::Mask(args) => mask::run(&args, log),
+        args::Command::Solve(args) => solve::run(&args, log),
         args::Command::Info(args) => info::run(&args, out),
     };
     match done {

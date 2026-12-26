@@ -1,0 +1,413 @@
+//! Finding the orientation that keeps land off the map's cuts and out of its
+//! distortion.
+
+mod lookup;
+mod random;
+mod samples;
+mod search;
+
+use std::fmt;
+
+#[cfg(feature = "rayon")]
+use rayon::prelude::*;
+
+use lookup::Lookup;
+pub use samples::{BadSamples, Samples};
+pub use search::{Search, SearchOptions, Solution, Tier};
+
+use crate::{LandMask, Orientation, lonlat_from_vector};
+
+/// The least of the globe that must be land, and that must be sea, for there to
+/// be anything to choose between orientations.
+const LEAST: f64 = 0.001;
+
+/// How good an orientation is. Less is better in all three.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Score {
+    /// The share of the map's border that is land.
+    pub cut: f64,
+    /// How far shapes on land are from true, on average by area of the globe.
+    pub shape_excess: f64,
+    /// The share of the land, by area of the globe, that is grossly the wrong
+    /// size.
+    pub misscaled: f64,
+}
+
+/// Why there is no solving.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SolveError {
+    /// Hardly any of the globe, this share of it, is land.
+    NoLand(f64),
+    /// Hardly any of the globe is sea; this share of it is land.
+    NoSea(f64),
+    /// [`SearchOptions`] with nothing to do, or a step that is no step.
+    Options,
+}
+
+impl fmt::Display for SolveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoLand(land) => write!(
+                f,
+                "there is nothing to solve for: hardly any of the globe is land ({:.3}%)",
+                land * 100.0
+            ),
+            Self::NoSea(land) => write!(
+                f,
+                "there is nothing to solve for: hardly any of the globe is sea ({:.3}% is land)",
+                land * 100.0
+            ),
+            Self::Options => f.write_str("the search options leave nothing to do"),
+        }
+    }
+}
+
+impl std::error::Error for SolveError {}
+
+/// Scores orientations of one world's mask.
+#[derive(Clone, Debug)]
+pub struct Solver<'a> {
+    mask: &'a LandMask,
+    samples: &'a Samples,
+    lookup: Lookup,
+}
+
+impl<'a> Solver<'a> {
+    /// # Errors
+    ///
+    /// [`SolveError::NoLand`] or [`SolveError::NoSea`] if less than 0.1% of the
+    /// globe is one or the other.
+    pub fn new(mask: &'a LandMask, samples: &'a Samples) -> Result<Self, SolveError> {
+        let land = mask.land_fraction();
+        if land < LEAST {
+            return Err(SolveError::NoLand(land));
+        }
+        if land > 1.0 - LEAST {
+            return Err(SolveError::NoSea(land));
+        }
+        Ok(Self {
+            mask,
+            samples,
+            lookup: Lookup::new(mask),
+        })
+    }
+
+    /// The samples the scores are taken over.
+    #[must_use]
+    pub fn samples(&self) -> &'a Samples {
+        self.samples
+    }
+
+    /// The score of an orientation, each sample looked up as
+    /// [`LandMask::at`] does.
+    #[must_use]
+    pub fn score(&self, q: Orientation) -> Score {
+        self.evaluate(q, f64::INFINITY, |v| {
+            let (lon, lat) = lonlat_from_vector(v);
+            self.mask.at(lon, lat)
+        })
+    }
+
+    /// The scores of a [`Search`]'s batch, in order, on rayon's threads with
+    /// the `rayon` feature. Each has a ceiling: an orientation whose cut alone
+    /// shows that it costs more has only its cut scored, and the rest given as
+    /// zero. An infinite ceiling has everything scored.
+    ///
+    /// Land is found straight from the vectors, so a sample within rounding of
+    /// a pixel's edge may fall the other side of it than in
+    /// [`score`](Self::score).
+    ///
+    /// # Panics
+    ///
+    /// If there is not a ceiling for each orientation.
+    #[must_use]
+    pub fn score_batch(&self, batch: &[Orientation], ceilings: &[f64]) -> Vec<Score> {
+        assert_eq!(batch.len(), ceilings.len(), "a ceiling for each");
+        let quickly = |(&q, &ceiling): (&Orientation, &f64)| {
+            self.evaluate(q, ceiling, |v| self.lookup.is_land(v))
+        };
+        #[cfg(feature = "rayon")]
+        let each = batch.par_iter().zip(ceilings.par_iter());
+        #[cfg(not(feature = "rayon"))]
+        let each = batch.iter().zip(ceilings);
+        each.map(quickly).collect()
+    }
+
+    #[allow(clippy::cast_precision_loss, reason = "counts of samples")]
+    fn evaluate(&self, q: Orientation, ceiling: f64, is_land: impl Fn([f64; 3]) -> bool) -> Score {
+        let m = q.matrix();
+        let turned = |v: &[f64; 3]| m.map(|row| row[0] * v[0] + row[1] * v[1] + row[2] * v[2]);
+        let s = self.samples;
+        let torn = s.border().iter().filter(|v| is_land(turned(v))).count();
+        let cut = torn as f64 / s.border().len() as f64;
+        let untold = Score {
+            cut,
+            shape_excess: 0.0,
+            misscaled: 0.0,
+        };
+        // What it costs at least.
+        if search::cost(untold) > ceiling {
+            return untold;
+        }
+
+        let (mut land, mut shape, mut misscaled) = (0.0, 0.0, 0.0);
+        let each = s.interior().iter().zip(s.globe());
+        for ((v, &globe), (&excess, &wrong)) in each.zip(s.excess().iter().zip(s.misscaled())) {
+            if is_land(turned(v)) {
+                land += globe;
+                shape += globe * excess;
+                if wrong {
+                    misscaled += globe;
+                }
+            }
+        }
+        // Islands can fall between all the samples: then none of them is
+        // distorted.
+        let per = if land > 0.0 { land.recip() } else { 0.0 };
+        Score {
+            cut,
+            shape_excess: shape * per,
+            misscaled: misscaled * per,
+        }
+    }
+
+    /// Runs a whole search, telling `progress` the share of it done after each
+    /// batch.
+    ///
+    /// # Errors
+    ///
+    /// [`SolveError::Options`], as [`Search::new`].
+    ///
+    /// # Panics
+    ///
+    /// Never: the search is run to its end.
+    pub fn solve(
+        &self,
+        options: SearchOptions,
+        mut progress: impl FnMut(f64),
+    ) -> Result<Solution, SolveError> {
+        let mut search = Search::new(options)?;
+        while let Some(batch) = search.next_batch() {
+            let batch = batch.to_vec();
+            let scores = self.score_batch(&batch, search.ceilings());
+            search.supply(&scores);
+            progress(search.progress());
+        }
+        Ok(search.finish(self).expect("a search run to its end"))
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::float_cmp, reason = "these results are exact")]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::vector_from_lonlat;
+
+    const NORTH: [f64; 3] = [0.0, 1.0, 0.0];
+    const SOUTH: [f64; 3] = [0.0, -1.0, 0.0];
+
+    /// The northern half of the globe is land.
+    fn north() -> LandMask {
+        LandMask::from_bools(4, 2, &[true, true, true, true, false, false, false, false]).unwrap()
+    }
+
+    fn samples() -> Samples {
+        Samples::from_parts(
+            vec![NORTH, NORTH, SOUTH],
+            vec![NORTH, NORTH, SOUTH],
+            vec![1.0, 3.0, 100.0],
+            vec![0.5, 0.1, 9.0],
+            vec![false, true, true],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_score_is_the_weighted_share_of_what_lands_on_land() {
+        let (mask, samples) = (north(), samples());
+        let solver = Solver::new(&mask, &samples).unwrap();
+        assert_eq!(solver.samples(), &samples);
+        let got = solver.score(Orientation::IDENTITY);
+        assert_eq!(got.cut, 2.0 / 3.0);
+        assert!((got.shape_excess - 0.2).abs() < 1e-15, "{got:?}");
+        assert_eq!(got.misscaled, 0.75);
+        // Half a turn about x puts the south in the north.
+        let turned = solver.score(Orientation::new(0.0, 1.0, 0.0, 0.0).unwrap());
+        assert_eq!(turned.cut, 1.0 / 3.0);
+        assert_eq!((turned.shape_excess, turned.misscaled), (9.0, 1.0));
+    }
+
+    #[test]
+    fn land_that_no_sample_finds_is_not_distorted() {
+        let mask = north();
+        let samples =
+            Samples::from_parts(vec![NORTH], vec![SOUTH], vec![1.0], vec![1.0], vec![true])
+                .unwrap();
+        let got = Solver::new(&mask, &samples)
+            .unwrap()
+            .score(Orientation::IDENTITY);
+        let want = Score {
+            cut: 1.0,
+            shape_excess: 0.0,
+            misscaled: 0.0,
+        };
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn a_world_with_nothing_to_choose_is_refused() {
+        let samples = samples();
+        // One row, so the fraction is that of the pixels.
+        let with = |land: usize| {
+            let pixels: Vec<bool> = (0..2000).map(|i| i < land).collect();
+            let mask = LandMask::from_bools(2000, 1, &pixels).unwrap();
+            Solver::new(&mask, &samples).map(|_| ())
+        };
+        assert_eq!(with(0), Err(SolveError::NoLand(0.0)));
+        assert_eq!(with(1), Err(SolveError::NoLand(0.0005)));
+        assert_eq!(with(2), Ok(()));
+        assert_eq!(with(1998), Ok(()));
+        assert_eq!(with(1999), Err(SolveError::NoSea(0.9995)));
+        assert_eq!(with(2000), Err(SolveError::NoSea(1.0)));
+    }
+
+    #[test]
+    fn the_errors_say_which_it_is() {
+        let said = SolveError::NoLand(0.000_25).to_string();
+        assert!(said.contains("is land (0.025%)"), "{said}");
+        let said = SolveError::NoSea(0.999_75).to_string();
+        assert!(said.contains("is sea (99.975% is land)"), "{said}");
+        assert!(SolveError::Options.to_string().contains("nothing to do"));
+    }
+
+    #[test]
+    fn a_ceiling_the_cut_is_over_stops_the_scoring() {
+        let (mask, samples) = (north(), samples());
+        let solver = Solver::new(&mask, &samples).unwrap();
+        let q = Orientation::IDENTITY;
+        let full = solver.score(q);
+        // The cost of the cut alone: 20 (2/3 - 0.11).
+        let least = 20.0 * (2.0 / 3.0 - 0.11);
+        let cut_only = Score {
+            cut: full.cut,
+            shape_excess: 0.0,
+            misscaled: 0.0,
+        };
+        let got = solver.score_batch(&[q, q, q], &[least - 1e-9, least, f64::INFINITY]);
+        assert_eq!(got, [cut_only, full, full]);
+    }
+
+    #[test]
+    #[should_panic(expected = "a ceiling for each")]
+    fn every_orientation_of_a_batch_needs_a_ceiling() {
+        let (mask, samples) = (north(), samples());
+        let solver = Solver::new(&mask, &samples).unwrap();
+        let _ = solver.score_batch(&[Orientation::IDENTITY], &[]);
+    }
+
+    /// A mask of blocks, so that there is land of every longitude and latitude.
+    fn blocks(width: usize, height: usize) -> LandMask {
+        let land: Vec<bool> = (0..width * height)
+            .map(|i| (i % width / 5 + i / width / 3).is_multiple_of(3))
+            .collect();
+        LandMask::from_bools(width, height, &land).unwrap()
+    }
+
+    /// Places all round the globe.
+    #[allow(clippy::cast_precision_loss, reason = "small numbers")]
+    fn scattered() -> Samples {
+        let places: Vec<[f64; 3]> = (0..500)
+            .map(|i| {
+                let t = f64::from(i);
+                vector_from_lonlat(t * 137.507_764, (t / 250.0 - 0.998).asin().to_degrees())
+            })
+            .collect();
+        let n = places.len();
+        Samples::from_parts(
+            places[..100].to_vec(),
+            places,
+            (0..n).map(|i| 1.0 + (i % 3) as f64).collect(),
+            (0..n).map(|i| (i % 7) as f64 / 7.0).collect(),
+            (0..n).map(|i| i % 5 == 0).collect(),
+        )
+        .unwrap()
+    }
+
+    proptest! {
+        /// A batch is scored as its orientations are one by one, exactly.
+        #[test]
+        fn a_batch_scores_as_the_exact_scorer_does(
+            q in proptest::collection::vec(proptest::array::uniform4(-1.0..1.0_f64), 1..20),
+        ) {
+            let q: Vec<Orientation> = q
+                .iter()
+                .filter_map(|q| Orientation::new(q[0], q[1], q[2], q[3]))
+                .collect();
+            let (mask, samples) = (blocks(64, 32), scattered());
+            let solver = Solver::new(&mask, &samples).unwrap();
+            let got = solver.score_batch(&q, &vec![f64::INFINITY; q.len()]);
+            let want: Vec<Score> = q.iter().map(|&q| solver.score(q)).collect();
+            prop_assert_eq!(got, want);
+        }
+
+        /// Turning the world about its axis by whole pixels, and the
+        /// orientation with it, leaves the score.
+        #[test]
+        fn turning_world_and_orientation_together_changes_nothing(
+            q in proptest::array::uniform4(0.1..1.0_f64),
+            columns in 0..64_u32,
+        ) {
+            let q = Orientation::new(q[0], q[1], q[2], q[3]).unwrap();
+            let degrees = f64::from(columns) * 360.0 / 64.0;
+            let half = degrees.to_radians() / 2.0;
+            let about_north = Orientation::new(half.cos(), 0.0, half.sin(), 0.0).unwrap();
+            let (mask, samples) = (blocks(64, 32), scattered());
+            let moved = mask.recentred(degrees);
+            let want = Solver::new(&mask, &samples).unwrap().score(q);
+            let got = Solver::new(&moved, &samples).unwrap().score(q.then(about_north));
+            prop_assert!((got.cut - want.cut).abs() < 1e-12, "{got:?} {want:?}");
+            prop_assert!((got.shape_excess - want.shape_excess).abs() < 1e-12);
+            prop_assert!((got.misscaled - want.misscaled).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn solving_reports_how_far_it_is() {
+        let (mask, samples) = (blocks(64, 32), scattered());
+        let solver = Solver::new(&mask, &samples).unwrap();
+        let options = SearchOptions {
+            trials: 10,
+            keep: 2,
+            steps: vec![0.1],
+            tries: 3,
+            batch: 5,
+            seed: 1,
+        };
+        let mut said = Vec::new();
+        let found = solver
+            .solve(options.clone(), |p| {
+                // At once, or a search that never ends hangs or fills the
+                // memory.
+                assert!(p > said.last().copied().unwrap_or(0.0) && p <= 1.0);
+                said.push(p);
+            })
+            .unwrap();
+        assert_eq!(said, [5.0 / 16.0, 10.0 / 16.0, 15.0 / 16.0, 1.0]);
+        assert_eq!(found.score, solver.score(found.orientation));
+        let bad = SearchOptions {
+            trials: 0,
+            ..options
+        };
+        assert_eq!(solver.solve(bad, |_| {}), Err(SolveError::Options));
+    }
+
+    #[test]
+    fn an_unfinished_search_has_no_answer() {
+        let (mask, samples) = (blocks(64, 32), scattered());
+        let solver = Solver::new(&mask, &samples).unwrap();
+        let search = Search::new(SearchOptions::default()).unwrap();
+        assert_eq!(search.finish(&solver), None);
+    }
+}

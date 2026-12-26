@@ -74,7 +74,7 @@ pub(super) fn weights(ijk: [u8; 3]) -> [f64; 3] {
 
 #[cfg(test)]
 #[path = "../../tests/support/mod.rs"]
-pub(super) mod support;
+pub(crate) mod support;
 
 #[cfg(test)]
 mod tests {

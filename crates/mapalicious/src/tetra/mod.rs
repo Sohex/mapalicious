@@ -17,6 +17,8 @@
 //! with those as its control points.
 
 mod mesh;
+#[cfg(test)]
+pub(crate) use mesh::support as mesh_support;
 mod smooth;
 mod spline;
 

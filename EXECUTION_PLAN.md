@@ -200,7 +200,6 @@ Dependencies, kept short on purpose:
 | Crate | Where | For |
 |---|---|---|
 | `rayon` | library, optional feature, and CLI | native threads; off for wasm |
-| `rand_xoshiro` | library | seeded random streams |
 | `image` | CLI only | PNG and JPEG |
 | `netcdf-reader` | CLI only, `netcdf` feature, on by default | NetCDF 3 and 4 |
 | `clap`, `serde`, `serde_json`, `toml` | CLI only | arguments, orientation file, input config |
@@ -239,13 +238,23 @@ pub fn detect_land(image: &Image, options: &DetectOptions) -> Detection;
 
 pub struct Score { pub cut: f64, pub shape_excess: f64, pub misscaled: f64 }
 
-pub struct Solver<'a> { /* mask, precomputed samples, options */ }
+pub struct Samples { /* border and interior points and what each counts for */ }
+pub struct Solver<'a> { /* mask, samples, fast land lookup */ }
 impl Solver<'_> {
     pub fn score(&self, q: Orientation) -> Score;
-    /// Random trials in a range, which is what threads share out.
-    pub fn search(&self, trials: Range<u32>, keep: usize) -> Vec<Candidate>;
-    pub fn refine(&self, start: Candidate, chain: u32) -> Candidate;
-    pub fn choose(&self, refined: &[Candidate]) -> Candidate;
+    /// `ceilings`: the cost each has to beat, so that hopeless ones stop early.
+    pub fn score_batch(&self, batch: &[Orientation], ceilings: &[f64]) -> Vec<Score>;
+    pub fn solve(&self, options: SearchOptions, progress: impl FnMut(f64))
+        -> Result<Solution, SolveError>;
+}
+
+/// The search alone: it asks for batches of scores and never waits, so a shader can
+/// supply them. `Solver::solve` drives it on the CPU. Dropping it cancels.
+pub struct Search { /* .. */ }
+impl Search {
+    pub fn next_batch(&mut self) -> Option<&[Orientation]>;
+    pub fn supply(&mut self, scores: &[Score]);
+    pub fn finish(self, solver: &Solver) -> Option<Solution>; // scored again, exactly
 }
 ```
 
@@ -583,9 +592,9 @@ Automatic detection:
 - [x] Up to 10 groups of like colour, for a person to flip.
 - [x] `mapalicious mask world.png -o land.png --preview overlay.png`. Below the limit it
       writes only the overlay and stops, unless given `--accept-low-confidence`.
-- [ ] `solve` detects automatically when given no mask, and prints the land
-      fraction and confidence. Below a confidence limit it stops, writes the
-      overlay, and explains the options above.
+- [x] `solve` detects automatically when given no mask, and prints the land
+      fraction and confidence. Below a confidence limit it stops and explains the
+      options above, writing the overlay if given `--preview`.
 
 How it does at the working size, weighted by area:
 
@@ -619,40 +628,46 @@ What that leaves:
   confidence. Confidently wrong is the one unacceptable result;
 - once Phase 4 exists: solving with the detected mask, then scoring with the
   **true** one, lands in the same limit tier as solving with the true mask, with
-  `shape_excess` no more than 0.02 worse.
+  `shape_excess` no more than 0.02 worse. So it does for Vesper and Blue Marble. It does not
+  for Natural Earth, whose mask lacks Greenland: `solve` refuses that one unless told to
+  accept it.
 
 ### Phase 4: Solver
 
-- [ ] Distortion field and sample points (`distortion_fields`). These don't depend
-      on orientation, so compute them once.
-- [ ] `score`, then random search (40,000 trials), then refinement of the best 32, then
-      selection. The search asks a scorer for a batch at a time, so that the browser can
-      put a shader there, and refines in a few large rounds: 25 rounds of 64 tries for
-      each of the 32 did as well as the Python's 500 single steps in the WebGPU trial.
-- [ ] Keep the selection rule as it is: choose the best shape among results that
-      meet the cut and mis-scaling limits, loosening the limits in two steps if
-      nothing qualifies. This matters in practice: the shipped Vesper map has
-      4.2% mis-scaled land, over the first limit of 3%, so it came from the
-      fallback.
-- [ ] Threads via `rayon`.
-- [ ] `mapalicious solve world.png -o orientation.json`, with `--mask` optional.
+- [x] Distortion field and sample points, computed once. The interior samples are an even
+      110x64 grid, not the Python's 7,000 random picks.
+- [x] `score`, then random search (40,000 trials), then refinement of the best 32, then
+      selection. The search hands out batches and is given scores, so a shader can supply
+      them. Refinement is 10 rounds of 128 tries for each of the 32: from 8 to 30 rounds,
+      and 14 times the effort, made no difference over 0.0008 in shape.
+- [x] The Python's selection rule: the best shape among results that meet the cut and
+      mis-scaling limits, loosening the limits in two steps if nothing qualifies.
+- [x] Threads via `rayon`; random streams come from (seed, purpose, index).
+- [x] `mapalicious solve world.png -o orientation.json`, with `--mask` optional.
       Takes `.nc` files too.
-- [ ] Handle masks that are empty or all land. The Python divides by total land.
+- [x] Masks with under 0.1% land or sea are refused.
+- [x] Look land up from the vector without `atan2` or `asin`. An exact lookup turned out as
+      fast as a cube map copy, which put finalists up to 0.006 over the cut limit.
+- [x] Score the cut first, and stop there if it alone rules an orientation out. Nothing is
+      lost by this, so scoring on fewer samples first was not tried.
+- [ ] **Judge the answer on points the search did not use.** The search tunes itself to its
+      samples and then reports its score on the same ones, as the Python does. Vesper's
+      mis-scaled land is reported as 4.4% on average and is 5.0%; results given as within
+      3% are nearer 3.3%.
 
-Then optimise, measuring each change:
-
-- [ ] **Look land up directly from the vector.** About half the Python solver's
-      time is the land lookup, and more goes on `atan2` and `asin` just to feed
-      it. Resampling the mask onto a cube map removes both.
-- [ ] **Score in stages.** Reject bad trials on a few hundred samples before using
-      all 8,600. Only keep this if the final scores don't suffer.
+Vesper solves in 0.5 s on 16 threads and 7.6 s on one, on a busy machine; the Python took
+28 s.
 
 **Done when**
 
 - `score` matches the 100 fixture orientations to 1e-3 using the fixture samples
   (points on a pixel boundary may round differently);
 - across 10 seeds on each test world, the median result is at least as good as
-  the Python's, in the same limit tier;
+  the Python's, in the same limit tier. Judge this on points neither searched with. The
+  fixture samples are one random draw, on which either side can look up to 0.002 better
+  by luck. On 150,000 fresh points the median shapes are within 0.0002 of each other on
+  all six masks, in the same tiers. The test allows 0.0005 on every grid point and 0.002
+  on the fixture samples;
 - 1 thread and 32 threads give identical results.
 
 ### Phase 5: Web viewer
