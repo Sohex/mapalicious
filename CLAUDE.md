@@ -41,6 +41,7 @@ Ideas that span these parts:
 - **The viewer must work without WebAssembly.** WebGL2 draws; wasm is loaded only to detect land or solve. Browser parallelism is separate Web Workers, not `SharedArrayBuffer`, so the page needs no special headers.
 - **The solver is deterministic per target.** Each refinement chain's random stream comes from `(seed, chain index)`, so thread count must not affect results. Compare native with wasm by score, not exact quaternion.
 - **Match the Python's geometry closely, but only its solver quality**, not its random numbers.
+- **The Python is a starting point, not a standard.** Reach parity first, so that differences are understood, then improve on it where we can. Make each improvement a separate, deliberate change with a measurement showing it is better, and say which fixtures it no longer matches and what checks it instead. Don't copy a known flaw just to match.
 - **Never guess silently.** Land detection reports a confidence and an overlay, and `solve` stops when confidence is low. NetCDF handling follows the file's metadata, allows overrides, and explains unsupported layouts instead of drawing them wrongly.
 
 ## Conventions
