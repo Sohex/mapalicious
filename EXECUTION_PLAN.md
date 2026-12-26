@@ -328,7 +328,7 @@ no mutants survive in it.
 
 Do this before writing any Rust. It is the only thing that proves the port right.
 
-- [ ] Copy the needed Python into `tools/reference/`, without the `frames`
+- [x] Copy the needed Python into `tools/reference/`, without the `frames`
       dependency.
 - [ ] Write a script that produces, with a fixed seed:
   - the 153x3 face weights, as `f64`;
@@ -338,7 +338,7 @@ Do this before writing any Rust. It is the only thing that proves the port right
     `metrics()` for 100 orientations on a test mask;
   - the solver's final result and score on each test mask;
   - 1000-wide renders of a synthetic test image, with and without graticule.
-- [ ] Do the same points-and-vectors fixtures, renders and chosen orientations for
+- [x] Do the same points-and-vectors fixtures, renders and chosen orientations for
       the other six projections now, while the Python is at hand.
 - [ ] Collect test worlds, each with a **true land mask**:
   - Vesper, from `refs/exoplasim-T42/basemap/`;

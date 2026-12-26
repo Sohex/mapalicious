@@ -1,6 +1,6 @@
 ## Status
 
-There is no code yet: the repository holds only `EXECUTION_PLAN.md`, which is the source of truth for scope, design, phases and acceptance criteria. Read the relevant phase before starting work on it. Work starts at Phase 0 (reference fixtures from the Python), then Phase 1 (geometry).
+`EXECUTION_PLAN.md` is the source of truth for scope, design, phases and acceptance criteria. Read the relevant phase before starting work on it. Phase 0 is in progress: the reference Python and the core fixtures exist, and there is no Rust yet.
 
 Update this file as the workspace appears, particularly the Commands section.
 
@@ -10,7 +10,15 @@ A Rust + WebAssembly port of the map code in the Vesper project (`maps/projectio
 
 ## Commands
 
-Nothing can be built yet. The plan calls for a Cargo workspace, with CI running `fmt`, `clippy`, tests and a wasm build. Planned, not yet existing:
+Reference fixtures, from the repo root (`fixtures/README.md` describes the files and what a port must match):
+
+```sh
+uv run --project tools/reference python tools/reference/make_fixtures.py [--check] [--only GROUP]
+uv run --project tools/reference pytest tools/reference/tests
+uv run --project tools/reference python tools/reference/check_published.py   # needs refs/
+```
+
+No Rust can be built yet. The plan calls for a Cargo workspace, with CI running `fmt`, `clippy`, tests and a wasm build. Planned, not yet existing:
 
 - `scripts/mutants-diff.sh`: mutation-test only the lines a branch changed (the usual case)
 - `scripts/mutants.sh mapalicious`: mutation-test a whole crate

@@ -1,0 +1,162 @@
+# Reference fixtures
+
+Generated from the Python in `tools/reference/`, which the Rust port is judged
+against. Do not edit anything here except this file.
+
+```sh
+uv run --project tools/reference python tools/reference/make_fixtures.py          # regenerate
+uv run --project tools/reference python tools/reference/make_fixtures.py --check  # compare byte for byte
+uv run --project tools/reference python tools/reference/make_fixtures.py --only points
+uv run --project tools/reference pytest tools/reference/tests                     # closed-form checks
+uv run --project tools/reference python tools/reference/check_published.py        # local only, needs refs/
+```
+
+Each group (`mesh`, `points`, `worlds`, `solver`, `renders`) is one directory
+with a `manifest.json` for its scalars. `--check` is byte-exact for the pinned
+library versions on one machine; a CPU with different SIMD support may differ in
+the last bits.
+
+## Formats and conventions
+
+- `.npy` version 1.0, little-endian, C order. `f64` unless noted; `i32` is
+  `<i4`, `u8` is `|u1`. Booleans are `u8` 0 or 1.
+- Unit vectors are `(cos lat sin lon, sin lat, cos lat cos lon)`: y is north.
+- Quaternions are `(w, x, y, z)` and rotate vectors actively.
+- Plane coordinates have y up. The tetrahedral rectangle is `0..sqrt(3)` by `0..1`.
+- Images have north at the top and longitude -180 to 180. Pixel `(row, col)` has
+  its centre at `lon = (col + 0.5) / W * 360 - 180`,
+  `lat = 90 - (row + 0.5) / H * 180`.
+- Projection names: `tetra-rect`, `winkel-tripel`, `equal-earth`, `lambert`,
+  `lambert-polar`, `butterfly`, `dymaxion`.
+
+## Things a port must match
+
+- **Land lookup rounds halves to even** (`np.round`): `col = round((lon + 180) /
+  360 * W - 0.5)` wrapped, `row` likewise and clamped. The sweeps sample exactly
+  half way between pixels (longitude -180, and the equator check on a 1440-wide
+  mask), where Rust's `round` can pick another pixel. Use `round_ties_even`.
+- **The sweeps take the first minimum** of exactly tied costs. The hemisphere
+  sweep always ties (`c` and `c + 180` bound the same meridians), and so do
+  butterfly joins two apart.
+- A meridian sweep samples 720 latitudes from -89.9 to 89.9. The equator check
+  samples 1440 longitudes from -180, end excluded.
+- The solver's vectors went through longitude and latitude (`to_lonlat`, then
+  `unit`), which is what the committed samples hold.
+- Flat nets test faces in order and the **first hit wins**, with a barycentric
+  tolerance of 1e-9.
+- Winkel tripel calls a point valid when the forward residual is under 1e-4, so
+  points slightly outside the oval are valid.
+- The Lambert extent is half a gap wider than the discs at each end.
+
+## mesh/
+
+The face mesh (`n = 16`, `area_weight = 0.5`), optimised afresh each time.
+
+| File | Shape | Meaning |
+|---|---|---|
+| `face_weights.npy` | (153, 3) | corner weights of each mesh vertex |
+| `face_vertices_ijk.npy` | (153, 3) i32 | each vertex's barycentric integers, summing to 16 |
+| `tetrahedron_vertices.npy` | (4, 3) | the rest tetrahedron |
+| `lattice_face_id.npy` | (9, 8, 2) i32 | index into `face_vertex_triples` for cell `(i - i0, j - j0, up)` |
+| `lattice_swap.npy` | (9, 8, 2) u8 | whether barycentric coordinates 1 and 2 swap in that cell |
+| `manifest.json` | | `i0`, `j0`, the vertex triples, the tetrahedron's faces |
+
+## points/
+
+Plane points and the unit vectors the inverse gives for them, taken before any
+conversion to longitude and latitude.
+
+### Tetrahedral rectangle, at rest
+
+| File | Shape | Meaning |
+|---|---|---|
+| `tetra-rect_points.npy` | (10000, 2) | plane `x, y` |
+| `tetra-rect_class.npy` | (10000,) u8 | index into the manifest's `classes` |
+| `tetra-rect_vectors.npy` | (10000, 3) | |
+| `tetra-rect_oriented_index.npy` | (1000,) i32 | which of the points above |
+| `tetra-rect_oriented_quaternions.npy` | (5, 4) | published, a quarter turn about y, three random (seed 20261226) |
+| `tetra-rect_oriented_vectors.npy` | (5, 1000, 3) | from rotated tetrahedron vertices, as upstream does it |
+
+Classes: `interior` (uniform), `cell_edge`, `subtriangle_edge`, `vertex` (every
+sub-grid vertex in the rectangle), `border` (with corners), `near_pinch` (1e-1
+to 1e-9 from a side midpoint), `pinch` (exactly on one). "On an edge" means to
+rounding: the lattice is irrational in x. The map is continuous there, so which
+side a port picks should not show. Points are drawn with seed 20261226.
+
+### The other six
+
+`<name>_<configuration>_{points,class,valid,vectors}.npy`, with shapes (N, 2),
+(N,) u8, (N,) u8 and (N, 3). **An invalid point's vector is (0, 0, 0).**
+Winkel tripel also has `_residual.npy` (N,), the final forward residual.
+
+`rest` is the default orientation (N = 10000). The other configurations have
+non-zero parameters and hold every edge case plus a tenth of the uniform points.
+`manifest.json` gives each one's parameters and extent, and for the nets
+`faces2d`, `faces3d` and, for the Dymaxion, the unfolding tree, page angle and
+quaternion. Both Dymaxion configurations use the net chosen for the synthetic
+world; `rest` is that net on the unrotated icosahedron.
+
+Classes: `uniform` over the extent, `on_boundary`, `just_inside`,
+`just_outside` (1e-9 and 1e-3 off the boundary), `near_pole`, `special`. They
+say where a point is, not whether it is valid: that is the `valid` file.
+Validity of an `on_boundary` point can turn on rounding. For nets the boundary
+is each face's edge, so "outside" may lie on the neighbouring face.
+
+`manifest.json` also has `pole_precision`: the angle between a known place and
+what inverting its forward projection gives, by distance from the pole. Equal
+Earth and both Lambert plates reach about 1e-8 radians there, so compare those
+near poles with that much slack.
+
+## worlds/
+
+| File | Meaning |
+|---|---|
+| `synthetic.png` | 1440x720 RGB test world, made by `tools/reference/testworld.py` (noise seed 7001) |
+| `synthetic_land.png` | its true land mask, 1-bit, white is land |
+
+## solver/
+
+`samples/` does not depend on a world: it comes from the mesh and the seed
+11081972.
+
+| File | Shape | Meaning |
+|---|---|---|
+| `samples/border_points.npy` | (1600, 2) | 400 along each side: bottom, top, left, right |
+| `samples/border_vectors.npy` | (1600, 3) | |
+| `samples/interior_pick.npy` | (7000,) i32 | flat indices into the 460 x 265 distortion grid |
+| `samples/interior_points.npy` | (7000, 2) | |
+| `samples/interior_vectors.npy` | (7000, 3) | |
+| `samples/interior_anisotropy.npy` | (7000,) | raw, from central differences (h = 2e-5) |
+| `samples/interior_scale.npy` | (7000,) | area scale over the grid's median |
+| `samples/interior_globe.npy` | (7000,) | `1 / max(scale, 1e-3)` |
+| `samples/interior_excess.npy` | (7000,) | `max(anisotropy - 1, 0)` |
+| `samples/interior_misscaled.npy` | (7000,) u8 | `scale < 0.6` or `> 1.67` |
+
+`<world>/`, here `synthetic/`:
+
+| File | Shape | Meaning |
+|---|---|---|
+| `metric_quaternions.npy` | (100, 4) | identity, published, chosen, 97 random (seed 20261228) |
+| `metrics.npy` | (100, 3) | cut, shape excess, mis-scaled |
+| `tetra_initial_trials.npy` | (32,) i32 | best of 40000 trials, by index, best first |
+| `tetra_initial_quaternions.npy` | (32, 4) | |
+| `tetra_initial_metrics.npy` | (32, 3) | |
+| `tetra_initial_penalised.npy` | (32,) | the refinement's cost |
+| `tetra_refined_quaternions.npy` | (32, 4) | after 500 steps each, same order |
+| `tetra_refined_metrics.npy` | (32, 3) | |
+| `central_meridian_cost.npy` | (360,) | central meridian -180, -179, ... 179 |
+| `hemisphere_meridian_cost.npy` | (360,) | same candidates; sum of the two meridians |
+| `butterfly_cost.npy` | (180, 4) | vertex longitude 0, 0.5, ... 89.5 by join 0..3 |
+| `dymaxion_attitude_quaternions.npy` | (1500, 4) | all attitudes, best edges first |
+| `dymaxion_attitude_cost.npy` | (1500,) | mean land fraction of the 30 edges |
+| `dymaxion_face_pairs.npy` | (30, 2) i32 | adjacent faces of the icosahedron |
+| `dymaxion_face_pair_land.npy` | (30,) | land along their shared edge, chosen attitude |
+
+`manifest.json` holds each projection's chosen orientation and score, the limits
+the tetrahedral search ended on, the number of tied minima, and the net found
+for each of the 8 shortlisted Dymaxion attitudes.
+
+## renders/
+
+`<world>/<name>.png` and `<name>_plain.png` (no graticule): 1000 wide,
+supersample 2, in the orientations chosen for that world.

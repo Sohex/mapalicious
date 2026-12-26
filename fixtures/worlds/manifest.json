@@ -1,0 +1,15 @@
+{
+ "synthetic": {
+  "size": [
+   1440,
+   720
+  ],
+  "land_area_fraction": 0.3166569165089468,
+  "land_pixel_fraction": 0.3339949845679012
+ },
+ "versions": {
+  "numpy": "2.5.2",
+  "scipy": "1.18.0",
+  "pillow": "11.3.0"
+ }
+}
