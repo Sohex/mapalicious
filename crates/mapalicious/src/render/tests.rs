@@ -714,3 +714,24 @@ fn a_smooth_picture_is_kept_across_the_poles_and_antimeridian() {
         assert!(worst < 1.1, "{width}: {worst}");
     }
 }
+
+#[test]
+fn the_size_is_known_without_drawing() {
+    let options = RenderOptions {
+        width: 4000,
+        ..RenderOptions::default()
+    };
+    // 4000 / sqrt(3) is 2309.4.
+    assert_eq!(
+        map_size(&crate::TetraRect::new(), &options),
+        Ok((4000, 2309))
+    );
+    let options = RenderOptions {
+        supersample: Some(9),
+        ..options
+    };
+    assert_eq!(
+        map_size(&crate::TetraRect::new(), &options),
+        Err(RenderError::Supersample(9))
+    );
+}

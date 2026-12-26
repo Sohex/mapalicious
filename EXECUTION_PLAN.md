@@ -390,7 +390,7 @@ Do this before writing any Rust. It is the only thing that proves the port right
       the output and one band per thread. Each band overlaps its
       neighbours by enough rows for the graticule's derivatives and the erosion of the
       map's edge, so the picture never depends on band size.
-- [ ] `mapalicious render world.png --orientation o.json --width 4000 -o map.png`
+- [x] `mapalicious render world.png --orientation o.json --width 4000 -o map.png`
 - [x] After parity passes, fix what the Python gets wrong, in both the Rust and the
       reference Python so that each still checks the other:
   - the antimeridian line is mostly missing, because the longitude gradient is
@@ -411,6 +411,10 @@ Do this before writing any Rust. It is the only thing that proves the port right
       grossly mis-scaled share from 6.0% to 6.6%. Do it in the reference Python too,
       give the mesh a new name in the orientation file, and regenerate every fixture
       that depends on it. The published map then no longer matches point for point.
+- [ ] Use less memory on very large sources. A 21600x10800 picture drawn 4000 wide on 32
+      threads needs more than 2 GB, and takes 12 s on 4, because each thread's band
+      holds up to 8 x 8 samples a pixel across the whole width, beside a filtered copy
+      of the source.
 - [ ] Thinner graticule lines on small maps, where a fixed width looks heavy.
 
 NetCDF input, wherever the CLI takes an image. Files vary a lot, so the rule is:

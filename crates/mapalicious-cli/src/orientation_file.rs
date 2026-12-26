@@ -1,0 +1,259 @@
+//! The orientation file: how the globe is turned, shared by the command line and
+//! the web app.
+//!
+//! ```json
+//! { "version": 1, "projection": "tetra-rect", "mesh": "n16-w0.5",
+//!   "quaternion": [1.0, 0.0, 0.0, 0.0],
+//!   "score": { "cut": 0.0, "shape_excess": 0.0, "misscaled": 0.0 } }
+//! ```
+
+use std::fs::File;
+use std::io::Read;
+use std::path::Path;
+
+use mapalicious::Orientation;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::Failure;
+
+const VERSION: u64 = 1;
+const PROJECTION: &str = "tetra-rect";
+/// The tetrahedron's subdivision and area weight, which the library has built in.
+const MESH: &str = "n16-w0.5";
+/// Far more than any orientation file needs, so that a wrong file is not read
+/// whole into memory.
+const MAX_BYTES: u64 = 1 << 20;
+
+/// What an orientation file holds.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OrientationFile {
+    pub orientation: Orientation,
+    /// How good a solver found it. What is in it depends on the projection.
+    pub score: Option<Map<String, Value>>,
+}
+
+/// The file as written.
+#[derive(Serialize, Deserialize)]
+struct Fields {
+    version: u64,
+    projection: String,
+    mesh: String,
+    quaternion: Vec<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    score: Option<Map<String, Value>>,
+}
+
+impl OrientationFile {
+    /// Reads the text of a file. Fields it does not know are ignored.
+    ///
+    /// # Errors
+    ///
+    /// A sentence saying what is wrong with the text.
+    pub fn parse(text: &[u8]) -> Result<Self, String> {
+        // Some editors start a file with a byte order mark.
+        let text = text.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(text);
+        let value: Value = serde_json::from_slice(text).map_err(|e| format!("not JSON: {e}"))?;
+        // The version comes first: another one may lay everything out afresh.
+        match value.get("version") {
+            None => return Err("not an orientation file: it has no \"version\"".to_owned()),
+            Some(v) if v.as_u64() != Some(VERSION) => {
+                return Err(format!(
+                    "version {v} is not supported, only version {VERSION}"
+                ));
+            }
+            Some(_) => {}
+        }
+        let fields: Fields =
+            serde_json::from_value(value).map_err(|e| format!("not an orientation file: {e}"))?;
+        if fields.projection != PROJECTION {
+            return Err(format!(
+                "projection {:?} is not supported, only {PROJECTION:?}",
+                fields.projection
+            ));
+        }
+        if fields.mesh != MESH {
+            return Err(format!(
+                "mesh {:?} is not supported, only {MESH:?}",
+                fields.mesh
+            ));
+        }
+        let &[w, x, y, z] = fields.quaternion.as_slice() else {
+            return Err(format!(
+                "the quaternion must be four numbers, w x y z, not {}",
+                fields.quaternion.len()
+            ));
+        };
+        let orientation = Orientation::new(w, x, y, z)
+            .ok_or_else(|| "the quaternion is all zeros, which is no rotation".to_owned())?;
+        Ok(Self {
+            orientation,
+            score: fields.score,
+        })
+    }
+
+    /// Reads a file.
+    ///
+    /// # Errors
+    ///
+    /// A [`Failure`] naming the file.
+    pub fn read(path: &Path) -> Result<Self, Failure> {
+        let fail = |why: String| Failure::Failed(format!("{}: {why}", path.display()));
+        let mut text = Vec::new();
+        File::open(path)
+            .and_then(|file| file.take(MAX_BYTES + 1).read_to_end(&mut text))
+            .map_err(|e| fail(format!("cannot read the orientation file: {e}")))?;
+        if text.len() as u64 > MAX_BYTES {
+            return Err(fail("too big to be an orientation file".to_owned()));
+        }
+        Self::parse(&text).map_err(fail)
+    }
+
+    /// The file's text, ending in a newline.
+    ///
+    /// # Panics
+    ///
+    /// Never: every field can be written as JSON.
+    #[must_use]
+    pub fn to_json(&self) -> String {
+        let fields = Fields {
+            version: VERSION,
+            projection: PROJECTION.to_owned(),
+            mesh: MESH.to_owned(),
+            quaternion: self.orientation.quaternion().to_vec(),
+            score: self.score.clone(),
+        };
+        let mut text = serde_json::to_string_pretty(&fields).expect("plain data");
+        text.push('\n');
+        text
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    const GOOD: &str = r#"{"version": 1, "projection": "tetra-rect", "mesh": "n16-w0.5",
+        "quaternion": [0.5, -0.5, 0.5, -0.5]}"#;
+
+    fn bits(file: &OrientationFile) -> [u64; 4] {
+        file.orientation.quaternion().map(f64::to_bits)
+    }
+
+    #[test]
+    fn a_file_is_read() {
+        let file = OrientationFile::parse(GOOD.as_bytes()).unwrap();
+        assert_eq!(bits(&file), [0.5, -0.5, 0.5, -0.5].map(f64::to_bits));
+        assert_eq!(file.score, None);
+    }
+
+    #[test]
+    fn extras_a_score_and_a_byte_order_mark_are_accepted() {
+        let text = format!(
+            "\u{feff}{}",
+            GOOD.replace('}', r#", "note": [1], "score": {"cut": 0.25}}"#)
+        );
+        let file = OrientationFile::parse(text.as_bytes()).unwrap();
+        assert_eq!(file.score.unwrap()["cut"], 0.25);
+    }
+
+    #[test]
+    fn a_quaternion_off_unit_length_is_normalised() {
+        let text = GOOD.replace("[0.5, -0.5, 0.5, -0.5]", "[2.0, -2.0, 2.0, -2.0]");
+        let file = OrientationFile::parse(text.as_bytes()).unwrap();
+        assert_eq!(bits(&file), [0.5, -0.5, 0.5, -0.5].map(f64::to_bits));
+    }
+
+    #[test]
+    fn what_is_wrong_is_said() {
+        for (from, to, want) in [
+            (
+                "\"version\": 1",
+                "\"version\": 2",
+                "version 2 is not supported",
+            ),
+            ("\"version\": 1", "\"version\": \"1\"", "version \"1\""),
+            ("\"version\": 1,", "", "no \"version\""),
+            ("tetra-rect", "dymaxion", "projection \"dymaxion\""),
+            ("n16-w0.5", "n8-w0.5", "mesh \"n8-w0.5\""),
+            (", -0.5]", "]", "not 3"),
+            ("-0.5]", "-0.5, 1]", "not 5"),
+            ("[0.5, -0.5, 0.5, -0.5]", "[0, 0, 0, 0]", "all zeros"),
+            ("[0.5, -0.5, 0.5, -0.5]", "[1e999, 0, 0, 0]", "not JSON"),
+            ("\"mesh\": \"n16-w0.5\",", "", "missing field `mesh`"),
+            ("-0.5]", "-0.5], \"score\": 3", "not an orientation file"),
+            ("{", "", "not JSON"),
+        ] {
+            let text = GOOD.replacen(from, to, 1);
+            assert_ne!(text, GOOD, "{from}");
+            let got = OrientationFile::parse(text.as_bytes()).unwrap_err();
+            assert!(got.contains(want), "{to}: {got}");
+        }
+    }
+
+    #[test]
+    fn what_is_written_is_the_documented_layout() {
+        let file = OrientationFile {
+            orientation: Orientation::IDENTITY,
+            score: None,
+        };
+        let written: Value = serde_json::from_str(&file.to_json()).unwrap();
+        let want = serde_json::json!({
+            "version": 1, "projection": "tetra-rect", "mesh": "n16-w0.5",
+            "quaternion": [1.0, 0.0, 0.0, 0.0]
+        });
+        assert_eq!(written, want);
+        assert!(file.to_json().ends_with("}\n"));
+    }
+
+    #[test]
+    fn only_a_file_of_sensible_size_is_read() {
+        let path = std::env::temp_dir().join(format!("mapalicious-{}.json", std::process::id()));
+        // One mebibyte is allowed, and not a byte more.
+        for (length, ok) in [(1 << 20, true), ((1 << 20) + 1, false)] {
+            let mut text = GOOD.as_bytes().to_vec();
+            text.resize(length, b' ');
+            std::fs::write(&path, &text).unwrap();
+            let got = OrientationFile::read(&path);
+            assert_eq!(got.is_ok(), ok, "{length}: {got:?}");
+            if let Err(e) = got {
+                assert!(e.to_string().contains("too big"), "{e}");
+            }
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+
+    proptest! {
+        #[test]
+        fn any_bytes_are_read_or_refused(bytes in proptest::collection::vec(any::<u8>(), 0..200)) {
+            let _ = OrientationFile::parse(&bytes);
+        }
+
+        #[test]
+        fn a_damaged_file_is_read_or_refused(at in 0..GOOD.len(), byte in any::<u8>()) {
+            let mut text = GOOD.as_bytes().to_vec();
+            text[at] = byte;
+            let _ = OrientationFile::parse(&text);
+        }
+
+        #[test]
+        fn what_is_written_reads_back(q in proptest::array::uniform4(-1.0_f64..1.0)) {
+            prop_assume!(q.iter().any(|c| c.abs() > 1e-3));
+            let mut score = Map::new();
+            score.insert("cut".to_owned(), q[0].into());
+            let file = OrientationFile {
+                orientation: Orientation::new(q[0], q[1], q[2], q[3]).unwrap(),
+                score: Some(score),
+            };
+            let got = OrientationFile::parse(file.to_json().as_bytes()).unwrap();
+            prop_assert_eq!(&got.score, &file.score);
+            // Reading normalises again, which may move the last bit.
+            let pairs = got.orientation.quaternion().into_iter().zip(file.orientation.quaternion());
+            for (a, b) in pairs {
+                prop_assert!((a - b).abs() <= 2.0 * f64::EPSILON);
+            }
+        }
+    }
+}

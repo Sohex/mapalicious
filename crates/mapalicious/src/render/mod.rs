@@ -134,6 +134,20 @@ pub fn render(
     render_in_bands(source, projection, orientation, options, None)
 }
 
+/// The width and height of the map [`render`] would draw, found without drawing
+/// it, so that a mistake can be reported before any slow work.
+///
+/// # Errors
+///
+/// The [`RenderError`] that [`render`] would return for these options.
+pub fn map_size(
+    projection: &dyn Projection,
+    options: &RenderOptions,
+) -> Result<(usize, usize), RenderError> {
+    let height = output_height(projection.extent(), options)?;
+    Ok((options.width, height))
+}
+
 /// The output's height, after checking everything that was asked for.
 #[allow(
     clippy::cast_possible_truncation,

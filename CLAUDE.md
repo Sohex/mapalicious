@@ -25,7 +25,8 @@ Rust:
 ```sh
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace                 # clippy and tests also with --all-features
+cargo test --workspace
+cargo test -p mapalicious -p mapalicious-wasm   # without rayon, which the CLI turns on; clippy likewise
 cargo test --release -p mapalicious --features rayon --test render -- --ignored   # full size, needs refs/
 cargo build --release --target wasm32-unknown-unknown -p mapalicious -p mapalicious-wasm
 ```
@@ -42,7 +43,7 @@ git config core.hooksPath .githooks                   # enable the pre-commit ho
 
 On `main` with no remote, `mutants-diff.sh` sees only uncommitted changes, so run it before committing or give it a BASE.
 
-Planned, not yet existing: `mapalicious render | solve | mask | info`, the CLI subcommands.
+`mapalicious render world.png --orientation o.json -o map.png` draws PNG and JPEG input. Planned, not yet existing: `solve`, `mask`, `info` and NetCDF input.
 
 The wasm build needs `rustup target add wasm32-unknown-unknown`.
 
