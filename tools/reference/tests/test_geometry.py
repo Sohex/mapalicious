@@ -23,7 +23,7 @@ def hamilton_rotate(v, q):
 
 @pytest.fixture(scope="module")
 def tetra():
-    return P.TetrahedralRectangle()
+    return P.SmoothTetrahedralRectangle()
 
 
 def load(name):
@@ -82,7 +82,7 @@ def test_orientation_is_a_rotation_applied_last(tetra):
     p = load("tetra-rect_points")[::7]
     rest, _ = tetra.vectors(p[:, 0], p[:, 1])
     for q in M.oriented_quaternions():
-        turned = P.TetrahedralRectangle(verts=P.rotate(P.tetrahedron()[0], q))
+        turned = P.SmoothTetrahedralRectangle(verts=P.rotate(P.tetrahedron()[0], q))
         v, _ = turned.vectors(p[:, 0], p[:, 1])
         np.testing.assert_allclose(v, hamilton_rotate(rest, q), atol=1e-13)
 
@@ -116,16 +116,50 @@ def test_no_jump_across_edges(tetra, kind):
 def test_chunking_changes_no_bit(tetra):
     rng = np.random.default_rng(1)
     x, y = rng.uniform(0, SQ3, (37, 53)), rng.uniform(0, 1, (37, 53))
-    whole = P.TetrahedralRectangle()
+    whole = P.SmoothTetrahedralRectangle()
     whole.chunk = x.size
     want = whole.vectors(x, y)[0]
     for chunk in (1, 7, 1000):
-        small = P.TetrahedralRectangle()
+        small = P.SmoothTetrahedralRectangle()
         small.chunk = chunk
         assert np.array_equal(small.vectors(x, y)[0], want), chunk
     lon, lat, _ = tetra.inverse(x, y)
     assert np.array_equal(lon, P.to_lonlat(want)[0])
     assert np.array_equal(lat, P.to_lonlat(want)[1])
+
+
+def test_the_spline_keeps_planes(tetra):
+    """A box spline gives back constants and planes: the weights of the twelve
+    nodes add to 1 and put their mean where the point is."""
+    rng = np.random.default_rng(7)
+    g, h = rng.uniform(0, 1, 500), rng.uniform(0, 1, 500)
+    n = 8
+    i, j = np.mgrid[0:2 * n, 0:2 * n]
+    plane = np.stack([np.ones_like(i), i, j], axis=-1).astype(float)
+    # Clear of where the grid's numbering wraps.
+    a, b = (3 + g) / n, (5 + h) / n
+    got = tetra._spline(plane, n, a, b)
+    np.testing.assert_allclose(got, np.stack([g * 0 + 1, 3 + g, 5 + h], axis=-1), atol=1e-14)
+
+
+def test_the_smooth_map_has_no_corners(tetra):
+    """Across the sides of the table's cells, away from the vertices, the slope
+    is the same on both sides: upstream's map fails this by far."""
+    rng = np.random.default_rng(8)
+    line = rng.integers(-128, 128, 20000) / 128
+    a, b = line, rng.uniform(-1, 1, line.size)
+    x, y = tetra._plane(a, b)
+    h = 1e-6
+    keep = (x > h) & (x < SQ3 - h) & (y > h) & (y < 1 - h) & (tetra._to_vertex(a, b) > 0.02)
+    x, y = x[keep], y[keep]
+    assert len(x) > 1000
+
+    def change_of_slope(projection):
+        at = [projection.vectors(x + s * h, y)[0] for s in (-1, 0, 1)]
+        return np.linalg.norm(at[0] - 2 * at[1] + at[2], axis=1).max() / h
+
+    assert change_of_slope(tetra) < 2e-4
+    assert change_of_slope(P.TetrahedralRectangle()) > 0.05
 
 
 def test_equal_earth_known_points():

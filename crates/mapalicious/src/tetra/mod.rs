@@ -6,12 +6,19 @@
 //!
 //! The lattice here starts at the middle of the bottom side, `(sqrt(3)/2, 0)`,
 //! with basis `e1 = (0, 1)` and `e2 = (sqrt(3)/2, 1/2)`. The parity of a lattice
-//! point's two coordinates says which tetrahedron vertex it is. Cutting each
-//! face into 16 x 16 just refines the lattice, and the whole development repeats
-//! every two faces, so one 32 x 32 table of points on the sphere serves the
-//! entire plane. That is also the shape of a repeating texture.
+//! point's two coordinates says which tetrahedron vertex it is, and lattice
+//! coordinates here are along `e1` and `e2`. Cutting each face into smaller
+//! triangles just refines the lattice, and the whole development repeats every
+//! two faces, so one table of points on the sphere serves the entire plane.
+//! That is also the shape of a repeating texture.
+//!
+//! The mesh map is linear between 16 x 16 such points to a face. [`smooth`]
+//! averages it into a table of 128 x 128, and [`spline`] draws a smooth surface
+//! with those as its control points.
 
 mod mesh;
+mod smooth;
+mod spline;
 
 use crate::{Extent, Projection};
 
@@ -28,22 +35,25 @@ const CORNERS: [[f64; 3]; 4] = [
 /// Which corner is at lattice point `(i, j)`, indexed by `[i mod 2][j mod 2]`.
 const VERTEX: [[usize; 2]; 2] = [[3, 0], [2, 1]];
 
-/// Fine lattice points before the table repeats, along each basis vector.
-const PERIOD: i32 = 2 * mesh::N as i32;
+/// Within this distance of a vertex, in face sides, the spline gives way to a
+/// cone. A spline is smooth, and a smooth map has no slope at a cone point.
+const BLEND: f64 = 0.02;
+
+/// A tabulation of the sphere points at the points of a refined lattice.
+#[derive(Clone, Debug)]
+struct Table {
+    /// Table points along each side of a face, a power of two.
+    n: u8,
+    /// The points over one period, two faces each way, at [`slot`](Self::slot).
+    grid: Vec<[f64; 3]>,
+}
 
 /// The tetrahedral rectangle, `0..sqrt(3)` by `0..1`: a tetrahedron unfolded
 /// into a rectangle, continuous inside and cut only along its border. Inspired
 /// by the `AuthaGraph` map, though it is not that projection.
 #[derive(Clone, Debug)]
 pub struct TetraRect {
-    /// The sphere point of each fine lattice point, at [`slot`].
-    grid: Vec<[f64; 3]>,
-}
-
-/// Where fine lattice point `(a, b)` is kept.
-fn slot(a: i32, b: i32) -> usize {
-    let wrap = |c: i32| c.rem_euclid(PERIOD).unsigned_abs() as usize;
-    wrap(a) * PERIOD.unsigned_abs() as usize + wrap(b)
+    table: Table,
 }
 
 fn normalise(v: [f64; 3]) -> [f64; 3] {
@@ -56,13 +66,63 @@ fn blend<const K: usize>(weights: [f64; K], points: [[f64; 3]; K]) -> [f64; 3] {
     std::array::from_fn(|axis| weights.iter().zip(&points).map(|(w, p)| w * p[axis]).sum())
 }
 
-impl TetraRect {
-    /// Builds the table of fine lattice points.
-    #[must_use]
-    pub fn new() -> Self {
-        let n = mesh::N;
+/// The squared distance from lattice point `(p, q)`, in face sides, to the
+/// nearest tetrahedron vertex, which are the whole numbers. Exact when the
+/// distance is under half a side, and never too small.
+fn to_vertex(p: f64, q: f64) -> f64 {
+    let (p, q) = (p - p.floor(), q - q.floor());
+    let square = |dp: f64, dq: f64| dp * dp + dp * dq + dq * dq;
+    // The corners of the rhombus holding the point.
+    square(p, q)
+        .min(square(p - 1.0, q))
+        .min(square(p, q - 1.0))
+        .min(square(p - 1.0, q - 1.0))
+}
+
+/// The half of the lattice cell holding `(p, q)`: the corner it is measured
+/// from, the direction of its sides, and the coordinates along them. The upper
+/// half is the lower one turned half way round.
+#[allow(clippy::many_single_char_names, reason = "coordinates")]
+fn locate(p: f64, q: f64) -> ((i32, i32), i32, (f64, f64)) {
+    let (pa, qb) = (p.floor(), q.floor());
+    let (g, h) = (p - pa, q - qb);
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "whole numbers within a few periods of zero"
+    )]
+    let (a, b) = (pa as i32, qb as i32);
+    if g + h > 1.0 {
+        ((a + 1, b + 1), -1, (1.0 - g, 1.0 - h))
+    } else {
+        ((a, b), 1, (g, h))
+    }
+}
+
+impl Table {
+    /// Where table point `(a, b)` is kept.
+    fn slot(&self, a: i32, b: i32) -> usize {
+        let period = 2 * usize::from(self.n);
+        #[allow(
+            clippy::cast_sign_loss,
+            reason = "the period is a power of two, so the low bits wrap"
+        )]
+        let wrap = |c: i32| c as usize & (period - 1);
+        wrap(a) * period + wrap(b)
+    }
+
+    fn at(&self, a: i32, b: i32) -> [f64; 3] {
+        self.grid[self.slot(a, b)]
+    }
+
+    /// Fills a table from the four corner weights of each face's points, which
+    /// `weights` gives for barycentric integers summing to `n`.
+    fn develop(n: u8, weights: impl Fn([u8; 3]) -> [f64; 3]) -> Self {
         let corners = CORNERS.map(normalise);
-        let mut grid = vec![[0.0; 3]; slot(-1, -1) + 1];
+        let period = 2 * usize::from(n);
+        let mut table = Self {
+            n,
+            grid: vec![[0.0; 3]; period * period],
+        };
         // The four faces whose corners are (i, j), (i+1, j) and (i, j+1). A half
         // turn about the origin gives the four whose third side is opposite.
         for i in 0..2_u8 {
@@ -76,16 +136,110 @@ impl TetraRect {
                 .map(|c| corners[c]);
                 for u in 0..=n {
                     for v in 0..=n - u {
-                        let point = normalise(blend(mesh::weights([n - u - v, u, v]), face));
-                        let a = i32::from(i * n + u);
-                        let b = i32::from(j * n + v);
-                        grid[slot(a, b)] = point;
-                        grid[slot(-a, -b)] = point;
+                        let point = normalise(blend(weights([n - u - v, u, v]), face));
+                        let a = i32::from(i) * i32::from(n) + i32::from(u);
+                        let b = i32::from(j) * i32::from(n) + i32::from(v);
+                        for (a, b) in [(a, b), (-a, -b)] {
+                            let slot = table.slot(a, b);
+                            table.grid[slot] = point;
+                        }
                     }
                 }
             }
         }
-        Self { grid }
+        table
+    }
+
+    /// Linear interpolation at lattice point `(p, q)`, in face sides, not yet
+    /// normalised: a point of the chord between the table's.
+    #[allow(clippy::many_single_char_names, reason = "coordinates")]
+    fn chord(&self, p: f64, q: f64) -> [f64; 3] {
+        let n = f64::from(self.n);
+        let ((a, b), step, (g, h)) = locate(p * n, q * n);
+        blend(
+            [1.0 - g - h, g, h],
+            [self.at(a, b), self.at(a + step, b), self.at(a, b + step)],
+        )
+    }
+
+    /// The spline controlled by the table at `(p, q)`, not yet normalised.
+    #[allow(clippy::many_single_char_names, reason = "coordinates")]
+    fn spline(&self, p: f64, q: f64) -> [f64; 3] {
+        let n = f64::from(self.n);
+        let ((a, b), step, (g, h)) = locate(p * n, q * n);
+        let points = spline::STENCIL.map(|(i, j)| self.at(a + step * i, b + step * j));
+        blend(spline::weights(1.0 - g - h, g, h), points)
+    }
+
+    /// The smooth surface at `(p, q)`, in face sides.
+    #[allow(clippy::many_single_char_names, reason = "coordinates")]
+    fn surface(&self, p: f64, q: f64) -> [f64; 3] {
+        let smooth = self.spline(p, q);
+        // The vertex, if one is within BLEND: they are the whole numbers.
+        let (vp, vq) = (p.round(), q.round());
+        let (dp, dq) = (p - vp, q - vq);
+        let near = (dp * dp + dp * dq + dq * dq) / (BLEND * BLEND);
+        if near >= 1.0 {
+            return normalise(smooth);
+        }
+        let vertex = self.chord(vp, vq);
+        if near <= 0.0 {
+            return vertex;
+        }
+        // A cone: what the spline shows BLEND out in the same direction, drawn
+        // in towards the vertex in proportion.
+        let out = near.sqrt();
+        let ring = self.spline(vp + dp / out, vq + dq / out);
+        let keep = near * near * (3.0 - 2.0 * near);
+        normalise(std::array::from_fn(|i| {
+            let cone = vertex[i] + out * (ring[i] - vertex[i]);
+            cone + keep * (smooth[i] - cone)
+        }))
+    }
+}
+
+/// The corner weights of each smoothed table point of a face, for barycentric
+/// integers in descending order, at `[first][second]`. The rest follow by
+/// symmetry.
+fn smoothed_weights() -> Vec<Vec<[f64; 3]>> {
+    let mesh = Table::develop(mesh::N, mesh::weights);
+    let disc = smooth::disc();
+    let corners = CORNERS.map(normalise);
+    // The face with its first corner at lattice point (0, 0), and the others at
+    // (1, 0) and (0, 1); the one it does not use is at (1, 1).
+    let face = [VERTEX[0][0], VERTEX[1][0], VERTEX[0][1]];
+    let missing = corners[VERTEX[1][1]];
+    let n = smooth::FINE;
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    (0..=n)
+        .map(|i| {
+            (0..=n)
+                .map(|j| {
+                    if j > i || j > n - i || n - i - j > j {
+                        return [0.0; 3];
+                    }
+                    let k = n - i - j;
+                    let [p, q] = [j, k].map(|c| f64::from(c) / f64::from(n));
+                    let point = normalise(smooth::average(&mesh, &disc, p, q));
+                    // The corners' dot products with one another are all -1/3.
+                    face.map(|c| 0.75 * (dot(point, corners[c]) - dot(point, missing)))
+                })
+                .collect()
+        })
+        .collect()
+}
+
+impl TetraRect {
+    /// Smooths the mesh and tabulates it, which takes a few milliseconds.
+    #[must_use]
+    pub fn new() -> Self {
+        let weights = smoothed_weights();
+        let table = Table::develop(smooth::FINE, |ijk| {
+            mesh::arrange(ijk, |sorted| {
+                weights[usize::from(sorted[0])][usize::from(sorted[1])]
+            })
+        });
+        Self { table }
     }
 }
 
@@ -105,34 +259,13 @@ impl Projection for TetraRect {
         }
     }
 
-    #[allow(
-        clippy::many_single_char_names,
-        reason = "the usual names in the formula"
-    )]
     fn inverse(&self, x: f64, y: f64) -> Option<[f64; 3]> {
         if !((0.0..=SQRT_3).contains(&x) && (0.0..=1.0).contains(&y)) {
             return None;
         }
-        // Fine lattice coordinates, along e1 and e2.
-        let n = f64::from(mesh::N);
-        let q = (x * (2.0 / SQRT_3) - 1.0) * n;
-        let p = y * n - q / 2.0;
-        let (pa, qb) = (p.floor(), q.floor());
-        let (g, h) = (p - pa, q - qb);
-        #[allow(
-            clippy::cast_possible_truncation,
-            reason = "whole numbers within two periods of zero"
-        )]
-        let (a, b) = (pa as i32, qb as i32);
-
-        // The point is in one half of the rhombus (a, b)..(a+1, b+1). Weighting
-        // all four corners, with `c` moving weight to the far one, needs no
-        // branch, so the two halves agree on their shared side.
-        let c = (g + h - 1.0).max(0.0);
-        let weights = [1.0 - g - h + c, g - c, h - c, c];
-        let points =
-            [(a, b), (a + 1, b), (a, b + 1), (a + 1, b + 1)].map(|(a, b)| self.grid[slot(a, b)]);
-        Some(normalise(blend(weights, points)))
+        // Lattice coordinates along e1 and e2, in face sides.
+        let q = x * (2.0 / SQRT_3) - 1.0;
+        Some(self.table.surface(y - q / 2.0, q))
     }
 }
 
@@ -232,11 +365,44 @@ mod tests {
     #[test]
     fn every_table_entry_is_a_unit_vector() {
         let map = TetraRect::new();
-        assert_eq!(map.grid.len(), 32 * 32);
-        for v in &map.grid {
+        let mesh = Table::develop(mesh::N, mesh::weights);
+        assert_eq!(map.table.grid.len(), 256 * 256);
+        assert_eq!(mesh.grid.len(), 32 * 32);
+        for v in map.table.grid.iter().chain(&mesh.grid) {
             let length = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
             assert!((length - 1.0).abs() < 1e-15, "{v:?}");
         }
+    }
+
+    /// Against brute force over the lattice points around.
+    #[test]
+    fn the_distance_to_a_vertex_is_the_nearest_whole_point() {
+        for i in -40..40 {
+            for j in -40..40 {
+                let (p, q) = (f64::from(i) / 17.0, f64::from(j) / 13.0);
+                let mut least = f64::INFINITY;
+                for a in -5..6 {
+                    for b in -5..6 {
+                        // In the plane, x = sqrt(3)/2 q and y = p + q/2.
+                        let (dp, dq) = (p - f64::from(a), q - f64::from(b));
+                        least = least.min((SQRT_3 / 2.0 * dq).powi(2) + (dp + dq / 2.0).powi(2));
+                    }
+                }
+                let got = to_vertex(p, q);
+                assert!(got >= least - 1e-12, "({p}, {q})");
+                if least < 0.25 {
+                    assert!((got - least).abs() < 1e-12, "({p}, {q}): {got} {least}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_cell_is_split_along_its_short_diagonal() {
+        assert_eq!(locate(2.25, -0.5), ((2, -1), 1, (0.25, 0.5)));
+        assert_eq!(locate(2.75, -0.5), ((3, 0), -1, (0.25, 0.5)));
+        // On the diagonal either would do; it is the lower.
+        assert_eq!(locate(2.25, -0.25), ((2, -1), 1, (0.25, 0.75)));
     }
 
     #[test]

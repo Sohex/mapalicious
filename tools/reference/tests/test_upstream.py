@@ -23,12 +23,16 @@ CHANGED = {
         "WinkelTripel.inverse", "PolyhedralNet.inverse", "PolyhedralNet.vectors",
         "TetrahedralRectangle.chunk", "TetrahedralRectangle.inverse",
         "TetrahedralRectangle.vectors", "optimised_face",
+        "_corner", "_across", "_outer",
+        *(f"SmoothTetrahedralRectangle.{name}" for name in (
+            "FINE", "RADIUS", "SLOPE", "DISC", "BLEND", "_TABLES", "_plane", "_lattice",
+            "_to_vertex", "_linear", "_spline", "_table", "vectors")),
     },
     "render_projections.py": {
         "BaseMap.__init__", "best_tetrahedron_attitude", "_best_rotation", "choose_net",
         "best_dymaxion", "best_icosahedron_attitudes",
         "CUT_RATIO", "CUT_FLOOR", "fixed_gradient", "cuts", "draw_graticule_fixed",
-        "render_fixed",
+        "render_fixed", "FULL_LINES", "line_scale", "box_coverage",
     },
 }
 

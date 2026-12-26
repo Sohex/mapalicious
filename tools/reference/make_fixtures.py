@@ -139,7 +139,7 @@ class Context:
     @cached_property
     def tetra(self):
         self.face  # the default constructor takes it from the cache
-        return P.TetrahedralRectangle()
+        return P.SmoothTetrahedralRectangle()
 
     def world(self, name):
         if name not in self._worlds:
@@ -157,7 +157,8 @@ def solve(base):
     """Every projection's orientation on one world, as upstream chooses it."""
     s = {}
     dump = {}
-    quat, metrics = R.best_tetrahedron_attitude(base, dump=dump)
+    quat, metrics = R.best_tetrahedron_attitude(
+        base, dump=dump, projection=P.SmoothTetrahedralRectangle)
     s["tetra-rect"] = dict(quaternion=quat, metrics=metrics, dump=dump)
 
     lon0, cut = R.best_central_meridian(base)
@@ -218,7 +219,7 @@ def projection(name, solution):
     """The projection object in the orientation chosen for a world."""
     if name == "tetra-rect":
         q = solution["tetra-rect"]["quaternion"]
-        return P.TetrahedralRectangle(verts=P.rotate(P.tetrahedron()[0], q))
+        return P.SmoothTetrahedralRectangle(verts=P.rotate(P.tetrahedron()[0], q))
     if name == "winkel-tripel":
         return P.WinkelTripel(lon0=solution["central_meridian"]["lon0"])
     if name == "equal-earth":
@@ -359,7 +360,7 @@ def write_tetra_points(ctx, out):
     quats = oriented_quaternions()
     turned = []
     for q in quats:
-        proj = P.TetrahedralRectangle(verts=P.rotate(P.tetrahedron()[0], q))
+        proj = P.SmoothTetrahedralRectangle(verts=P.rotate(P.tetrahedron()[0], q))
         turned.append(proj.vectors(points[pick, 0], points[pick, 1])[0])
     save(out / "tetra-rect_oriented_index.npy", pick, "<i4")
     save(out / "tetra-rect_oriented_quaternions.npy", quats)
@@ -780,7 +781,8 @@ def limit_tier(limits):
 
 def tetra_run(base, seed, standard):
     dump = {}
-    quat, m = R.best_tetrahedron_attitude(base, seed=seed, dump=dump)
+    quat, m = R.best_tetrahedron_attitude(
+        base, seed=seed, dump=dump, projection=P.SmoothTetrahedralRectangle)
     cut, shape, gross = standard(quat)
     return {
         "quaternion": quat, "cut": m["cut"], "shape_excess": m["land_shape_excess"],
@@ -818,7 +820,8 @@ def seed_world(name):
     """(BaseMap, metrics on the samples of solver/samples/), once per process."""
     base = R.BaseMap(*load_world(name))
     dump = {}
-    R.best_tetrahedron_attitude(base, trials=1, dump=dump)  # only for the samples
+    R.best_tetrahedron_attitude(  # only for the samples
+        base, trials=1, dump=dump, projection=P.SmoothTetrahedralRectangle)
     return base, dump["metrics"]
 
 
@@ -907,7 +910,7 @@ def renders_worlds_group(ctx, out):
     for name in WORLD_RENDERS:
         solved = FIXTURES / "solver-worlds" / name / "manifest.json"
         quat = json.loads(solved.read_text())["tetra-rect"]["quaternion"]
-        proj = P.TetrahedralRectangle(verts=P.rotate(P.tetrahedron()[0], np.array(quat)))
+        proj = P.SmoothTetrahedralRectangle(verts=P.rotate(P.tetrahedron()[0], np.array(quat)))
         img = R.render_fixed(proj, R.BaseMap(*ctx.world(name)), RENDER_WIDTH, supersample=2)
         save_png(out / f"{name}_tetra-rect.png", img)
         record[name] = {"quaternion": quat, "size": [img.shape[1], img.shape[0]]}

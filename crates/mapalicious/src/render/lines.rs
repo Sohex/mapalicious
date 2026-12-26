@@ -13,6 +13,17 @@ const CUT_RATIO: f64 = 4.0;
 /// and never a cut.
 const CUT_FLOOR: f64 = 1.0 / 1_048_576.0;
 
+/// Maps from this many pixels wide up have lines of full width.
+const FULL_LINES: f64 = 1000.0;
+
+/// How much narrower the lines of a map `width` pixels wide are. They thin as
+/// the square root of the width, so that a small map is not all graticule and
+/// yet its lines do not fade away.
+#[allow(clippy::cast_precision_loss, reason = "an output's width")]
+pub(super) fn line_scale(width: usize) -> f64 {
+    (width as f64 / FULL_LINES).min(1.0).sqrt()
+}
+
 /// `under` covered by `alpha` of `over`.
 fn blend(under: [f64; 3], over: [f64; 3], alpha: f64) -> [f64; 3] {
     std::array::from_fn(|i| under[i] * (1.0 - alpha) + over[i] * alpha)
@@ -104,10 +115,13 @@ pub(super) fn gradient(field: &[f64], width: usize, row: usize, col: usize, wrap
 }
 
 /// How much of a sample the lines at multiples of `spacing` degrees cover,
-/// 0 to 1, given the field's value and gradient there.
+/// 0 to 1, given the field's value and gradient there. A line narrower than a
+/// sample never covers more than its width, so it fades instead of staying a
+/// sample wide.
 fn coverage(value: f64, spacing: f64, gradient: f64, half_width: f64) -> f64 {
     let distance = from_multiple(value, spacing);
-    (half_width + 0.5 - distance / gradient.max(1e-12)).clamp(0.0, 1.0)
+    let widest = (2.0 * half_width).min(1.0);
+    (half_width + 0.5 - distance / gradient.max(1e-12)).clamp(0.0, widest)
 }
 
 /// Latitude or longitude at a sample, and its gradient.
@@ -118,8 +132,9 @@ pub(super) struct Field {
 }
 
 /// Draws the graticule over one sample: a dark halo under a light line, then
-/// the equator, prime meridian and antimeridian heavier. `scale` is the
-/// supersampling factor, which line widths grow with.
+/// the equator, prime meridian and antimeridian heavier. Line widths are in
+/// output pixels, and `scale` turns them into samples: the supersampling factor
+/// times [`line_scale`].
 pub(super) fn graticule(
     mut colour: [f64; 3],
     lat: Field,
@@ -241,6 +256,42 @@ mod tests {
         // A flat field is covered only where it is exactly on a line.
         near(coverage(0.0, 30.0, 0.0, 0.65), 1.0);
         near(coverage(1e-9, 30.0, 0.0, 0.65), 0.0);
+    }
+
+    #[test]
+    fn lines_thin_as_the_root_of_the_width_on_small_maps() {
+        for (width, want) in [
+            (1, 0.001_f64.sqrt()),
+            (10, 0.1),
+            (250, 0.5),
+            (640, 0.8),
+            (1000, 1.0),
+            (1001, 1.0),
+            (8000, 1.0),
+        ] {
+            near(line_scale(width), want);
+        }
+    }
+
+    /// Across a line the coverage adds up to its width, however narrow.
+    #[test]
+    fn a_thin_line_fades_and_keeps_its_width() {
+        near(coverage(0.0, 30.0, 1.0, 0.2), 0.4);
+        near(coverage(0.3, 30.0, 1.0, 0.2), 0.4);
+        near(coverage(0.5, 30.0, 1.0, 0.2), 0.2);
+        near(coverage(0.7, 30.0, 1.0, 0.2), 0.0);
+        near(coverage(0.0, 30.0, 1.0, 0.5), 1.0);
+        for half_width in [0.01, 0.2, 0.5, 0.65, 1.7] {
+            // Sample centres a thousandth of a sample apart.
+            let sum: f64 = (-5000..5000)
+                .map(|i| coverage(f64::from(i) * 0.001, 30.0, 1.0, half_width))
+                .sum();
+            let width = sum * 0.001;
+            assert!(
+                (width - 2.0 * half_width).abs() < 2e-3,
+                "{width} for {half_width}"
+            );
+        }
     }
 
     fn drawn(lat: (f64, f64), lon: (f64, f64)) -> [f64; 3] {

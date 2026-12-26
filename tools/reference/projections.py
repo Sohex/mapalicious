@@ -733,6 +733,170 @@ class TetrahedralRectangle:
 
 
 # --------------------------------------------------------------------------
+# ADDED: the tetrahedral rectangle, smoothed. The port matches this one;
+# upstream's class above is left as it was.
+
+# The box spline's three kinds of basis polynomial (each a twelfth of this), in
+# the barycentric coordinates of the triangle holding a point.
+
+
+def _corner(a, b, c):
+    """A corner of the triangle; `a` is the coordinate that is 1 there."""
+    return (6 * a**4 + 24 * a**3 * (b + c) + a**2 * (24 * b * b + 60 * b * c + 24 * c * c)
+            + a * (8 * b**3 + 36 * b * b * c + 36 * b * c * c + 8 * c**3)
+            + b**4 + 6 * b**3 * c + 12 * b * b * c * c + 6 * b * c**3 + c**4)
+
+
+def _across(a, b, c):
+    """The node across the side joining the corners of `a` and `b`."""
+    return (a**4 + b**4 + 6 * a * b * (a * a + b * b) + 12 * a * a * b * b
+            + 2 * c * (a**3 + b**3) + 6 * a * b * c * (a + b))
+
+
+def _outer(a, other):
+    """A node beyond the corner of `a`, in line with a side from it: `other` is
+    the coordinate of the corner that is not on that side."""
+    return a**4 + 2 * a**3 * other
+
+
+class SmoothTetrahedralRectangle(TetrahedralRectangle):
+    """`TetrahedralRectangle` without its kinks.
+
+    Upstream's map is linear on each of 16 x 16 small triangles to a face, so
+    every line on the globe bends where it crosses one of their sides. This one
+    averages it over a disc, tabulates the average 128 to a face side, and draws
+    a smooth surface with the table as control points.
+
+    Everything is in the lattice coordinates (a, b) of `_cell`, whose whole
+    numbers are the tetrahedron's vertices, a unit apart, with the two axes at
+    60 degrees: a step (da, db) has length sqrt(da^2 + da db + db^2).
+
+    - The disc at a point d from the nearest vertex has radius
+      RADIUS * tanh(SLOPE * d / RADIUS). The vertices are cone points, so it has
+      to vanish there.
+    - A node of the table is the average, over the disc about it, of upstream's
+      map before normalisation, sampled on a triangular grid DISC steps to the
+      radius with weight (1 - (s / radius)^2)^2, then normalised.
+    - The surface is the quartic box spline of the triangular lattice, which has
+      continuous curvature and all the lattice's symmetries.
+    - A function smooth at a cone point has no slope there, which would shrink
+      the map to nothing. So within BLEND of a vertex the spline gives way to a
+      cone, by smoothstep of (d / BLEND)^2. The cone's point at d out is
+      vertex + d / BLEND * (ring - vertex), `ring` being the spline BLEND out
+      in the same direction.
+    """
+
+    FINE = 128
+    RADIUS = 0.08
+    SLOPE = 0.8
+    DISC = 8
+    BLEND = 0.02
+
+    _TABLES = {}
+
+    def _plane(self, a, b):
+        """The inverse of the change of coordinates at the top of `_cell`."""
+        return np.sqrt(3.0) - b * self.h, a + b * 0.5 + 0.5
+
+    def _lattice(self, x, y):
+        b = (np.sqrt(3.0) - x) / self.h
+        return y - 0.5 - b * 0.5, b
+
+    @staticmethod
+    def _to_vertex(a, b):
+        """The distance to the nearest tetrahedron vertex."""
+        fa, fb = a - np.floor(a), b - np.floor(b)
+        return np.sqrt(np.min([(fa - i) ** 2 + (fa - i) * (fb - j) + (fb - j) ** 2
+                               for i in (0, 1) for j in (0, 1)], axis=0))
+
+    @staticmethod
+    def _linear(grid, n, a, b):
+        """Linear interpolation on the triangles of a grid of `n` nodes to a
+        lattice unit, which repeats every two units."""
+        fa, fb = a * n, b * n
+        i, j = np.floor(fa).astype(int), np.floor(fb).astype(int)
+        g, h = fa - i, fb - j
+        lower = g + h < 1
+        # The upper triangle is the lower one turned half way round.
+        step = np.where(lower, 1, -1)
+        i, j = i + ~lower, j + ~lower
+        g, h = np.where(lower, g, 1 - g), np.where(lower, h, 1 - h)
+        m = 2 * n
+        return ((1 - g - h)[..., None] * grid[i % m, j % m]
+                + g[..., None] * grid[(i + step) % m, j % m]
+                + h[..., None] * grid[i % m, (j + step) % m])
+
+    @staticmethod
+    def _spline(grid, n, a, b):
+        fa, fb = a * n, b * n
+        i, j = np.floor(fa).astype(int), np.floor(fb).astype(int)
+        g, h = fa - i, fb - j
+        lower = g + h < 1
+        step = np.where(lower, 1, -1)
+        i, j = i + ~lower, j + ~lower
+        v, w = np.where(lower, g, 1 - g), np.where(lower, h, 1 - h)
+        u = 1 - v - w
+        m = 2 * n
+        out = 0.0
+        # The twelve nodes, from the corner of u along the sides to the other two.
+        for (di, dj), weight in (
+            ((0, 0), _corner(u, v, w)), ((1, 0), _corner(v, w, u)), ((0, 1), _corner(w, u, v)),
+            ((1, -1), _across(u, v, w)), ((-1, 1), _across(u, w, v)), ((1, 1), _across(v, w, u)),
+            ((-1, 0), _outer(u, w)), ((0, -1), _outer(u, v)),
+            ((2, 0), _outer(v, w)), ((2, -1), _outer(v, u)),
+            ((0, 2), _outer(w, v)), ((-1, 2), _outer(w, u)),
+        ):
+            out = out + (weight / 12)[..., None] * grid[(i + step * di) % m, (j + step * dj) % m]
+        return out
+
+    def _table(self):
+        """The nodes, for these vertices."""
+        key = (self.verts.tobytes(), self.face_map.weights.tobytes())
+        if key not in self._TABLES:
+            # Upstream's mesh points, 16 to a lattice unit over one period.
+            a, b = np.mgrid[0:32, 0:32] / 16.0
+            mesh = TetrahedralRectangle.vectors(self, *self._plane(a, b))[0]
+
+            a, b = np.mgrid[0 : 2 * self.FINE, 0 : 2 * self.FINE] / self.FINE
+            radius = self.RADIUS * np.tanh(self.SLOPE * self._to_vertex(a, b) / self.RADIUS)
+            total = np.zeros(a.shape + (3,))
+            m = self.DISC
+            for i in range(-2 * m, 2 * m + 1):
+                for j in range(-2 * m, 2 * m + 1):
+                    s = (i * i + i * j + j * j) / (m * m)
+                    if s < 1:
+                        chord = self._linear(mesh, 16, a + radius * i / m, b + radius * j / m)
+                        total += (1 - s) ** 2 * chord
+            self._TABLES[key] = total / np.linalg.norm(total, axis=-1, keepdims=True)
+        return self._TABLES[key]
+
+    def vectors(self, x, y):
+        grid = self._table()
+        xf, yf = np.ravel(x), np.ravel(y)
+        out = np.empty((xf.size, 3))
+        for start in range(0, xf.size, self.chunk):
+            a, b = self._lattice(xf[start : start + self.chunk], yf[start : start + self.chunk])
+            v = self._spline(grid, self.FINE, a, b)
+            out_by = self._to_vertex(a, b) / self.BLEND
+            near = out_by < 1
+            if near.any():
+                # So near a vertex, it is the whole numbers that are closest.
+                va, vb = np.round(a[near]), np.round(b[near])
+                vertex = self._linear(grid, self.FINE, va, vb)
+                s = out_by[near]
+                stretch = 1 / np.where(s > 0, s, 1.0)
+                ring = self._spline(grid, self.FINE, va + (a[near] - va) * stretch,
+                                    vb + (b[near] - vb) * stretch)
+                cone = vertex + s[:, None] * (ring - vertex)
+                t = (s * s)[:, None]
+                v[near] = cone + t * t * (3 - 2 * t) * (v[near] - cone)
+            out[start : start + self.chunk] = v / np.linalg.norm(v, axis=-1, keepdims=True)
+        x0, x1, y0, y1 = self.extent
+        valid = (x >= x0) & (x <= x1) & (y >= y0) & (y <= y1)
+        return out.reshape(np.shape(x) + (3,)), valid
+
+
+# --------------------------------------------------------------------------
 # Subdivided faces: the idea behind AuthaGraph's 96 triangles
 
 

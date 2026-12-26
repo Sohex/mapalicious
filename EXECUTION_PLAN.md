@@ -80,11 +80,13 @@ the rotation.
 The shipped face mesh (`n = 16`, `area_weight = 0.5`) is 153 vertices with 3
 weights each, and symmetry reduces those to 30 distinct groups. The rectangle
 touches at most 6 lattice cells (two triangles each). Embed both as constants: no
-cache file, no first-run optimisation (about 12 s in Python).
+cache file, no first-run optimisation (about 12 s in Python). The smooth map is worked out
+from them at start-up, in about 5 ms.
 
 ### 3. 32-bit floats are enough for the shader
 
-The complete inverse in `f32` is off by at most 5.4e-7 radians. One pixel of an
+The complete inverse in `f32` was off by at most 5.4e-7 radians before the map was
+smoothed; measure it again for the spline in Phase 5. One pixel of an
 8192-wide source image is 7.7e-4 radians. The CPU code uses `f64` anyway; the
 shader can use `highp float` without tricks.
 
@@ -225,7 +227,7 @@ impl Solver<'_> {
 ### Orientation file
 
 ```json
-{ "version": 1, "projection": "tetra-rect", "mesh": "n16-w0.5",
+{ "version": 1, "projection": "tetra-rect", "mesh": "n16-w0.5-smooth",
   "quaternion": [1.0, 0.0, 0.0, 0.0],
   "score": { "cut": 0.0, "shape_excess": 0.0, "misscaled": 0.0 } }
 ```
@@ -370,7 +372,7 @@ Do this before writing any Rust. It is the only thing that proves the port right
       tetrahedron vertex it is. A test develops the lattice by walking across shared
       edges and confirms the rule, and the fixture table agrees.
 - [x] Sub-triangle lookup and interpolation. The subdivided faces form one finer
-      lattice that repeats every two faces, so a single 32x32 table of sphere points,
+      lattice that repeats every two faces, so a single table of sphere points,
       wrapped, serves the whole plane. It has no special case at grid vertices, and in
       the shader it can be a repeating texture.
 - [x] Quaternion to matrix; vector to and from longitude and latitude.
@@ -402,20 +404,21 @@ Do this before writing any Rust. It is the only thing that proves the port right
 - [x] After parity passes, add proper filtering for small outputs. The Python
       takes only 2x2 samples per pixel, so a thumbnail of a large map will alias.
 
-- [ ] Smooth the tetrahedral rectangle itself, **before Phase 4**. The Python stretches
-      each small triangle separately, so every line on the globe, coastlines included,
-      bends where it crosses a triangle's side: by up to 42 degrees even away from the
-      four vertices. Averaging the map over a small disc that shrinks towards the four
-      vertices, then tabulating it more finely (128 to a side rather than 16), removes
-      the visible kinks. A trial moved mean anisotropy from 1.301 to 1.279 and the
-      grossly mis-scaled share from 6.0% to 6.6%. Do it in the reference Python too,
-      give the mesh a new name in the orientation file, and regenerate every fixture
-      that depends on it. The published map then no longer matches point for point.
+- [x] Smooth the tetrahedral rectangle itself. The Python stretches each small triangle
+      separately, so every line on the globe, coastlines included, bent where it
+      crossed a triangle's side. Now the mesh map is averaged over a small disc that
+      shrinks towards the four vertices, tabulated at 128 to a side, and drawn with a
+      box spline; `fixtures/README.md` has the recipe. The sharpest turn over 4 pixels
+      at 8000 wide, away from the vertices, fell from 67 degrees to 1. Mean anisotropy
+      went from 1.301 to 1.278, the grossly mis-scaled share from 5.9% to 6.4%, and
+      `inverse` from about 15 ns to 35. The reference Python has the same map, and
+      only a test-only copy of the old one still reproduces the published picture.
 - [ ] Use less memory on very large sources. A 21600x10800 picture drawn 4000 wide on 32
       threads needs more than 2 GB, and takes 12 s on 4, because each thread's band
       holds up to 8 x 8 samples a pixel across the whole width, beside a filtered copy
       of the source.
-- [ ] Thinner graticule lines on small maps, where a fixed width looks heavy.
+- [x] Thinner graticule lines on maps under 1000 pixels wide, by the square root of
+      the width.
 
 NetCDF input, wherever the CLI takes an image. Files vary a lot, so the rule is:
 **read what the file says about itself, let the user override any of it, and never
@@ -471,6 +474,7 @@ as CDO.
 - the output matches the Python fixtures to within 2 levels per channel anywhere
   and 0.1 on average;
 - the full-size Vesper base map, with the orientation in `provenance.json`,
+  drawn with a test-only copy of the unsmoothed map,
   matches `vesper_authagraph.png` to within one level everywhere but beside the
   antimeridian and poles, where the published lines were wrong (local only). Before
   those fixes the port reproduced it exactly;
@@ -582,7 +586,9 @@ Then optimise, measuring each change:
 
 No WebAssembly yet.
 
-- [ ] GLSL inverse: mesh in a small texture, orientation as a `mat3` uniform.
+- [ ] GLSL inverse: the 256x256 table of control points in a repeating texture,
+      orientation as a `mat3` uniform. It takes 12 texel fetches, and a second spline
+      close to the four vertices. Send the 30 weight groups, not the table.
 - [ ] Load an image by drop or file picker, decoded by the browser. Downscale if
       it exceeds the GPU's texture limit, and say so.
 - [ ] Drag to rotate so the grabbed point follows the cursor; wheel or pinch to

@@ -47,19 +47,28 @@ pub(super) const ORBITS: [([u8; 3], [f64; 3]); 30] = [
     ([16, 0, 0], [1.0, 0.0, 0.0]),
 ];
 
-/// The corner weights of the mesh vertex with barycentric integers `ijk`, which
-/// sum to [`N`].
-pub(super) fn weights(ijk: [u8; 3]) -> [f64; 3] {
+/// The corner weights at barycentric integers `ijk`, given those at the same
+/// integers in descending order. Permuting the integers permutes the weights.
+pub(super) fn arrange(ijk: [u8; 3], descending: impl Fn([u8; 3]) -> [f64; 3]) -> [f64; 3] {
     let mut sorted = ijk;
     sorted.sort_unstable_by(|a, b| b.cmp(a));
-    let (_, orbit) = ORBITS
-        .iter()
-        .find(|(key, _)| *key == sorted)
-        .expect("every triple summing to N has its orbit listed");
+    let weights = descending(sorted);
     // Equal integers have equal weights, so any position holding one will do.
     ijk.map(|c| {
         let at = sorted.iter().position(|&s| s == c);
-        orbit[at.expect("sorting keeps every integer")]
+        weights[at.expect("sorting keeps every integer")]
+    })
+}
+
+/// The corner weights of the mesh vertex with barycentric integers `ijk`, which
+/// sum to [`N`].
+pub(super) fn weights(ijk: [u8; 3]) -> [f64; 3] {
+    arrange(ijk, |sorted| {
+        let (_, orbit) = ORBITS
+            .iter()
+            .find(|(key, _)| *key == sorted)
+            .expect("every triple summing to N has its orbit listed");
+        *orbit
     })
 }
 

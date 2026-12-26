@@ -167,7 +167,7 @@ def distortion_fields(proj, nx=460, ny=265, h=2e-5):
 
 def best_tetrahedron_attitude(base, trials=40000, samples=1600, grid=7000,
                               cut_max=0.11, gross_max=0.03, seed=11081972,
-                              dump=None):
+                              dump=None, projection=None):
     """Attitude that keeps land off the cut and out of the distortion.
 
     Three things are being placed at once, and the first version of this map
@@ -185,7 +185,8 @@ def best_tetrahedron_attitude(base, trials=40000, samples=1600, grid=7000,
     Turning the tetrahedron rotates the whole map rigidly, so the sample points
     are mapped to the sphere once and merely rotated per trial.
     """
-    proj = P.TetrahedralRectangle()
+    # ADDED: `projection`, so that the fixtures can search the smoothed map.
+    proj = (projection or P.TetrahedralRectangle)()
     x0, x1, y0, y1 = proj.extent
     eps = 1e-4
     n = samples // 4
@@ -543,9 +544,29 @@ def cuts(vectors):  # ADDED
     return torn
 
 
-def draw_graticule_fixed(rgb, lon, lat, valid, spacing, supersample):  # ADDED
-    """`draw_graticule` with the longitude wrapped before it is halved, and cuts
-    found from the unit vectors instead of from degrees per sample."""
+# Output widths from this many pixels up have lines of full width.
+FULL_LINES = 1000
+
+
+def line_scale(width):  # ADDED
+    """How much narrower the lines of a map `width` pixels wide are. They thin
+    as the square root of the width, so that a small map is not all graticule
+    and yet its lines do not fade away."""
+    return np.sqrt(min(width / FULL_LINES, 1.0))
+
+
+def box_coverage(field, spacing, grad, half_width):  # ADDED
+    """`_line_coverage` that is right for lines narrower than a sample too:
+    a sample is never covered by more than the line's width, so a thin line
+    fades instead of staying a sample wide."""
+    wide = _line_coverage(field, spacing, grad, half_width)
+    return np.minimum(wide, 2.0 * half_width)
+
+
+def draw_graticule_fixed(rgb, lon, lat, valid, spacing, supersample, width):  # ADDED
+    """`draw_graticule` with the longitude wrapped before it is halved, cuts
+    found from the unit vectors instead of from degrees per sample, and lines
+    that thin on a map narrower than FULL_LINES pixels."""
     glat = fixed_gradient(lat)
     glon = fixed_gradient(lon, period=360.0)
     vectors = np.moveaxis(P.unit(lat, lon), 0, -1)
@@ -553,7 +574,8 @@ def draw_graticule_fixed(rgb, lon, lat, valid, spacing, supersample):  # ADDED
     ok &= binary_erosion(valid, iterations=2 * supersample, border_value=1)
     ok = ok.astype(np.float64)
 
-    s = float(supersample)
+    # Half widths are in output pixels, and `s` turns them into samples.
+    s = supersample * line_scale(width)
     for field, spacing_, grad, half, colour, alpha in [
         (lat, spacing, glat, 1.7 * s, GRATICULE_HALO, 0.32),
         (lon, spacing, glon, 1.7 * s, GRATICULE_HALO, 0.32),
@@ -562,7 +584,7 @@ def draw_graticule_fixed(rgb, lon, lat, valid, spacing, supersample):  # ADDED
         (lat, 180.0, glat, 0.95 * s, GRATICULE, 0.80),
         (lon, 180.0, glon, 0.95 * s, GRATICULE, 0.80),
     ]:
-        a = (_line_coverage(field, spacing_, grad, half) * alpha * ok)[..., None]
+        a = (box_coverage(field, spacing_, grad, half) * alpha * ok)[..., None]
         rgb = rgb * (1.0 - a) + colour * a
     return rgb
 
@@ -590,7 +612,7 @@ def render_fixed(proj, base, width, supersample=2, graticule=30.0):  # ADDED
         rgb[~valid] = BACKGROUND
 
         if graticule:
-            rgb = draw_graticule_fixed(rgb, lon, lat, valid, graticule, supersample)
+            rgb = draw_graticule_fixed(rgb, lon, lat, valid, graticule, supersample, width)
         rgb = draw_outline(rgb, valid, thickness=(supersample + 1) // 2)
 
         rgb = rgb[r0 - low : r1 - low]

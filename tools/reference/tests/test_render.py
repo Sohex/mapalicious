@@ -38,7 +38,21 @@ def test_the_antimeridian_is_drawn():
     base = R.BaseMap(np.full((1, 1, 3), 100, np.uint8), np.zeros((1, 1), bool))
     # Row 25 is latitude 20, clear of every parallel; column 45 is longitude 180.
     fixed = R.render_fixed(Degrees(), base, 91)[25, :, 0]
-    assert fixed[45] > 200
+    # Bare grey is 100, and this small a map has thin lines.
+    assert fixed[45] > 150
     assert np.array_equal(fixed[41:45], fixed[46:50][::-1])
     # Upstream takes the jump for a cut and leaves the line out.
     assert R.render(Degrees(), base, 91)[25, 45, 0] < 110
+
+
+def test_lines_thin_as_the_root_of_the_width():
+    assert R.line_scale(250) == 0.5
+    assert R.line_scale(1000) == R.line_scale(8000) == 1.0
+
+
+def test_a_thin_line_keeps_its_width():
+    """Across a line the coverage adds up to the line's width, however narrow."""
+    across = np.arange(-5000, 5000) * 1e-3
+    for half in (0.01, 0.2, 0.5, 0.65, 1.7):
+        covered = R.box_coverage(across, 30.0, 1.0, half)
+        np.testing.assert_allclose(covered.sum() * 1e-3, 2 * half, atol=2e-3)

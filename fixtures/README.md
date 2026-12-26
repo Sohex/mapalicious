@@ -73,6 +73,12 @@ worlds or files.
 - A longitude difference between neighbouring samples is taken the shorter way
   round **before** it is divided by the two samples it spans, so the antimeridian
   is drawn like any meridian.
+- **Line widths** are in output pixels: half widths of 1.7 (halo), 0.65 (line)
+  and 0.95 (equator, prime meridian and antimeridian), each times
+  `sqrt(min(width / 1000, 1))` for an output `width` pixels wide. A sample is
+  covered by `half width + 0.5 - distance`, in samples, clamped to 0 and to the
+  smaller of 1 and twice the half width, so that a line narrower than a sample
+  fades. The outline is not thinned.
 - **A cut** is found from the unit vectors: along either axis, of the two steps
   to a sample's neighbours (the next two inward, at the picture's ends), one is
   more than 4 times the other, and longer than 2^-20. No line is drawn on a sample
@@ -85,9 +91,39 @@ worlds or files.
   fixtures are all below that. Beyond, it is checked against closed forms and
   brute-force averages.
 
+## The smoothed tetrahedral rectangle
+
+Upstream's map is linear on each of 16 x 16 small triangles to a face, so every
+line on the globe bends where it crosses one of their sides. Every fixture that
+depends on the tetrahedral map uses `SmoothTetrahedralRectangle` in
+`projections.py`; upstream's class is left beside it, unchanged.
+
+Lengths are in face sides, and the tetrahedron's vertices are the points of a
+triangular lattice one side apart.
+
+1. **Nodes.** 128 to a face side. With `d` the distance from a node to the
+   nearest vertex, average upstream's map *before normalisation* (the chord
+   points between mesh vertices) over a disc of radius
+   `0.08 tanh(0.8 d / 0.08)`, then normalise. The disc is sampled on a triangular
+   grid along the lattice's axes, 8 steps to the radius, with weight
+   `(1 - (s / radius)^2)^2` at distance `s` from the middle.
+2. **Surface.** The quartic box spline of the triangular lattice with the
+   nodes as control points, which it follows but does not pass through (12 to a
+   triangle, continuous curvature, all the lattice's symmetries),
+   normalised.
+3. **Vertices.** A smooth map has no slope at a cone point. So for `d < 0.02`
+   the spline gives way to a cone: `vertex + d / 0.02 (ring - vertex)`, where
+   `vertex` is the vertex's node and `ring` the spline 0.02 out in the same
+   direction. With `t = (d / 0.02)^2`, the point is
+   `cone + t^2 (3 - 2 t) (spline - cone)`, normalised.
+
+The disc shrinks to nothing at the vertices for the same reason. A port must
+agree with the Python to rounding; the Rust tests allow `3e-15`.
+
 ## mesh/
 
 The face mesh (`n = 16`, `area_weight = 0.5`), optimised afresh each time.
+Smoothing starts from it and does not change it.
 
 | File | Shape | Meaning |
 |---|---|---|
@@ -101,7 +137,8 @@ The face mesh (`n = 16`, `area_weight = 0.5`), optimised afresh each time.
 ## points/
 
 Plane points and the unit vectors the inverse gives for them, taken before any
-conversion to longitude and latitude.
+conversion to longitude and latitude. The tetrahedral ones are the smoothed
+map's.
 
 ### Tetrahedral rectangle, at rest
 
@@ -115,7 +152,7 @@ conversion to longitude and latitude.
 | `tetra-rect_oriented_vectors.npy` | (5, 1000, 3) | from rotated tetrahedron vertices, as upstream does it |
 
 Classes: `interior` (uniform), `cell_edge`, `subtriangle_edge`, `vertex` (every
-sub-grid vertex in the rectangle), `border` (with corners), `near_pinch` (1e-1
+mesh vertex in the rectangle), `border` (with corners), `near_pinch` (1e-1
 to 1e-9 from a side midpoint), `pinch` (exactly on one). "On an edge" means to
 rounding: the lattice is irrational in x. The map is continuous there, so which
 side a port picks should not show. Points are drawn with seed 20261226.
@@ -201,10 +238,11 @@ projections.
 
 These, and `renders-worlds/`, are drawn by `render_fixed` in
 `render_projections.py`, the renderer with upstream's flaws put right (see
-below). Upstream's own `render` is left beside it, unchanged, and
-`check_published.py` still holds it to the published map. The Rust library has no
-upstream mode; its full-size local test instead requires that it differ from the
-published map by more than rounding only next to the antimeridian and the poles.
+below), with the smoothed tetrahedral map. Upstream's own `render` and map are
+left beside them, unchanged, and `check_published.py` still holds them to the
+published map. The Rust library has neither; its full-size local test draws with
+a test-only copy of upstream's map and requires that the picture differ from the
+published one by more than rounding only next to the antimeridian and the poles.
 
 ## testworlds/
 

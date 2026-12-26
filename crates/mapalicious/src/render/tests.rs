@@ -222,11 +222,19 @@ fn graticule_lines_are_where_a_closed_form_puts_them() {
         let (col, row) = (lon, lat);
         <[u8; 3]>::try_from(&got.data[(row * 91 + col) * 3..][..3]).unwrap()
     };
-    // One degree to a sample. A sample on a line has the halo (coverage 1) and
-    // the white line (1, as 0.65 + 0.5 > 1): (100 * 0.68 + halo * 0.32) * 0.4
-    // + 255 * 0.6. One off it, the halo still covers 1 and the white line 0.15.
-    let on = |halo: f64| (100.0 * 0.68 + halo * 0.32) * 0.4 + 255.0 * 0.6;
-    let beside = |halo: f64| (100.0 * 0.68 + halo * 0.32) * (1.0 - 0.09) + 255.0 * 0.09;
+    // One degree to a sample, and 91 pixels wide, so lines are thinned by k:
+    // half widths of 1.7 k = 0.513 for the halo, 0.65 k = 0.196 for a line and
+    // 0.95 k = 0.287 for a heavy one. A sample d off a line is covered by
+    // half width + 0.5 - d, and never by more than twice the half width.
+    let k = 0.091_f64.sqrt();
+    let covered = |half: f64, d: f64| (half * k + 0.5 - d).clamp(0.0, (2.0 * half * k).min(1.0));
+    let under = |halo: f64, d: f64| {
+        let a = covered(1.7, d) * 0.32;
+        100.0 * (1.0 - a) + halo * a
+    };
+    let over = |colour: f64, a: f64| colour * (1.0 - a) + 255.0 * a;
+    let on = |halo: f64| over(under(halo, 0.0), covered(0.65, 0.0) * 0.6);
+    let beside = |halo: f64| under(halo, 1.0);
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
@@ -237,15 +245,14 @@ fn graticule_lines_are_where_a_closed_form_puts_them() {
     assert_eq!(pixel(15, 25), bytes(&on));
     assert_eq!(pixel(14, 25), bytes(&beside));
     assert_eq!(pixel(16, 25), bytes(&beside));
-    // Two off, only the halo reaches, by 0.2; three off, nothing.
-    assert_eq!(pixel(13, 25), bytes(&|h| 100.0 * (1.0 - 0.064) + h * 0.064));
-    assert_eq!(pixel(12, 25), [100; 3]);
+    // Two off, nothing reaches.
+    assert_eq!(pixel(13, 25), [100; 3]);
     // Row 15 is latitude 30, row 75 latitude -30.
     assert_eq!(pixel(25, 15), bytes(&on));
     assert_eq!(pixel(25, 75), bytes(&on));
     assert_eq!(pixel(25, 45 + 5), [100; 3]);
     // The prime meridian and equator are heavier: white again at 0.8.
-    let heavy = |halo: f64| on(halo) * 0.2 + 255.0 * 0.8;
+    let heavy = |halo: f64| over(on(halo), covered(0.95, 0.0) * 0.8);
     assert_eq!(pixel(45, 25), bytes(&heavy));
     assert_eq!(pixel(25, 45), bytes(&heavy));
 }
@@ -482,7 +489,8 @@ fn the_antimeridian_is_drawn() {
         let got = lines_over_grey(&map, 91, supersample);
         for row in (2..89).filter(|row| (row + 15) % 30 > 4) {
             let red = |col: usize| got.data[(row * 91 + col) * 3];
-            assert!(red(45) > 200, "row {row}: {}", red(45));
+            // Bare grey is 100, and the halo alone only darkens it.
+            assert!(red(45) > 150, "row {row}: {}", red(45));
             // Heavier than the meridian at 150, column 15.
             assert!(red(45) > red(15));
             // And evenly to both sides.
@@ -560,16 +568,22 @@ impl Projection for Polar {
 
 #[test]
 fn meridians_reach_the_pole() {
-    let got = lines_over_grey(&Polar, 41, 2);
-    // Pixel (col, row) is centred on (col - 20, 20 - row). The meridians 0, 90,
-    // 180 and -90 are the row and column through the pole.
-    for r in 0..=18 {
-        for (col, row) in [(20, 20 + r), (20, 20 - r), (20 + r, 20), (20 - r, 20)] {
-            assert!(got.data[(row * 41 + col) * 3] > 150, "{col}, {row}");
+    // Wide enough for full lines, at 25 pixels to a degree, with the pole on
+    // the centre of pixel (512, 512). The meridians 0, 90, 180 and -90 are the
+    // row and column through it.
+    let got = lines_over_grey(&Polar, 1025, 2);
+    for r in 0..=450 {
+        for (col, row) in [
+            (512, 512 + r),
+            (512, 512 - r),
+            (512 + r, 512),
+            (512 - r, 512),
+        ] {
+            assert!(got.data[(row * 1025 + col) * 3] > 150, "{col}, {row}");
         }
     }
     // Between meridians 0 and 30, 12 degrees out, the picture is bare.
-    assert!(plain(&got, 23, 31));
+    assert!(plain(&got, 512 + 75, 512 + 275));
 }
 
 #[test]
@@ -658,7 +672,7 @@ fn furthest(map: &Map, want: u8) -> u8 {
 fn detail_finer_than_a_pixel_averages_to_its_mean() {
     // One source pixel on, the next off, in squares and in columns. The columns
     // are the harder near the poles, where a map pixel spans many of them.
-    for (squares, limit) in [(true, 12), (false, 30)] {
+    for (squares, limit) in [(true, 12), (false, 31)] {
         let data: Vec<u8> = (0..720)
             .flat_map(|row| (0..1440).map(move |col| (col + if squares { row } else { 0 }) % 2))
             .flat_map(|on: usize| [if on == 0 { 0 } else { 200 }; 3])

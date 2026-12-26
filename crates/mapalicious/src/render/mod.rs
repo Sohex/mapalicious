@@ -314,7 +314,7 @@ impl Scene<'_> {
                 field(&samples.lat, false),
                 field(&samples.lon, true),
                 spacing,
-                self.supersample as f64,
+                self.supersample as f64 * lines::line_scale(self.options.width),
             );
         }
         // Half an output pixel wide, but never under a sample.

@@ -2,7 +2,7 @@
 //! the web app.
 //!
 //! ```json
-//! { "version": 1, "projection": "tetra-rect", "mesh": "n16-w0.5",
+//! { "version": 1, "projection": "tetra-rect", "mesh": "n16-w0.5-smooth",
 //!   "quaternion": [1.0, 0.0, 0.0, 0.0],
 //!   "score": { "cut": 0.0, "shape_excess": 0.0, "misscaled": 0.0 } }
 //! ```
@@ -19,8 +19,12 @@ use crate::Failure;
 
 const VERSION: u64 = 1;
 const PROJECTION: &str = "tetra-rect";
-/// The tetrahedron's subdivision and area weight, which the library has built in.
-const MESH: &str = "n16-w0.5";
+/// The tetrahedron's subdivision, area weight and smoothing, which the library
+/// has built in.
+const MESH: &str = "n16-w0.5-smooth";
+/// The map before it was smoothed. An orientation chosen for it puts the world
+/// somewhere slightly different on this one.
+const UNSMOOTHED_MESH: &str = "n16-w0.5";
 /// Far more than any orientation file needs, so that a wrong file is not read
 /// whole into memory.
 const MAX_BYTES: u64 = 1 << 20;
@@ -70,6 +74,12 @@ impl OrientationFile {
             return Err(format!(
                 "projection {:?} is not supported, only {PROJECTION:?}",
                 fields.projection
+            ));
+        }
+        if fields.mesh == UNSMOOTHED_MESH {
+            return Err(format!(
+                "mesh {UNSMOOTHED_MESH:?} is the map as it was before it was smoothed: \
+                 solve again to get an orientation for {MESH:?}"
             ));
         }
         if fields.mesh != MESH {
@@ -135,7 +145,7 @@ mod tests {
 
     use super::*;
 
-    const GOOD: &str = r#"{"version": 1, "projection": "tetra-rect", "mesh": "n16-w0.5",
+    const GOOD: &str = r#"{"version": 1, "projection": "tetra-rect", "mesh": "n16-w0.5-smooth",
         "quaternion": [0.5, -0.5, 0.5, -0.5]}"#;
 
     fn bits(file: &OrientationFile) -> [u64; 4] {
@@ -177,12 +187,17 @@ mod tests {
             ("\"version\": 1", "\"version\": \"1\"", "version \"1\""),
             ("\"version\": 1,", "", "no \"version\""),
             ("tetra-rect", "dymaxion", "projection \"dymaxion\""),
-            ("n16-w0.5", "n8-w0.5", "mesh \"n8-w0.5\""),
+            (
+                "n16-w0.5-smooth",
+                "n8-w0.5",
+                "mesh \"n8-w0.5\" is not supported",
+            ),
+            ("n16-w0.5-smooth", "n16-w0.5", "solve again"),
             (", -0.5]", "]", "not 3"),
             ("-0.5]", "-0.5, 1]", "not 5"),
             ("[0.5, -0.5, 0.5, -0.5]", "[0, 0, 0, 0]", "all zeros"),
             ("[0.5, -0.5, 0.5, -0.5]", "[1e999, 0, 0, 0]", "not JSON"),
-            ("\"mesh\": \"n16-w0.5\",", "", "missing field `mesh`"),
+            ("\"mesh\": \"n16-w0.5-smooth\",", "", "missing field `mesh`"),
             ("-0.5]", "-0.5], \"score\": 3", "not an orientation file"),
             ("{", "", "not JSON"),
         ] {
@@ -201,7 +216,7 @@ mod tests {
         };
         let written: Value = serde_json::from_str(&file.to_json()).unwrap();
         let want = serde_json::json!({
-            "version": 1, "projection": "tetra-rect", "mesh": "n16-w0.5",
+            "version": 1, "projection": "tetra-rect", "mesh": "n16-w0.5-smooth",
             "quaternion": [1.0, 0.0, 0.0, 0.0]
         });
         assert_eq!(written, want);

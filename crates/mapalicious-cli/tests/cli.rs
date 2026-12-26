@@ -119,7 +119,9 @@ fn comma_separated(q: [f64; 4]) -> String {
 }
 
 fn orientation_json(q: [f64; 4]) -> String {
-    format!(r#"{{"version":1,"projection":"tetra-rect","mesh":"n16-w0.5","quaternion":{q:?}}}"#)
+    format!(
+        r#"{{"version":1,"projection":"tetra-rect","mesh":"n16-w0.5-smooth","quaternion":{q:?}}}"#
+    )
 }
 
 /// A 64 x 32 world with no two neighbouring pixels alike.

@@ -1,6 +1,8 @@
 //! The renderer against the Python's pictures.
 
 mod support;
+#[path = "support/unsmoothed.rs"]
+mod unsmoothed;
 
 use std::time::Instant;
 
@@ -8,6 +10,7 @@ use mapalicious::{
     Image, Map, Orientation, Projection, RenderOptions, TetraRect, lonlat_from_vector, render,
 };
 use support::{refs_dir, repo_root};
+use unsmoothed::Unsmoothed;
 
 /// An image file's RGB pixels.
 struct Picture {
@@ -73,9 +76,14 @@ fn difference(got: &Map, want: &Picture) -> Difference {
     Difference { pixels, max }
 }
 
-fn draw(source: &Picture, quaternion: &serde_json::Value, options: &RenderOptions) -> Map {
+fn draw(
+    source: &Picture,
+    projection: &dyn Projection,
+    quaternion: &serde_json::Value,
+    options: &RenderOptions,
+) -> Map {
     let image = Image::new(source.width, source.height, &source.data).unwrap();
-    render(&image, &TetraRect::new(), orientation(quaternion), options).unwrap()
+    render(&image, projection, orientation(quaternion), options).unwrap()
 }
 
 fn check(
@@ -90,7 +98,7 @@ fn check(
         ..RenderOptions::default()
     };
     let source = open(&repo_root().join(source));
-    let got = draw(&source, quaternion, &options);
+    let got = draw(&source, &TetraRect::new(), quaternion, &options);
     let found = difference(&got, &open(&repo_root().join(want)));
     println!("{want}: {found:?}");
     found
@@ -136,7 +144,7 @@ fn peak_mib() -> Option<u64> {
     Some(line.split_whitespace().nth(1)?.parse::<u64>().ok()? / 1024)
 }
 
-/// The published map, at full size. Run it with
+/// The published map, at full size, drawn with the map it was made with. Run it with
 /// `cargo test --release -p mapalicious --features rayon --test render -- --ignored --nocapture`.
 #[test]
 #[ignore = "full size: needs refs/ and a release build"]
@@ -154,8 +162,9 @@ fn the_published_map_differs_only_where_it_was_wrong() {
     // Start the peak again from what is held now: the decoded pictures.
     let reset = std::fs::write("/proc/self/clear_refs", "5").is_ok();
     let held = peak_mib();
+    let map = Unsmoothed::new();
     let start = Instant::now();
-    let got = draw(&source, quaternion, &RenderOptions::default());
+    let got = draw(&source, &map, quaternion, &RenderOptions::default());
     let taken = start.elapsed();
     println!(
         "rendered in {taken:.2?}; peak {:?} MiB, {held:?} MiB before (reset: {reset})",
@@ -166,7 +175,6 @@ fn the_published_map_differs_only_where_it_was_wrong() {
     // truncated colours, so rounding them gives the same or one level more. And
     // it left out most of the antimeridian and the lines close to the poles,
     // so only there may a pixel differ by more.
-    let map = TetraRect::new();
     let turn = orientation(quaternion);
     let e = map.extent();
     let (mut redrawn, mut elsewhere) = (0, 0);
@@ -345,7 +353,12 @@ fn thumbnails_of_the_full_size_map() {
             ..RenderOptions::default()
         };
         let start = Instant::now();
-        draw(&source, &provenance["tetrahedron"]["quaternion"], &options);
+        draw(
+            &source,
+            &TetraRect::new(),
+            &provenance["tetrahedron"]["quaternion"],
+            &options,
+        );
         println!(
             "{width}: {auto:.3} levels ({two:.3} with 2 x 2 samples), drawn in {:.2?}",
             start.elapsed()
