@@ -5,8 +5,13 @@ const BACKGROUND_HALO: [f64; 3] = [6.0, 10.0, 16.0];
 const WHITE: [f64; 3] = [255.0, 255.0, 255.0];
 const OUTLINE: [f64; 3] = [196.0, 204.0, 214.0];
 
-/// A change of this many degrees or more in one sample is a cut, not a line.
-const SEAM_DEGREES: f64 = 20.0;
+/// A step between neighbouring samples this many times the next one along is a
+/// cut. A continuous map changes its scale gradually, a cut does not, and the
+/// ratio does not depend on the size of the picture.
+const CUT_RATIO: f64 = 4.0;
+/// Chords no longer than this, 2^-20 or about a millionth, are rounding noise
+/// and never a cut.
+const CUT_FLOOR: f64 = 1.0 / 1_048_576.0;
 
 /// `under` covered by `alpha` of `over`.
 fn blend(under: [f64; 3], over: [f64; 3], alpha: f64) -> [f64; 3] {
@@ -40,12 +45,38 @@ pub(super) fn distance_to_zero(grid: &mut [u8], width: usize) {
     }
 }
 
-/// The change in `value` per sample at index `i` of `0..len`: a central
-/// difference, one-sided at the ends, and 0 if there is only one sample.
+/// The change in `value` around index `i` of `0..len`, and how many samples it
+/// is over: a central difference, one-sided at the ends, and no change if there
+/// is only one sample.
 #[allow(clippy::cast_precision_loss, reason = "0, 1 or 2")]
-fn difference(value: impl Fn(usize) -> f64, i: usize, len: usize) -> f64 {
+fn difference(value: impl Fn(usize) -> f64, i: usize, len: usize) -> (f64, f64) {
     let (low, high) = (i.saturating_sub(1), (i + 1).min(len - 1));
-    (value(high) - value(low)) / (high - low).max(1) as f64
+    (value(high) - value(low), (high - low).max(1) as f64)
+}
+
+/// Whether, of the steps from `i` to its two neighbours along a line of `len`
+/// unit vectors, one is far longer than the other. At the ends the two steps
+/// next to it are compared instead, and fewer than three samples cannot tell.
+fn uneven(at: impl Fn(usize) -> [f32; 3], i: usize, len: usize) -> bool {
+    if len < 3 {
+        return false;
+    }
+    let middle = i.clamp(1, len - 2);
+    // Squared chords, so the limits are squared too.
+    let step = |a: usize| {
+        let (p, q) = (at(a), at(a + 1));
+        (0..3).map(|k| f64::from(q[k] - p[k]).powi(2)).sum::<f64>()
+    };
+    let (before, after) = (step(middle - 1), step(middle));
+    let longer = before.max(after);
+    longer > CUT_RATIO * CUT_RATIO * before.min(after) && longer > CUT_FLOOR * CUT_FLOOR
+}
+
+/// Whether the sample at `(row, col)` of a grid of unit vectors is beside a cut,
+/// along either axis. Lines drawn there would follow the jump and not the globe.
+pub(super) fn beside_cut(vectors: &[[f32; 3]], width: usize, row: usize, col: usize) -> bool {
+    uneven(|c| vectors[row * width + c], col, width)
+        || uneven(|r| vectors[r * width + col], row, vectors.len() / width)
 }
 
 /// How far `value` is from the nearest multiple of `period`.
@@ -55,16 +86,20 @@ fn from_multiple(value: f64, period: f64) -> f64 {
 }
 
 /// The size of a field's gradient at `(row, col)`, in degrees per sample. With
-/// `wrap`, each component is taken the shorter way round 360 degrees after the
-/// difference, as the Python does.
-///
-/// That is after halving a central difference, so a jump of 360 across the
-/// antimeridian comes out as 180 and reads as a seam.
+/// `wrap`, each difference is taken the shorter way round 360 degrees before it
+/// is divided by the distance it spans, so the antimeridian is no jump.
 pub(super) fn gradient(field: &[f64], width: usize, row: usize, col: usize, wrap: bool) -> f64 {
     let dy = difference(|r| field[r * width + col], row, field.len() / width);
     let dx = difference(|c| field[row * width + c], col, width);
     // Only the size of each component counts, so its sign is not kept.
-    let turn = |d: f64| if wrap { from_multiple(d, 360.0) } else { d };
+    let turn = |(change, span): (f64, f64)| {
+        let change = if wrap {
+            from_multiple(change, 360.0)
+        } else {
+            change
+        };
+        change / span
+    };
     turn(dx).hypot(turn(dy))
 }
 
@@ -92,9 +127,6 @@ pub(super) fn graticule(
     spacing: f64,
     scale: f64,
 ) -> [f64; 3] {
-    if lat.gradient >= SEAM_DEGREES || lon.gradient >= SEAM_DEGREES {
-        return colour;
-    }
     for (field, spacing, half_width, line, alpha) in [
         (lat, spacing, 1.7, BACKGROUND_HALO, 0.32),
         (lon, spacing, 1.7, BACKGROUND_HALO, 0.32),
@@ -180,15 +212,15 @@ mod tests {
     }
 
     #[test]
-    fn longitude_gradient_wraps_after_halving() {
+    fn longitude_gradient_wraps_before_dividing() {
         // One-sided, a jump of 358 is a step of 2 the other way.
         near(gradient(&[179.0, -179.0], 2, 0, 0, true), 2.0);
         near(gradient(&[179.0, -179.0], 1, 0, 0, true), 2.0);
         near(gradient(&[179.0, -179.0], 2, 0, 0, false), 358.0);
-        // Central, it is halved to -179 first and so stays: the Python's
-        // behaviour, kept on purpose.
-        near(gradient(&[179.0, 180.0, -179.0], 3, 0, 1, true), 179.0);
-        near(gradient(&[179.0, 180.0, -179.0], 1, 1, 0, true), 179.0);
+        // Central, over two samples that are 2 degrees apart in all.
+        near(gradient(&[179.0, 180.0, -179.0], 3, 0, 1, true), 1.0);
+        near(gradient(&[179.0, 180.0, -179.0], 1, 1, 0, true), 1.0);
+        near(gradient(&[-179.0, 180.0, 179.0], 3, 0, 1, true), 1.0);
     }
 
     #[test]
@@ -249,14 +281,96 @@ mod tests {
         }
     }
 
+    /// Unit vectors on the equator at these longitudes, in degrees.
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "as the renderer keeps them"
+    )]
+    fn equator(longitudes: &[f64]) -> Vec<[f32; 3]> {
+        longitudes
+            .iter()
+            .map(|lon| {
+                let lon = lon.to_radians();
+                [lon.sin() as f32, 0.0, lon.cos() as f32]
+            })
+            .collect()
+    }
+
+    /// Which samples of a line are beside a cut, lying along a row or a column.
+    fn torn(longitudes: &[f64]) -> Vec<bool> {
+        let vectors = equator(longitudes);
+        let len = vectors.len();
+        let along_row: Vec<bool> = (0..len).map(|i| beside_cut(&vectors, len, 0, i)).collect();
+        let along_column: Vec<bool> = (0..len).map(|i| beside_cut(&vectors, 1, i, 0)).collect();
+        assert_eq!(along_row, along_column);
+        along_row
+    }
+
     #[test]
-    fn nothing_is_drawn_across_a_seam() {
-        for (lat, lon) in [(20.0, 1.0), (1.0, 20.0), (25.0, 25.0)] {
-            for (g, w) in drawn((0.0, lat), (0.0, lon)).iter().zip([100.0; 3]) {
-                near(*g, w);
-            }
+    fn a_cut_is_a_step_far_longer_than_its_neighbour() {
+        // Steps of 1 degree, then one of 30, then of 1: only the two samples on
+        // the long step are beside it.
+        assert_eq!(
+            torn(&[0.0, 1.0, 2.0, 3.0, 33.0, 34.0, 35.0]),
+            [false, false, false, true, true, false, false]
+        );
+        // The same at a hundredth of the size.
+        assert_eq!(
+            torn(&[0.0, 0.01, 0.02, 0.03, 0.33, 0.34, 0.35]),
+            [false, false, false, true, true, false, false]
+        );
+        // Even steps of any size are no cut.
+        for step in [0.001, 1.0, 25.0, 60.0] {
+            let even: Vec<f64> = (0..5).map(|i| f64::from(i) * step).collect();
+            assert_eq!(torn(&even), [false; 5], "{step}");
         }
-        assert!(drawn((0.0, 19.999), (0.0, 19.999))[0] > 200.0);
+    }
+
+    #[test]
+    fn the_limit_is_four_times() {
+        // Chords of 1 and 3.99 or 4.01 units, small enough to be their angles.
+        assert_eq!(torn(&[0.0, 0.01, 0.0499]), [false; 3]);
+        assert_eq!(torn(&[0.0, 0.01, 0.0501]), [true; 3]);
+        assert_eq!(torn(&[0.0, 0.0399, 0.0499]), [false; 3]);
+        assert_eq!(torn(&[0.0, 0.0401, 0.0501]), [true; 3]);
+    }
+
+    #[test]
+    fn a_cut_at_the_end_of_a_line_is_found() {
+        assert_eq!(torn(&[0.0, 30.0, 31.0, 32.0]), [true, true, false, false]);
+        assert_eq!(torn(&[0.0, 1.0, 2.0, 32.0]), [false, false, true, true]);
+    }
+
+    #[test]
+    fn exactly_at_a_limit_is_no_cut() {
+        let line = |xs: [f32; 3]| xs.map(|x| [x, 0.0, 0.0]);
+        let torn = |xs| beside_cut(&line(xs), 3, 0, 1);
+        // Steps of 1/4 and 1: four times, and not more.
+        assert!(!torn([0.0, 0.25, 1.25]));
+        assert!(torn([0.0, 0.25, 1.5]));
+        // A step of the floor itself, beside none.
+        let floor = 2.0_f32.powi(-20);
+        assert!(!torn([0.0, 0.0, floor]));
+        assert!(torn([0.0, 0.0, 2.0 * floor]));
+    }
+
+    #[test]
+    fn rounding_noise_and_short_lines_are_no_cut() {
+        // 1e-8 radians is under the floor of 1e-6, 1e-4 over it.
+        let degrees = f64::to_degrees;
+        assert_eq!(torn(&[0.0, 0.0, degrees(1e-8)]), [false; 3]);
+        assert_eq!(torn(&[0.0, 0.0, degrees(1e-4)]), [true; 3]);
+        assert_eq!(torn(&[0.0, 90.0]), [false; 2]);
+        assert_eq!(torn(&[0.0]), [false]);
+    }
+
+    #[test]
+    fn either_axis_can_be_cut() {
+        // Even along the rows, and a long step down the middle column.
+        let lon = [0.0, 1.0, 2.0, 1.0, 2.0, 3.0, 2.0, 40.0, 4.0];
+        let vectors = equator(&lon);
+        assert!(beside_cut(&vectors, 3, 1, 1));
+        assert!(!beside_cut(&vectors, 3, 0, 0));
     }
 
     #[test]

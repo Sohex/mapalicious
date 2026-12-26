@@ -66,6 +66,25 @@ worlds or files.
   points slightly outside the oval are valid.
 - The Lambert extent is half a gap wider than the discs at each end.
 
+### Drawing
+
+- **Colours are rounded** to the nearest level, halves to even, once, on the mean
+  of a pixel's samples.
+- A longitude difference between neighbouring samples is taken the shorter way
+  round **before** it is divided by the two samples it spans, so the antimeridian
+  is drawn like any meridian.
+- **A cut** is found from the unit vectors: along either axis, of the two steps
+  to a sample's neighbours (the next two inward, at the picture's ends), one is
+  more than 4 times the other, and longer than 2^-20. No line is drawn on a sample
+  beside one. Nothing else stops a line near a pole: meridians run into it.
+- The outline is `ceil(supersample / 2)` samples wide, half an output pixel.
+- A band of rows computed separately must overlap its neighbours by
+  `2 * supersample` sample rows.
+- Automatic sampling (the Rust default) has no counterpart in the Python. It
+  takes 2 x 2 samples, as here, up to two source pixels to an output pixel; the
+  fixtures are all below that. Beyond, it is checked against closed forms and
+  brute-force averages.
+
 ## mesh/
 
 The face mesh (`n = 16`, `area_weight = 0.5`), optimised afresh each time.
@@ -177,7 +196,15 @@ for each of the 8 shortlisted Dymaxion attitudes.
 ## renders/
 
 `<world>/<name>.png` and `<name>_plain.png` (no graticule): 1000 wide,
-supersample 2, in the orientations chosen for that world.
+supersample 2, in the orientations chosen for that world, for all seven
+projections.
+
+These, and `renders-worlds/`, are drawn by `render_fixed` in
+`render_projections.py`, the renderer with upstream's flaws put right (see
+below). Upstream's own `render` is left beside it, unchanged, and
+`check_published.py` still holds it to the published map. The Rust library has no
+upstream mode; its full-size local test instead requires that it differ from the
+published map by more than rounding only next to the antimeridian and the poles.
 
 ## testworlds/
 

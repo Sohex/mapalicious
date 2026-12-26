@@ -29,5 +29,5 @@ exclude_re = [
   # degrees, which is the image's whole width in columns, and the column is then
   # taken modulo that width.
   # guard: op=+ fn=Image<'a>::sample rows=1
-  'crates/mapalicious/src/image\.rs:53:25: replace \+ with - in ',
+  'crates/mapalicious/src/image\.rs:74:25: replace \+ with - in ',
 ]

@@ -27,6 +27,8 @@ CHANGED = {
     "render_projections.py": {
         "BaseMap.__init__", "best_tetrahedron_attitude", "_best_rotation", "choose_net",
         "best_dymaxion", "best_icosahedron_attitudes",
+        "CUT_RATIO", "CUT_FLOOR", "fixed_gradient", "cuts", "draw_graticule_fixed",
+        "render_fixed",
     },
 }
 

@@ -1,6 +1,7 @@
 //! Drawing a map: one inverse projection per sample, a few rows at a time.
 
 mod lines;
+mod sampling;
 
 use std::error::Error;
 use std::fmt;
@@ -20,17 +21,22 @@ const MAX_PIXELS: u64 = 1 << 28;
 /// The most samples along each side of a pixel.
 const MAX_SUPERSAMPLE: usize = 8;
 
-/// Output rows drawn at a time. It only trades memory against the samples
-/// computed twice where bands meet; the picture does not depend on it.
-const BAND_ROWS: usize = 16;
+/// Sample rows drawn at a time, or a little over. It only trades memory against
+/// the samples computed twice where bands meet; the picture does not depend on
+/// it.
+const BAND_SAMPLES: usize = 32;
 
 /// How to draw a map.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RenderOptions {
     /// Width in pixels. The height follows from the projection's extent.
     pub width: usize,
-    /// Samples along each side of a pixel, 1 to 8, averaged to make it.
-    pub supersample: usize,
+    /// Samples along each side of a pixel, 1 to 8, averaged to make it. `None`
+    /// chooses by how much finer than the map the source is, so that every
+    /// pixel averages the source over the area it covers: 2 x 2 samples up to
+    /// two source pixels to an output pixel, more beyond that, with the source
+    /// averaged down first where needed. A number reads the source as it is.
+    pub supersample: Option<usize>,
     /// Degrees between graticule lines, or `None` for no graticule.
     pub graticule: Option<f64>,
     /// Whether to draw the edge of the area that has a map.
@@ -38,11 +44,11 @@ pub struct RenderOptions {
 }
 
 impl Default for RenderOptions {
-    /// 4000 wide, 2 x 2 samples, lines every 30 degrees, outlined.
+    /// 4000 wide, sampling to suit the source, lines every 30 degrees, outlined.
     fn default() -> Self {
         Self {
             width: 4000,
-            supersample: 2,
+            supersample: None,
             graticule: Some(30.0),
             outline: true,
         }
@@ -125,7 +131,7 @@ pub fn render(
     orientation: Orientation,
     options: &RenderOptions,
 ) -> Result<Map, RenderError> {
-    render_in_bands(source, projection, orientation, options, BAND_ROWS)
+    render_in_bands(source, projection, orientation, options, None)
 }
 
 /// The output's height, after checking everything that was asked for.
@@ -141,8 +147,10 @@ fn output_height(extent: Extent, options: &RenderOptions) -> Result<usize, Rende
     if !(across > 0.0 && across.is_finite() && up > 0.0 && up.is_finite()) {
         return Err(RenderError::Extent(extent));
     }
-    if !(1..=MAX_SUPERSAMPLE).contains(&options.supersample) {
-        return Err(RenderError::Supersample(options.supersample));
+    if let Some(n) = options.supersample
+        && !(1..=MAX_SUPERSAMPLE).contains(&n)
+    {
+        return Err(RenderError::Supersample(n));
     }
     if let Some(spacing) = options.graticule
         && !(spacing > 0.0 && spacing.is_finite())
@@ -165,20 +173,26 @@ fn render_in_bands(
     projection: &dyn Projection,
     orientation: Orientation,
     options: &RenderOptions,
-    band_rows: usize,
+    band_rows: Option<usize>,
 ) -> Result<Map, RenderError> {
     let extent = projection.extent();
     let height = output_height(extent, options)?;
     let width = options.width;
+    let (supersample, averaged) = match options.supersample {
+        Some(n) => (n, None),
+        None => sampling::choose(source, projection, width, height),
+    };
     let scene = Scene {
-        source,
+        source: averaged.as_ref().map_or(*source, sampling::Averaged::image),
         projection,
         matrix: orientation.matrix(),
         options,
         extent,
-        columns: width * options.supersample,
-        rows: height * options.supersample,
+        supersample,
+        columns: width * supersample,
+        rows: height * supersample,
     };
+    let band_rows = band_rows.unwrap_or_else(|| BAND_SAMPLES.div_ceil(supersample));
     let mut data = vec![0; width * height * 3];
     let band_bytes = width * 3 * band_rows;
     #[cfg(feature = "rayon")]
@@ -198,11 +212,12 @@ fn render_in_bands(
 /// What every band is drawn from. Sample rows and columns are those of the
 /// supersampled picture.
 struct Scene<'a> {
-    source: &'a Image<'a>,
+    source: Image<'a>,
     projection: &'a dyn Projection,
     matrix: [[f64; 3]; 3],
     options: &'a RenderOptions,
     extent: Extent,
+    supersample: usize,
     columns: usize,
     rows: usize,
 }
@@ -211,6 +226,9 @@ struct Scene<'a> {
 struct Samples {
     /// The sample row the arrays start at.
     first: usize,
+    /// What each sample shows, in single precision to save memory; zero where
+    /// there is no map.
+    vector: Vec<[f32; 3]>,
     /// Degrees; 0 where there is no map.
     lon: Vec<f64>,
     lat: Vec<f64>,
@@ -222,15 +240,20 @@ impl Scene<'_> {
     /// How far from the edge of the map the graticule stops, in samples. This
     /// is also the furthest a sample looks, so bands overlap by as much.
     fn margin(&self) -> usize {
-        2 * self.options.supersample
+        2 * self.supersample
     }
 
     /// The longitude and latitude of every sample in `rows`.
-    #[allow(clippy::cast_precision_loss, reason = "sample indices are small")]
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_precision_loss,
+        reason = "sample indices are small, and vectors narrowed on purpose"
+    )]
     fn samples(&self, rows: std::ops::Range<usize>) -> Samples {
         let count = rows.len() * self.columns;
         let mut samples = Samples {
             first: rows.start,
+            vector: vec![[0.0; 3]; count],
             lon: vec![0.0; count],
             lat: vec![0.0; count],
             clear: vec![0; count],
@@ -243,6 +266,7 @@ impl Scene<'_> {
                 let x = e.x_min + (col as f64 + 0.5) / self.columns as f64 * (e.x_max - e.x_min);
                 if let Some(v) = self.projection.inverse(x, y) {
                     let turned = self.matrix.map(|m| m[0] * v[0] + m[1] * v[1] + m[2] * v[2]);
+                    samples.vector[at] = turned.map(|c| c as f32);
                     (samples.lon[at], samples.lat[at]) = lonlat_from_vector(turned);
                     samples.clear[at] = u8::MAX;
                 }
@@ -265,6 +289,7 @@ impl Scene<'_> {
         let mut colour = self.source.sample(samples.lon[at], samples.lat[at]);
         if let Some(spacing) = self.options.graticule
             && clear > self.margin()
+            && !lines::beside_cut(&samples.vector, self.columns, row, col)
         {
             let field = |values: &[f64], wrap| lines::Field {
                 degrees: values[at],
@@ -275,10 +300,11 @@ impl Scene<'_> {
                 field(&samples.lat, false),
                 field(&samples.lon, true),
                 spacing,
-                self.options.supersample as f64,
+                self.supersample as f64,
             );
         }
-        if self.options.outline && clear == 1 {
+        // Half an output pixel wide, but never under a sample.
+        if self.options.outline && clear <= self.supersample.div_ceil(2) {
             colour = lines::outline(colour);
         }
         colour
@@ -289,10 +315,10 @@ impl Scene<'_> {
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         clippy::cast_precision_loss,
-        reason = "a clamped mean, truncated as the Python does"
+        reason = "a clamped, rounded mean"
     )]
     fn draw(&self, top: usize, pixels: &mut [u8]) {
-        let (n, width) = (self.options.supersample, self.options.width);
+        let (n, width) = (self.supersample, self.options.width);
         let first = top * n;
         let end = first + pixels.len() / (width * 3) * n;
         let samples =
@@ -309,7 +335,8 @@ impl Scene<'_> {
                 }
             }
             for (byte, total) in pixel.iter_mut().zip(sum) {
-                *byte = (total / (n * n) as f64).clamp(0.0, 255.0) as u8;
+                // To the nearest level, halves to even.
+                *byte = (total / (n * n) as f64).round_ties_even().clamp(0.0, 255.0) as u8;
             }
         }
     }

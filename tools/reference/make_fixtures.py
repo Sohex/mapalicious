@@ -895,7 +895,7 @@ def renders_group(ctx, out):
         for name in NAMES:
             proj = projection(name, solution)
             for suffix, graticule in (("", 30.0), ("_plain", None)):
-                img = R.render(proj, base, RENDER_WIDTH, supersample=2, graticule=graticule)
+                img = R.render_fixed(proj, base, RENDER_WIDTH, supersample=2, graticule=graticule)
                 save_png(out / world / f"{name}{suffix}.png", img)
             record.setdefault(world, {})[name] = {
                 "extent": proj.extent, "size": [img.shape[1], img.shape[0]]}
@@ -908,7 +908,7 @@ def renders_worlds_group(ctx, out):
         solved = FIXTURES / "solver-worlds" / name / "manifest.json"
         quat = json.loads(solved.read_text())["tetra-rect"]["quaternion"]
         proj = P.TetrahedralRectangle(verts=P.rotate(P.tetrahedron()[0], np.array(quat)))
-        img = R.render(proj, R.BaseMap(*ctx.world(name)), RENDER_WIDTH, supersample=2)
+        img = R.render_fixed(proj, R.BaseMap(*ctx.world(name)), RENDER_WIDTH, supersample=2)
         save_png(out / f"{name}_tetra-rect.png", img)
         record[name] = {"quaternion": quat, "size": [img.shape[1], img.shape[0]]}
     save_json(out / "manifest.json", record)

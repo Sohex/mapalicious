@@ -498,6 +498,110 @@ def draw_outline(rgb, valid, thickness=1):
 
 
 # --------------------------------------------------------------------------
+# ADDED: the renderer with upstream's flaws fixed. The port matches this one;
+# everything above is left as upstream has it.
+
+# A step between neighbouring samples this many times its neighbour's is a cut.
+CUT_RATIO = 4.0
+# Chords no longer than this are rounding noise, never a cut.
+CUT_FLOOR = 2.0**-20
+
+
+def fixed_gradient(field, period=None):  # ADDED
+    """Degrees of the field per sample. With `period`, the difference between
+    the two neighbours is taken the shorter way round before it is divided by
+    the distance between them."""
+    parts = []
+    for axis in (0, 1):
+        n = field.shape[axis]
+        low = np.maximum(np.arange(n) - 1, 0)
+        high = np.minimum(np.arange(n) + 1, n - 1)
+        change = field.take(high, axis) - field.take(low, axis)
+        if period:
+            change = change - period * np.round(change / period)
+        shape = [1, 1]
+        shape[axis] = n
+        parts.append(change / np.maximum(high - low, 1).reshape(shape))
+    return np.hypot(*parts)
+
+
+def cuts(vectors):  # ADDED
+    """Samples beside a cut: along either axis, of the steps to the two
+    neighbours (the next two inward, at the picture's ends), one is more than
+    CUT_RATIO times the other. A continuous map changes its scale gradually, a
+    cut does not, and the ratio does not depend on the size of the picture."""
+    torn = np.zeros(vectors.shape[:2], bool)
+    for axis in (0, 1):
+        n = vectors.shape[axis]
+        if n < 3:
+            continue
+        step = np.linalg.norm(np.diff(vectors, axis=axis), axis=-1)
+        middle = np.clip(np.arange(n), 1, n - 2)
+        before, after = step.take(middle - 1, axis), step.take(middle, axis)
+        longer = np.maximum(before, after)
+        torn |= (longer > CUT_RATIO * np.minimum(before, after)) & (longer > CUT_FLOOR)
+    return torn
+
+
+def draw_graticule_fixed(rgb, lon, lat, valid, spacing, supersample):  # ADDED
+    """`draw_graticule` with the longitude wrapped before it is halved, and cuts
+    found from the unit vectors instead of from degrees per sample."""
+    glat = fixed_gradient(lat)
+    glon = fixed_gradient(lon, period=360.0)
+    vectors = np.moveaxis(P.unit(lat, lon), 0, -1)
+    ok = valid & ~cuts(vectors)
+    ok &= binary_erosion(valid, iterations=2 * supersample, border_value=1)
+    ok = ok.astype(np.float64)
+
+    s = float(supersample)
+    for field, spacing_, grad, half, colour, alpha in [
+        (lat, spacing, glat, 1.7 * s, GRATICULE_HALO, 0.32),
+        (lon, spacing, glon, 1.7 * s, GRATICULE_HALO, 0.32),
+        (lat, spacing, glat, 0.65 * s, GRATICULE, 0.60),
+        (lon, spacing, glon, 0.65 * s, GRATICULE, 0.60),
+        (lat, 180.0, glat, 0.95 * s, GRATICULE, 0.80),
+        (lon, 180.0, glon, 0.95 * s, GRATICULE, 0.80),
+    ]:
+        a = (_line_coverage(field, spacing_, grad, half) * alpha * ok)[..., None]
+        rgb = rgb * (1.0 - a) + colour * a
+    return rgb
+
+
+def render_fixed(proj, base, width, supersample=2, graticule=30.0):  # ADDED
+    """`render` with `draw_graticule_fixed`, colours rounded to the nearest
+    level (halves to even), an outline as wide in pixels whatever the
+    supersampling, and blocks that overlap by as far as a sample looks."""
+    x0, x1, y0, y1 = proj.extent
+    height = int(round(width * (y1 - y0) / (x1 - x0)))
+    across, down = width * supersample, height * supersample
+
+    xs = x0 + (np.arange(across) + 0.5) / across * (x1 - x0)
+    ys = y1 - (np.arange(down) + 0.5) / down * (y1 - y0)
+
+    acc = np.zeros((height, width, 3), np.float64)
+    block = max(supersample, (1 << 22) // across // supersample * supersample)
+    margin = 2 * supersample
+    for r0 in range(0, down, block):
+        r1 = min(r0 + block, down)
+        low, high = max(r0 - margin, 0), min(r1 + margin, down)
+        gx, gy = np.meshgrid(xs, ys[low:high])
+        lon, lat, valid = proj.inverse(gx, gy)
+        rgb = base.sample(lon, lat).astype(np.float64)
+        rgb[~valid] = BACKGROUND
+
+        if graticule:
+            rgb = draw_graticule_fixed(rgb, lon, lat, valid, graticule, supersample)
+        rgb = draw_outline(rgb, valid, thickness=(supersample + 1) // 2)
+
+        rgb = rgb[r0 - low : r1 - low]
+        rows = (r1 - r0) // supersample
+        acc[r0 // supersample : r0 // supersample + rows] = (
+            rgb.reshape(rows, supersample, width, supersample, 3).mean(axis=(1, 3))
+        )
+    return np.clip(np.round(acc), 0, 255).astype(np.uint8)
+
+
+# --------------------------------------------------------------------------
 # ADDED: the body of upstream's `Orientation.icosahedron`, which is selection
 # logic and not bookkeeping.
 

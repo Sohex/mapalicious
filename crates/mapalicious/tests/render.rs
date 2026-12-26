@@ -4,7 +4,9 @@ mod support;
 
 use std::time::Instant;
 
-use mapalicious::{Image, Map, Orientation, RenderOptions, TetraRect, render};
+use mapalicious::{
+    Image, Map, Orientation, Projection, RenderOptions, TetraRect, lonlat_from_vector, render,
+};
 use support::{refs_dir, repo_root};
 
 /// An image file's RGB pixels.
@@ -52,13 +54,11 @@ fn orientation(quaternion: &serde_json::Value) -> Orientation {
 struct Difference {
     pixels: usize,
     max: u8,
-    mean: f64,
 }
 
-#[allow(clippy::cast_precision_loss, reason = "pixel counts are small")]
 fn difference(got: &Map, want: &Picture) -> Difference {
     assert_eq!((got.width, got.height), (want.width, want.height));
-    let (mut pixels, mut max, mut total) = (0, 0, 0_u64);
+    let (mut pixels, mut max) = (0, 0);
     let pairs = got
         .data
         .as_chunks::<3>()
@@ -69,10 +69,8 @@ fn difference(got: &Map, want: &Picture) -> Difference {
         let worst = a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
         pixels += usize::from(worst > 0);
         max = max.max(worst);
-        total += u64::from(worst);
     }
-    let mean = total as f64 / (got.width * got.height) as f64;
-    Difference { pixels, max, mean }
+    Difference { pixels, max }
 }
 
 fn draw(source: &Picture, quaternion: &serde_json::Value, options: &RenderOptions) -> Map {
@@ -142,7 +140,8 @@ fn peak_mib() -> Option<u64> {
 /// `cargo test --release -p mapalicious --features rayon --test render -- --ignored --nocapture`.
 #[test]
 #[ignore = "full size: needs refs/ and a release build"]
-fn the_published_map_is_reproduced() {
+#[allow(clippy::cast_precision_loss, reason = "pixel coordinates")]
+fn the_published_map_differs_only_where_it_was_wrong() {
     let Some(refs) = refs_dir(&repo_root()) else {
         return;
     };
@@ -163,13 +162,193 @@ fn the_published_map_is_reproduced() {
         peak_mib()
     );
 
-    let found = difference(&got, &want);
-    println!(
-        "{} of {} pixels differ, by at most {}; mean {:.6}",
-        found.pixels,
-        got.width * got.height,
-        found.max,
-        found.mean
-    );
-    assert!(found.max <= 2 && found.mean <= 0.1, "{found:?}");
+    // The published map has upstream's flaws, which are put right here. It
+    // truncated colours, so rounding them gives the same or one level more. And
+    // it left out most of the antimeridian and the lines close to the poles,
+    // so only there may a pixel differ by more.
+    let map = TetraRect::new();
+    let turn = orientation(quaternion);
+    let e = map.extent();
+    let (mut redrawn, mut elsewhere) = (0, 0);
+    let pixels = got
+        .data
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip(want.data.as_chunks::<3>().0);
+    for (i, (a, b)) in pixels.enumerate() {
+        let worst = a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+        let higher = a.iter().zip(b).all(|(a, b)| a >= b);
+        if worst <= 1 && higher {
+            continue;
+        }
+        let x = e.x_min + ((i % got.width) as f64 + 0.5) / got.width as f64 * (e.x_max - e.x_min);
+        let y = e.y_max - ((i / got.width) as f64 + 0.5) / got.height as f64 * (e.y_max - e.y_min);
+        let v = map.inverse(x, y).expect("on the rectangle");
+        let (lon, lat) = lonlat_from_vector(turn.rotate(v));
+        // Degrees of arc from the antimeridian and from a pole.
+        let from_cut = (180.0 - lon.abs()) * lat.to_radians().cos();
+        if from_cut.min(90.0 - lat.abs()) < 0.25 {
+            redrawn += usize::from(worst > 1);
+        } else {
+            elsewhere += 1;
+        }
+    }
+    println!("{redrawn} pixels redrawn near the antimeridian and poles, {elsewhere} elsewhere");
+    assert_eq!(elsewhere, 0);
+    assert!((4000..5000).contains(&redrawn), "{redrawn}");
+}
+
+/// Bilinear lookup of the source at the direction a unit vector points, written
+/// here so that the reference below owes nothing to the renderer.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    clippy::many_single_char_names,
+    reason = "pixel coordinates"
+)]
+fn look_up(source: &Picture, v: [f64; 3]) -> [f64; 3] {
+    let (lon, lat) = lonlat_from_vector(v);
+    let col = ((lon + 180.0) / 360.0 * source.width as f64 - 0.5).rem_euclid(source.width as f64);
+    let row =
+        ((90.0 - lat) / 180.0 * source.height as f64 - 0.5).clamp(0.0, (source.height - 1) as f64);
+    let mut sum = [0.0; 3];
+    for (r, wr) in [
+        (row.floor(), 1.0 - row.fract()),
+        (row.floor() + 1.0, row.fract()),
+    ] {
+        for (c, wc) in [
+            (col.floor(), 1.0 - col.fract()),
+            (col.floor() + 1.0, col.fract()),
+        ] {
+            let at = (r as usize).min(source.height - 1) * source.width + c as usize % source.width;
+            for (total, &value) in sum.iter_mut().zip(&source.data[at * 3..][..3]) {
+                *total += f64::from(value) * wr * wc;
+            }
+        }
+    }
+    sum
+}
+
+/// What each pixel of a small tetrahedral map should be: the mean of the source
+/// over `n` x `n` points of it.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::many_single_char_names,
+    reason = "pixel coordinates"
+)]
+fn brute_force(
+    source: &Picture,
+    orientation: Orientation,
+    (width, height): (usize, usize),
+    n: usize,
+) -> Vec<[f64; 3]> {
+    let map = TetraRect::new();
+    let e = map.extent();
+    let at = |i: usize, cells: usize| (i as f64 + 0.5) / (cells * n) as f64;
+    (0..width * height)
+        .map(|pixel| {
+            let mut sum = [0.0; 3];
+            for r in 0..n {
+                for c in 0..n {
+                    let x = e.x_min + at(pixel % width * n + c, width) * (e.x_max - e.x_min);
+                    let y = e.y_max - at(pixel / width * n + r, height) * (e.y_max - e.y_min);
+                    let v = map.inverse(x, y).expect("on the rectangle");
+                    let colour = look_up(source, orientation.rotate(v));
+                    for (total, value) in sum.iter_mut().zip(colour) {
+                        *total += value;
+                    }
+                }
+            }
+            sum.map(|total| total / (n * n) as f64)
+        })
+        .collect()
+}
+
+/// The root mean square error of the picture alone, in levels.
+#[allow(clippy::cast_precision_loss, reason = "pixel counts are small")]
+fn error(
+    source: &Picture,
+    orientation: Orientation,
+    width: usize,
+    supersample: Option<usize>,
+    reference: &[[f64; 3]],
+) -> f64 {
+    let options = RenderOptions {
+        width,
+        supersample,
+        graticule: None,
+        outline: false,
+    };
+    let image = Image::new(source.width, source.height, &source.data).unwrap();
+    let got = render(&image, &TetraRect::new(), orientation, &options).unwrap();
+    assert_eq!(got.width * got.height, reference.len());
+    let total: f64 = got
+        .data
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip(reference)
+        .flat_map(|(got, want)| (0..3).map(|k| (f64::from(got[k]) - want[k]).powi(2)))
+        .sum();
+    (total / (3 * reference.len()) as f64).sqrt()
+}
+
+/// The height of a tetrahedral map: its width over the square root of 3.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    reason = "a small picture"
+)]
+fn tall(width: usize) -> usize {
+    (width as f64 / 3.0_f64.sqrt()).round() as usize
+}
+
+/// Small maps of a real world, against brute force: at 320 wide the renderer
+/// takes more samples, and at 160 it averages the source down as well.
+#[test]
+fn a_small_map_averages_the_source_under_each_pixel() {
+    let manifest = json("fixtures/renders-worlds/manifest.json");
+    let source = open(&repo_root().join("fixtures/testworlds/vesper.jpg"));
+    let turn = orientation(&manifest["vesper"]["quaternion"]);
+    for (width, limit) in [(160, 0.56), (320, 0.39)] {
+        let reference = brute_force(&source, turn, (width, tall(width)), 16);
+        let auto = error(&source, turn, width, None, &reference);
+        let two = error(&source, turn, width, Some(2), &reference);
+        println!("{width}: {auto:.3} levels, {two:.3} with 2 x 2 samples");
+        assert!(
+            auto < limit && two > 7.0 * auto,
+            "{width}: {auto} and {two}"
+        );
+    }
+}
+
+/// The errors of small maps from the full-size source. Run it as the test above
+/// is run.
+#[test]
+#[ignore = "full size: needs refs/ and a release build"]
+fn thumbnails_of_the_full_size_map() {
+    let Some(refs) = refs_dir(&repo_root()) else {
+        return;
+    };
+    let provenance = json("refs/exoplasim-T42/basemap/provenance.json");
+    let turn = orientation(&provenance["tetrahedron"]["quaternion"]);
+    let source = open(&refs.join("basemap/basemap_equirectangular.png"));
+    for (width, n) in [(200, 48), (400, 24), (1000, 12), (4000, 4)] {
+        let reference = brute_force(&source, turn, (width, tall(width)), n);
+        let auto = error(&source, turn, width, None, &reference);
+        let two = error(&source, turn, width, Some(2), &reference);
+        let options = RenderOptions {
+            width,
+            ..RenderOptions::default()
+        };
+        let start = Instant::now();
+        draw(&source, &provenance["tetrahedron"]["quaternion"], &options);
+        println!(
+            "{width}: {auto:.3} levels ({two:.3} with 2 x 2 samples), drawn in {:.2?}",
+            start.elapsed()
+        );
+    }
 }

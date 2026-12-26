@@ -391,13 +391,15 @@ Do this before writing any Rust. It is the only thing that proves the port right
       neighbours by enough rows for the graticule's derivatives and the erosion of the
       map's edge, so the picture never depends on band size.
 - [ ] `mapalicious render world.png --orientation o.json --width 4000 -o map.png`
-- [ ] After parity passes, fix what the Python gets wrong, in both the Rust and the
+- [x] After parity passes, fix what the Python gets wrong, in both the Rust and the
       reference Python so that each still checks the other:
   - the antimeridian line is mostly missing, because the longitude gradient is
     halved before it is wrapped and then reads as a seam;
   - colours are truncated instead of rounded, which darkens the map by about 0.4 of
     a level.
-- [ ] After parity passes, add proper filtering for small outputs. The Python
+  - the 20-degrees-a-sample rule for cuts depends on image size and erases lines near
+    the poles. A cut is now a step far longer than its neighbour on the sphere.
+- [x] After parity passes, add proper filtering for small outputs. The Python
       takes only 2x2 samples per pixel, so a thumbnail of a large map will alias.
 
 NetCDF input, wherever the CLI takes an image. Files vary a lot, so the rule is:
@@ -454,7 +456,9 @@ as CDO.
 - the output matches the Python fixtures to within 2 levels per channel anywhere
   and 0.1 on average;
 - the full-size Vesper base map, with the orientation in `provenance.json`,
-  reproduces `vesper_authagraph.png` to the same tolerance (local only);
+  matches `vesper_authagraph.png` to within one level everywhere but beside the
+  antimeridian and poles, where the published lines were wrong (local only). Before
+  those fixes the port reproduced it exactly;
 - the same field saved in every supported layout draws the same map;
 - the files not made by Vesper draw correctly, and each unsupported kind gives its
   own clear message.

@@ -37,6 +37,27 @@ impl<'a> Image<'a> {
         })
     }
 
+    /// As [`new`](Self::new), for data already known to fit.
+    pub(crate) fn from_parts(width: usize, height: usize, data: &'a [u8]) -> Self {
+        debug_assert_eq!(data.len(), width * height * 3);
+        Self {
+            width,
+            height,
+            data,
+        }
+    }
+
+    /// Width and height in pixels.
+    pub(crate) fn size(&self) -> (usize, usize) {
+        (self.width, self.height)
+    }
+
+    /// The pixels of one row.
+    pub(crate) fn row(&self, row: usize) -> &'a [[u8; 3]] {
+        let start = row * self.width * 3;
+        self.data[start..start + self.width * 3].as_chunks().0
+    }
+
     /// Bilinear interpolation at a longitude and a latitude in -90..=90, in
     /// degrees. Longitude wraps; beyond the first and last rows' centres the row
     /// is held.

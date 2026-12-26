@@ -1,4 +1,4 @@
-"""Writes holes.rgb: the Python's render of a projection with areas that have no
+"""Writes holes.rgb: the Python's corrected render of a projection with areas that have no
 map, which the committed fixtures, all of full rectangles, cannot check.
 
     uv run --project tools/reference python -I crates/mapalicious/tests/data/make_holes.py
@@ -46,5 +46,5 @@ def source():
 
 
 base = R.BaseMap(source(), np.zeros((32, 64), bool))
-pictures = [R.render(Holes(), base, 60, supersample=s) for s in (1, 2, 3)]
+pictures = [R.render_fixed(Holes(), base, 60, supersample=s) for s in (1, 2, 3)]
 (HERE / "holes.rgb").write_bytes(b"".join(p.tobytes() for p in pictures))
