@@ -31,7 +31,7 @@ fn scored(mask: &str, q: Orientation) -> [f64; 3] {
     let land: Vec<bool> = image.as_raw().iter().map(|&v| v >= 128).collect();
     let mask =
         LandMask::from_bools(image.width() as usize, image.height() as usize, &land).unwrap();
-    let samples = Samples::new(&TetraRect::new());
+    let samples = Samples::dense(&TetraRect::new());
     let score = Solver::new(&mask, &samples).unwrap().score(q);
     [score.cut, score.shape_excess, score.misscaled]
 }

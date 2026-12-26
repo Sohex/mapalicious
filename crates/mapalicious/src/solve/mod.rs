@@ -133,6 +133,16 @@ impl<'a> Solver<'a> {
         each.map(quickly).collect()
     }
 
+    /// [`score`](Self::score) of each, in order, on rayon's threads with the
+    /// `rayon` feature.
+    fn score_each(&self, orientations: &[Orientation]) -> Vec<Score> {
+        #[cfg(feature = "rayon")]
+        let each = orientations.par_iter();
+        #[cfg(not(feature = "rayon"))]
+        let each = orientations.iter();
+        each.map(|&q| self.score(q)).collect()
+    }
+
     #[allow(clippy::cast_precision_loss, reason = "counts of samples")]
     fn evaluate(&self, q: Orientation, ceiling: f64, is_land: impl Fn([f64; 3]) -> bool) -> Score {
         let m = q.matrix();
@@ -172,7 +182,9 @@ impl<'a> Solver<'a> {
     }
 
     /// Runs a whole search, telling `progress` the share of it done after each
-    /// batch.
+    /// batch. The search steers by this solver's samples; `judge`, which should
+    /// be [`Samples::dense`], then chooses among what it arrived at and gives
+    /// the score and tier.
     ///
     /// # Errors
     ///
@@ -184,6 +196,7 @@ impl<'a> Solver<'a> {
     pub fn solve(
         &self,
         options: SearchOptions,
+        judge: &Samples,
         mut progress: impl FnMut(f64),
     ) -> Result<Solution, SolveError> {
         let mut search = Search::new(options)?;
@@ -193,7 +206,12 @@ impl<'a> Solver<'a> {
             search.supply(&scores);
             progress(search.progress());
         }
-        Ok(search.finish(self).expect("a search run to its end"))
+        let judge = Solver {
+            mask: self.mask,
+            samples: judge,
+            lookup: self.lookup.clone(),
+        };
+        Ok(search.finish(&judge).expect("a search run to its end"))
     }
 }
 
@@ -386,8 +404,18 @@ mod tests {
             seed: 1,
         };
         let mut said = Vec::new();
+        // Judged on other samples than those searched.
+        let judged = Samples::from_parts(
+            samples.border()[..7].to_vec(),
+            samples.interior()[..50].to_vec(),
+            samples.globe()[..50].to_vec(),
+            samples.excess()[..50].to_vec(),
+            samples.misscaled()[..50].to_vec(),
+        )
+        .unwrap();
+        let judge = Solver::new(&mask, &judged).unwrap();
         let found = solver
-            .solve(options.clone(), |p| {
+            .solve(options.clone(), &judged, |p| {
                 // At once, or a search that never ends hangs or fills the
                 // memory.
                 assert!(p > said.last().copied().unwrap_or(0.0) && p <= 1.0);
@@ -395,12 +423,13 @@ mod tests {
             })
             .unwrap();
         assert_eq!(said, [5.0 / 16.0, 10.0 / 16.0, 15.0 / 16.0, 1.0]);
-        assert_eq!(found.score, solver.score(found.orientation));
+        assert_eq!(found.score, judge.score(found.orientation));
+        assert_ne!(found.score, solver.score(found.orientation));
         let bad = SearchOptions {
             trials: 0,
             ..options
         };
-        assert_eq!(solver.solve(bad, |_| {}), Err(SolveError::Options));
+        assert_eq!(solver.solve(bad, &judged, |_| {}), Err(SolveError::Options));
     }
 
     #[test]

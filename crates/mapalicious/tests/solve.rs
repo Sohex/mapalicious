@@ -199,7 +199,7 @@ fn medians(scores: &[Score]) -> (f64, Score) {
 /// Over ten seeds on every world, the median result does as well as the
 /// Python's. Both searches steer by some 7000 sample places, different ones, so
 /// the judge is [`every_point`]: there the tier must be as good and the shape no
-/// more than 0.0005 worse. The scores on the Python's own samples, which
+/// more than 0.0005 worse, unless the tier there is better. The scores on the Python's own samples, which
 /// `seed-stats` records, are printed beside them; they are one more estimate,
 /// some 0.002 either way, and are held to that.
 #[test]
@@ -207,6 +207,7 @@ fn medians(scores: &[Score]) -> (f64, Score) {
 fn ten_seeds_do_as_well_as_the_python() {
     let map = TetraRect::new();
     let ours = Samples::new(&map);
+    let judge = Samples::dense(&map);
     let theirs = pythons_samples();
     let dense = every_point(&map);
     // The dense samples are measured as the Python's are.
@@ -223,9 +224,23 @@ fn ten_seeds_do_as_well_as_the_python() {
         let mask = world(name);
         let solver = Solver::new(&mask, &ours).unwrap();
         let standard = Solver::new(&mask, &theirs).unwrap();
+        let judged = Solver::new(&mask, &judge).unwrap();
         let truth = Solver::new(&mask, &dense).unwrap();
         let start = Instant::now();
-        let found: Vec<Solution> = (0..10).map(|seed| solve(&solver, seed)).collect();
+        let found: Vec<Solution> = (0..10).map(|seed| solve(&solver, &judge, seed)).collect();
+        // What is reported holds on points that neither the search nor the
+        // judge used.
+        for f in &found {
+            assert_eq!(f.score, judged.score(f.orientation));
+            let real = truth.score(f.orientation);
+            for (label, got, real) in [
+                ("cut", f.score.cut, real.cut),
+                ("shape", f.score.shape_excess, real.shape_excess),
+                ("mis-sized", f.score.misscaled, real.misscaled),
+            ] {
+                assert!((got - real).abs() < 0.001, "{name} {label}: {got} {real}");
+            }
+        }
         let seconds = start.elapsed().as_secs_f64() / 10.0;
 
         let path = repo_root().join(format!("fixtures/seed-stats/{name}.json"));
@@ -247,6 +262,9 @@ fn ten_seeds_do_as_well_as_the_python() {
         if median(&tiers) > pythons_tier {
             short.push(format!("{name}: tier"));
         }
+        // A stricter tier, on every point, may cost shape: the limits come
+        // first.
+        let mut stricter = false;
         for (judge, label, within) in [
             (&truth, "every point", 0.0005),
             (&standard, "the Python's samples", 0.002),
@@ -265,7 +283,9 @@ fn ten_seeds_do_as_well_as_the_python() {
                 got.misscaled,
                 want.misscaled,
             );
-            if tier > their_tier || got.shape_excess > want.shape_excess + within {
+            stricter |= label == "every point" && tier < their_tier;
+            let rougher = got.shape_excess > want.shape_excess + within;
+            if tier > their_tier || (rougher && !stricter) {
                 short.push(format!("{name}: {label}"));
             }
         }
@@ -305,7 +325,7 @@ fn bits(found: &Solution) -> ([u64; 4], [u64; 3], Tier) {
 fn refining_beats_the_pythons_best_random_trial() {
     let (mask, samples) = (mask("worlds/synthetic_land.png"), pythons_samples());
     let solver = Solver::new(&mask, &samples).unwrap();
-    let found = solver.solve(short(), |_| {}).unwrap();
+    let found = solver.solve(short(), &samples, |_| {}).unwrap();
     let best = read_f64("solver/synthetic/tetra_initial_penalised.npy").data[0];
     let Score {
         cut,
@@ -323,10 +343,11 @@ fn refining_beats_the_pythons_best_random_trial() {
 fn neither_threads_nor_batches_change_the_answer() {
     let (mask, samples) = (world("vesper"), Samples::new(&TetraRect::new()));
     let solver = Solver::new(&mask, &samples).unwrap();
-    let want = bits(&solver.solve(short(), |_| {}).unwrap());
+    let judge = Samples::dense(&TetraRect::new());
+    let want = bits(&solver.solve(short(), &judge, |_| {}).unwrap());
     for batch in [97, 1000, usize::MAX] {
         let options = SearchOptions { batch, ..short() };
-        let got = solver.solve(options, |_| {}).unwrap();
+        let got = solver.solve(options, &judge, |_| {}).unwrap();
         assert_eq!(bits(&got), want, "batches of {batch}");
     }
     #[cfg(feature = "rayon")]
@@ -335,17 +356,17 @@ fn neither_threads_nor_batches_change_the_answer() {
             .num_threads(threads)
             .build()
             .unwrap();
-        let got = pool.install(|| solver.solve(short(), |_| {}).unwrap());
+        let got = pool.install(|| solver.solve(short(), &judge, |_| {}).unwrap());
         assert_eq!(bits(&got), want, "{threads} threads");
     }
 }
 
-fn solve(solver: &Solver, seed: u64) -> Solution {
+fn solve(solver: &Solver, judge: &Samples, seed: u64) -> Solution {
     let options = SearchOptions {
         seed,
         ..SearchOptions::default()
     };
-    solver.solve(options, |_| {}).unwrap()
+    solver.solve(options, judge, |_| {}).unwrap()
 }
 
 fn tier_number(tier: Tier) -> f64 {
@@ -367,7 +388,8 @@ fn tier_of(score: Score) -> f64 {
 #[test]
 #[ignore = "sixty searches: run in release"]
 fn a_detected_mask_solves_nearly_as_well_as_the_true_one() {
-    let samples = Samples::new(&TetraRect::new());
+    let map = TetraRect::new();
+    let (samples, judge) = (Samples::new(&map), Samples::dense(&map));
     let mut short = Vec::new();
     for (name, picture) in [
         ("vesper", "vesper.jpg"),
@@ -384,7 +406,7 @@ fn a_detected_mask_solves_nearly_as_well_as_the_true_one() {
         let guess = Solver::new(&detection.mask, &samples).unwrap();
         let on_truth = |solver: &Solver| -> Vec<Score> {
             (0..10)
-                .map(|seed| exact.score(solve(solver, seed).orientation))
+                .map(|seed| exact.score(solve(solver, &judge, seed).orientation))
                 .collect()
         };
         let (want, got) = (on_truth(&exact), on_truth(&guess));

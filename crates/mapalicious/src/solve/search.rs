@@ -14,6 +14,11 @@ use crate::Orientation;
 const CUT_MAX: f64 = 0.11;
 const MISSCALED_MAX: f64 = 0.03;
 
+/// How far within the mis-sized limit the search aims. It ends where its few
+/// samples flatter it most: at the limit on them it is half a percent over on
+/// the map. The cut's limit needs none.
+const MARGIN: f64 = 0.005;
+
 /// How far the choice had to go from the usual limits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Tier {
@@ -48,9 +53,15 @@ impl Tier {
 /// What refinement descends: the shape, and dearly for going over a limit. An
 /// orientation usually has to pass through forbidden ground to reach the good.
 pub(super) fn cost(score: Score) -> f64 {
+    penalised(score, MISSCALED_MAX - MARGIN)
+}
+
+/// The shape, and dearly for more cut than allowed or more than
+/// `most_misscaled` of the land mis-sized.
+fn penalised(score: Score, most_misscaled: f64) -> f64 {
     score.shape_excess
         + 20.0 * (score.cut - CUT_MAX).max(0.0)
-        + 6.0 * (score.misscaled - MISSCALED_MAX).max(0.0)
+        + 6.0 * (score.misscaled - most_misscaled).max(0.0)
 }
 
 /// The best shape among those within the strictest limits that any are, the
@@ -322,14 +333,19 @@ impl Search {
         self.scored as f64 / all as f64
     }
 
-    /// Scores what the refinement arrived at exactly, and chooses. `None` if
-    /// the search is not over.
+    /// Scores what the refinement arrived at exactly, and chooses. `judge`
+    /// should be a solver of the same mask on [`Samples::dense`]: the choice,
+    /// the tier and the score given are its own. `None` if the search is not
+    /// over.
+    ///
+    /// [`Samples::dense`]: super::Samples::dense
     #[must_use]
-    pub fn finish(self, solver: &Solver) -> Option<Solution> {
+    pub fn finish(self, judge: &Solver) -> Option<Solution> {
         let Stage::Done(chains) = self.stage else {
             return None;
         };
-        let scores: Vec<Score> = chains.iter().map(|c| solver.score(c.best)).collect();
+        let bests: Vec<Orientation> = chains.iter().map(|c| c.best).collect();
+        let scores = judge.score_each(&bests);
         let (at, tier) = choose(&scores);
         Some(Solution {
             orientation: chains[at].best,
@@ -365,16 +381,18 @@ mod tests {
         let want = read_f64("solver/synthetic/tetra_initial_penalised.npy");
         assert_eq!(scores.len(), 32);
         for (&s, &want) in scores.iter().zip(&want.data) {
-            assert!((cost(s) - want).abs() < 1e-14, "{s:?}");
+            assert!((penalised(s, 0.03) - want).abs() < 1e-14, "{s:?}");
         }
     }
 
     #[test]
     fn going_over_a_limit_costs_in_proportion() {
-        assert_eq!(cost(score(0.11, 0.25, 0.03)), 0.25);
+        assert_eq!(cost(score(0.11, 0.25, 0.0)), 0.25);
         assert_eq!(cost(score(0.0, 0.25, 0.0)), 0.25);
         assert!((cost(score(0.21, 0.25, 0.0)) - 2.25).abs() < 1e-14);
-        assert!((cost(score(0.0, 0.25, 0.13)) - 0.85).abs() < 1e-14);
+        // The mis-sized start to cost half a percent short of their limit.
+        assert!((cost(score(0.0, 0.25, 0.025)) - 0.25).abs() < 1e-14);
+        assert!((cost(score(0.0, 0.25, 0.125)) - 0.85).abs() < 1e-14);
     }
 
     /// What the Python chose from what its refinement arrived at.

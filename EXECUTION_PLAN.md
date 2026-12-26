@@ -244,7 +244,7 @@ impl Solver<'_> {
     pub fn score(&self, q: Orientation) -> Score;
     /// `ceilings`: the cost each has to beat, so that hopeless ones stop early.
     pub fn score_batch(&self, batch: &[Orientation], ceilings: &[f64]) -> Vec<Score>;
-    pub fn solve(&self, options: SearchOptions, progress: impl FnMut(f64))
+    pub fn solve(&self, options: SearchOptions, judge: &Samples, progress: impl FnMut(f64))
         -> Result<Solution, SolveError>;
 }
 
@@ -254,7 +254,7 @@ pub struct Search { /* .. */ }
 impl Search {
     pub fn next_batch(&mut self) -> Option<&[Orientation]>;
     pub fn supply(&mut self, scores: &[Score]);
-    pub fn finish(self, solver: &Solver) -> Option<Solution>; // scored again, exactly
+    pub fn finish(self, judge: &Solver) -> Option<Solution>; // a solver on Samples::dense
 }
 ```
 
@@ -650,10 +650,14 @@ What that leaves:
       fast as a cube map copy, which put finalists up to 0.006 over the cut limit.
 - [x] Score the cut first, and stop there if it alone rules an orientation out. Nothing is
       lost by this, so scoring on fewer samples first was not tried.
-- [ ] **Judge the answer on points the search did not use.** The search tunes itself to its
-      samples and then reports its score on the same ones, as the Python does. Vesper's
-      mis-scaled land is reported as 4.4% on average and is 5.0%; results given as within
-      3% are nearer 3.3%.
+- [x] **Judge the answer on points the search did not use.** A search tunes itself to its
+      samples, so its score on them flatters it, in the Python too: results given as within
+      3% mis-scaled were nearer 3.3%. The search now aims for 2.5%, and the 32 finalists
+      are scored, chosen and reported on every cell of the distortion grid and 16,000
+      border points (`Samples::dense`), in Rust only. On fresh points over 10 seeds every
+      world but Vesper is now truly within the usual limits, and all 60 reported tiers
+      were true. This costs 0.0032 in shape on `synth-height`, which was over the limit
+      before, and under 0.0006 elsewhere.
 
 Vesper solves in 0.5 s on 16 threads and 7.6 s on one, on a busy machine; the Python took
 28 s.
@@ -667,7 +671,7 @@ Vesper solves in 0.5 s on 16 threads and 7.6 s on one, on a busy machine; the Py
   fixture samples are one random draw, on which either side can look up to 0.002 better
   by luck. On 150,000 fresh points the median shapes are within 0.0002 of each other on
   all six masks, in the same tiers. The test allows 0.0005 on every grid point and 0.002
-  on the fixture samples;
+  on the fixture samples, and lets a strictly better tier excuse a worse shape;
 - 1 thread and 32 threads give identical results.
 
 ### Phase 5: Web viewer
@@ -704,7 +708,8 @@ No WebAssembly yet.
       for speed, not size: detection took 0.5 to 0.6 s in Node at `opt-level=3` and over
       1.5 s at `"z"`, for 30 KB and 27 KB compressed.
 - [ ] The scorer in WGSL, a compute shader that takes a batch of orientations. Its sample
-      points and weights come from the Rust, and the Rust scores the finalists again.
+      points and weights come from the Rust, and the Rust judges the finalists on
+      `Samples::dense`, which takes 0.2 to 0.4 s on one native thread.
 - [ ] Progress and cancel. Animate the map to the answer.
 - [ ] Detect land when an image is loaded for solving, and show it as an overlay
       before anything else happens. To fix it: click a colour group to flip it,

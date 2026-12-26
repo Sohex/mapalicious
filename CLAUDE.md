@@ -1,6 +1,6 @@
 ## Status
 
-`EXECUTION_PLAN.md` is the source of truth for scope, design, phases and acceptance criteria. Read the relevant phase before starting work on it. Phase 0 (reference data, workspace, tooling) and Phase 1 (tetrahedral geometry) are done; Phase 2 (renderer and CLI) is done; Phase 3 (land and sea detection) is done; Phase 4 (solver) is done but for one improvement listed there.
+`EXECUTION_PLAN.md` is the source of truth for scope, design, phases and acceptance criteria. Read the relevant phase before starting work on it. Phase 0 (reference data, workspace, tooling) and Phase 1 (tetrahedral geometry) are done; Phase 2 (renderer and CLI) is done; Phase 3 (land and sea detection) is done; Phase 4 (solver) is done.
 
 Update this file as the workspace appears, particularly the Commands section.
 

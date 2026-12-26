@@ -52,9 +52,10 @@ pub(crate) fn run(args: &SolveArgs, log: &mut dyn Write) -> Result<(), Failure> 
 
     let start = Instant::now();
     let fail = |e: SolveError| Failure::Failed(format!("{}: {e}", args.input.display()));
-    let samples = Samples::new(&TetraRect::new());
+    let map = TetraRect::new();
+    let (samples, judge) = (Samples::new(&map), Samples::dense(&map));
     let solver = Solver::new(&found.mask, &samples).map_err(fail)?;
-    let found = solver.solve(options(args), |_| {}).map_err(fail)?;
+    let found = solver.solve(options(args), &judge, |_| {}).map_err(fail)?;
     let taken = start.elapsed();
 
     let file = OrientationFile {

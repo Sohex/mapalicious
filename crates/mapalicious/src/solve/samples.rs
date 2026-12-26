@@ -15,6 +15,8 @@ const STEP: f64 = 2e-5;
 /// [`GRID`]. It stands for the whole map far more evenly than the same number
 /// of places picked at random.
 const PICK: (u16, u16) = (110, 64);
+/// Border samples along each side for judging.
+const DENSE_SIDE: u16 = 4000;
 /// An area scale outside these is a gross error of size.
 const SCALES: (f64, f64) = (0.6, 1.67);
 
@@ -102,6 +104,36 @@ fn median_area(areas: &mut [f64]) -> f64 {
     f64::midpoint(areas[(n - 1) / 2], areas[n / 2])
 }
 
+/// The middle of part `index` of `count` equal parts from `from` to `to`.
+fn centred(from: f64, to: f64, index: u16, count: u16) -> f64 {
+    from + (f64::from(index) + 0.5) / f64::from(count) * (to - from)
+}
+
+/// The median area scale of the whole [`GRID`].
+fn grid_median(map: &TetraRect) -> f64 {
+    let mut areas: Vec<f64> = (0..GRID.1)
+        .flat_map(|row| (0..GRID.0).map(move |column| (column, row)))
+        .map(|(column, row)| {
+            let (x, y) = grid_point(map, column, row);
+            stretch(map, x, y).area
+        })
+        .collect();
+    median_area(&mut areas)
+}
+
+/// `side` points just inside each side of the border, corners included.
+fn border_of(map: &TetraRect, side: u16) -> Vec<[f64; 3]> {
+    let e = map.extent();
+    let along = |i| spaced(e.x_min, e.x_max, i, side);
+    let up = |i| spaced(e.y_min, e.y_max, i, side);
+    (0..side)
+        .map(|i| seen(map, along(i), e.y_min + INSET))
+        .chain((0..side).map(|i| seen(map, along(i), e.y_max - INSET)))
+        .chain((0..side).map(|i| seen(map, e.x_min + INSET, up(i))))
+        .chain((0..side).map(|i| seen(map, e.x_max - INSET, up(i))))
+        .collect()
+}
+
 /// The index along a side of `of` points that sample `index` of `count` takes:
 /// the middle of its share.
 fn middle(index: u16, count: u16, of: u16) -> u16 {
@@ -115,24 +147,8 @@ impl Samples {
     /// stands for on the globe. Takes some tens of milliseconds.
     #[must_use]
     pub fn new(map: &TetraRect) -> Self {
-        let e = map.extent();
-        let along = |i| spaced(e.x_min, e.x_max, i, SIDE);
-        let up = |i| spaced(e.y_min, e.y_max, i, SIDE);
-        let border = (0..SIDE)
-            .map(|i| seen(map, along(i), e.y_min + INSET))
-            .chain((0..SIDE).map(|i| seen(map, along(i), e.y_max - INSET)))
-            .chain((0..SIDE).map(|i| seen(map, e.x_min + INSET, up(i))))
-            .chain((0..SIDE).map(|i| seen(map, e.x_max - INSET, up(i))))
-            .collect();
-
-        let mut areas: Vec<f64> = (0..GRID.1)
-            .flat_map(|row| (0..GRID.0).map(move |column| (column, row)))
-            .map(|(column, row)| {
-                let (x, y) = grid_point(map, column, row);
-                stretch(map, x, y).area
-            })
-            .collect();
-        let median = median_area(&mut areas);
+        let border = border_of(map, SIDE);
+        let median = grid_median(map);
 
         let points = (0..PICK.1).flat_map(|row| {
             (0..PICK.0)
@@ -142,6 +158,27 @@ impl Samples {
             .map(|(column, row)| grid_point(map, column, row))
             .collect();
         Self::interior_of(map, border, &points, median)
+    }
+
+    /// Far more samples of the same map, to judge what a search arrives at. A
+    /// search ends where its own samples flatter it most, so its scores on them
+    /// read low; [`Search::finish`](super::Search::finish) takes these instead.
+    /// The interior is the middle of every cell of a 460 by 265 grid, and the
+    /// border has 4000 along each side. Takes some tens of milliseconds.
+    #[must_use]
+    pub fn dense(map: &TetraRect) -> Self {
+        let e = map.extent();
+        let points: Vec<(f64, f64)> = (0..GRID.1)
+            .flat_map(|row| (0..GRID.0).map(move |column| (column, row)))
+            .map(|(column, row)| {
+                (
+                    centred(e.x_min, e.x_max, column, GRID.0),
+                    centred(e.y_min, e.y_max, row, GRID.1),
+                )
+            })
+            .collect();
+        let border = border_of(map, DENSE_SIDE);
+        Self::interior_of(map, border, &points, grid_median(map))
     }
 
     /// The samples at these plane points, with areas against `median`.
@@ -268,14 +305,7 @@ mod tests {
     #[test]
     fn the_distortion_is_the_pythons() {
         let map = TetraRect::new();
-        let mut areas: Vec<f64> = (0..GRID.1)
-            .flat_map(|row| (0..GRID.0).map(move |column| (column, row)))
-            .map(|(column, row)| {
-                let (x, y) = grid_point(&map, column, row);
-                stretch(&map, x, y).area
-            })
-            .collect();
-        let median = median_area(&mut areas);
+        let median = grid_median(&map);
         let points = read_f64("solver/samples/interior_points.npy");
         let points: Vec<(f64, f64)> = points.data.chunks(2).map(|p| (p[0], p[1])).collect();
         // The Python's picks are grid points by number, row by row.
@@ -346,6 +376,55 @@ mod tests {
         let globe = sum / f64::from(columns) / f64::from(rows) * plane;
         let sphere = 4.0 * std::f64::consts::PI;
         assert!((globe / sphere - 1.0).abs() < 1e-4, "{globe}");
+    }
+
+    /// One sample in the middle of each cell of the grid, so each stands for
+    /// the same area of the plane, and a border ten times as fine.
+    #[test]
+    fn the_dense_samples_are_the_middle_of_every_cell() {
+        let map = TetraRect::new();
+        let e = map.extent();
+        let dense = Samples::dense(&map);
+        assert_eq!(dense.interior().len(), 460 * 265);
+        assert_eq!(dense.border().len(), 4 * 4000);
+        let at = |column: f64, row: f64| {
+            let x = e.x_min + (column + 0.5) / 460.0 * (e.x_max - e.x_min);
+            let y = e.y_min + (row + 0.5) / 265.0 * (e.y_max - e.y_min);
+            (x, y)
+        };
+        let median = grid_median(&map);
+        for (i, column, row) in [
+            (0, 0.0, 0.0),
+            (459, 459.0, 0.0),
+            (460, 0.0, 1.0),
+            (460 * 264 + 3, 3.0, 264.0),
+        ] {
+            let (x, y) = at(column, row);
+            let s = stretch(&map, x, y);
+            for (got, want) in dense.interior()[i].iter().zip(seen(&map, x, y)) {
+                assert!((got - want).abs() < 1e-13, "{i}");
+            }
+            assert!((dense.globe()[i] - median / s.area).abs() < 1e-9, "{i}");
+            assert!(
+                (dense.excess()[i] - (s.anisotropy - 1.0)).abs() < 1e-9,
+                "{i}"
+            );
+        }
+        // The border runs from corner to corner, just inside.
+        let bits = |v: [f64; 3]| v.map(f64::to_bits);
+        let corner = |x, y| bits(seen(&map, x, y));
+        assert_eq!(bits(dense.border()[0]), corner(e.x_min, e.y_min + INSET));
+        assert_eq!(bits(dense.border()[3999]), corner(e.x_max, e.y_min + INSET));
+        assert_eq!(
+            bits(dense.border()[15999]),
+            corner(e.x_max - INSET, e.y_max)
+        );
+    }
+
+    #[test]
+    fn a_cell_is_centred() {
+        let got = [0, 1].map(|i| centred(1.0, 9.0, i, 2).to_bits());
+        assert_eq!(got, [3.0_f64, 7.0].map(f64::to_bits));
     }
 
     #[test]
