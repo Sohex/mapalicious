@@ -25,7 +25,8 @@ Rust:
 ```sh
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo test --workspace                 # clippy and tests also with --all-features
+cargo test --release -p mapalicious --features rayon --test render -- --ignored   # full size, needs refs/
 cargo build --release --target wasm32-unknown-unknown -p mapalicious -p mapalicious-wasm
 ```
 

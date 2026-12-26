@@ -384,12 +384,19 @@ Do this before writing any Rust. It is the only thing that proves the port right
 
 ### Phase 2: Renderer and CLI
 
-- [ ] Bilinear sampling with longitude wrap (`BaseMap.sample`), 2x supersampling,
+- [x] Bilinear sampling with longitude wrap (`BaseMap.sample`), 2x supersampling,
       graticule and outline.
-- [ ] Render in small row bands across threads, holding only the source image,
-      the output and one band per thread. Each band needs one extra row at each
-      end for the graticule's derivatives, as in the Python.
+- [x] Render in small row bands across threads, holding only the source image,
+      the output and one band per thread. Each band overlaps its
+      neighbours by enough rows for the graticule's derivatives and the erosion of the
+      map's edge, so the picture never depends on band size.
 - [ ] `mapalicious render world.png --orientation o.json --width 4000 -o map.png`
+- [ ] After parity passes, fix what the Python gets wrong, in both the Rust and the
+      reference Python so that each still checks the other:
+  - the antimeridian line is mostly missing, because the longitude gradient is
+    halved before it is wrapped and then reads as a seam;
+  - colours are truncated instead of rounded, which darkens the map by about 0.4 of
+    a level.
 - [ ] After parity passes, add proper filtering for small outputs. The Python
       takes only 2x2 samples per pixel, so a thumbnail of a large map will alias.
 

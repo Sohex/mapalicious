@@ -7,6 +7,9 @@ gitignore = true
 # The numeric tests are slow unoptimised.
 profile = "mutants"
 
+# Without this the library's optional `rayon` code is neither built nor tested.
+all_features = true
+
 # Out of scope:
 #   - the CLI's main.rs: argument wiring and messages, no logic to gate. Its
 #     tests run the built binary.
@@ -22,4 +25,9 @@ exclude_globs = [
 # scripts/check_mutant_anchors.py checks that each still matches what it was
 # written for, and with --fix moves anchors that a line shift left behind.
 exclude_re = [
+  # `Image::sample`: `lon + 180.0` to `lon - 180.0`. The two differ by 360
+  # degrees, which is the image's whole width in columns, and the column is then
+  # taken modulo that width.
+  # guard: op=+ fn=Image<'a>::sample rows=1
+  'crates/mapalicious/src/image\.rs:53:25: replace \+ with - in ',
 ]
