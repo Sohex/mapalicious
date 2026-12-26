@@ -12,8 +12,9 @@ use rayon::prelude::*;
 
 use crate::{Extent, Image, Orientation, Projection, lonlat_from_vector};
 
-/// What shows where there is no map.
-const BACKGROUND: [f64; 3] = [13.0, 16.0, 21.0];
+/// What shows where there is no map. A caller whose source has holes can paint
+/// them with it.
+pub const BACKGROUND: [u8; 3] = [13, 16, 21];
 
 /// The longest side of an output, in pixels.
 const MAX_SIDE: usize = 1 << 16;
@@ -393,7 +394,7 @@ impl Scene<'_> {
         let at = row * width + col;
         let clear = usize::from(samples.clear[at]);
         if clear == 0 {
-            return BACKGROUND;
+            return BACKGROUND.map(f64::from);
         }
         let mut colour = self.source.sample(samples.lon[at], samples.lat[at]);
         if let Some(spacing) = self.options.graticule

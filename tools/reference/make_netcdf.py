@@ -476,9 +476,10 @@ def land(s):
 
     def several(name, tests, variables, values, chosen, quantity, land_spec, reason, candidates):
         write(s.out / name, "NETCDF3_CLASSIC", grid_dims, coords + variables)
+        units = next(v[4] for v in variables if v[0] == chosen).get("units")
         s.add(name, tests, "needs-choice", variable=chosen, quantity=quantity,
               format="NETCDF3_CLASSIC", options={"var": chosen},
-              axes=axes(lat, lon, "lat", "lon", "cf", order), units=None, step=None,
+              axes=axes(lat, lon, "lat", "lon", "cf", order), units=units, step=None,
               offset=None, tolerance=1e-6, reason=reason, candidates=candidates,
               points=points(lat, lon, values), land=land_spec)
 
@@ -581,6 +582,82 @@ def unsupported(s):
         [("note", "S1", ("length",), note, {}, {})])
     add("unsupported-scalar-only.nc", "only scalars", "nothing drawable", {},
         [("planet_radius", "f8", (), 6371.0, {"units": "km"}, {})])
+
+
+def lookup3(data):
+    """Bob Jenkins' hashlittle, which HDF5 checksums its object headers with."""
+    word = 0xFFFFFFFF
+    a = b = c = (0xDEADBEEF + len(data)) & word
+
+    def rot(x, k):
+        return (x << k | x >> (32 - k)) & word
+
+    while True:
+        x, y, z = (int.from_bytes(data[i:i + 4], "little") for i in (0, 4, 8))
+        a, b, c = (a + x) & word, (b + y) & word, (c + z) & word
+        data = data[12:]
+        if not data:
+            break
+        a = (a - c) & word ^ rot(c, 4); c = (c + b) & word
+        b = (b - a) & word ^ rot(a, 6); a = (a + c) & word
+        c = (c - b) & word ^ rot(b, 8); b = (b + a) & word
+        a = (a - c) & word ^ rot(c, 16); c = (c + b) & word
+        b = (b - a) & word ^ rot(a, 19); a = (a + c) & word
+        c = (c - b) & word ^ rot(b, 4); b = (b + a) & word
+    for first, second, third in (("c", "b", 14), ("a", "c", 11), ("b", "a", 25), ("c", "b", 16),
+                                 ("a", "c", 4), ("b", "a", 14), ("c", "b", 24)):
+        state = {"a": a, "b": b, "c": c}
+        state[first] = ((state[first] ^ state[second]) - rot(state[second], third)) & word
+        a, b, c = state["a"], state["b"], state["c"]
+    return c
+
+
+def forget_times(path):
+    """Zero the times HDF5 records in a user-defined type's header, and in no
+    other object netCDF-4 makes here, so that the file is the same whenever it
+    is written."""
+    data = bytearray(path.read_bytes())
+    at, found = data.find(b"OHDR"), 0
+    while at >= 0:
+        flags = data[at + 5]
+        if data[at + 4] == 2 and flags & 0x20:
+            size_at = at + 6 + 16 + (4 if flags & 0x10 else 0)
+            width = 1 << (flags & 3)
+            end = size_at + width + int.from_bytes(data[size_at:size_at + width], "little")
+            assert lookup3(data[at:end]) == int.from_bytes(data[end:end + 4], "little")
+            data[at + 6:at + 22] = bytes(16)
+            data[end:end + 4] = lookup3(data[at:end]).to_bytes(4, "little")
+            found += 1
+        at = data.find(b"OHDR", at + 4)
+    assert found == 1
+    path.write_bytes(data)
+
+
+def netcdf4_only(s):
+    """What only NetCDF-4 can hold, none of which can be drawn: a group, a
+    user-defined type, strings, and a grid bigger than is read, never written
+    and so of no size on disk."""
+    name, big = "nc4-odds.nc", 20_000
+    with netCDF4.Dataset(s.out / name, "w", format="NETCDF4") as ds:
+        kind = ds.createEnumType(np.uint8, "kind", {"sea": 0, "land": 1})
+        for dim, size in (("lat", 2), ("lon", 4), ("big_lat", big), ("big_lon", big)):
+            ds.createDimension(dim, size)
+        for dim, units in (("lat", "degrees_north"), ("lon", "degrees_east"),
+                           ("big_lat", "degrees_north"), ("big_lon", "degrees_east")):
+            v = ds.createVariable(dim, "f8", (dim,),
+                                  chunksizes=(100,) if dim.startswith("big") else None)
+            v.units = units
+        ds["lat"][:] = [45.0, -45.0]
+        ds["lon"][:] = [0.0, 90.0, 180.0, 270.0]
+        ds.createVariable("kinds", kind, ("lat", "lon"), fill_value=0)[:] = np.ones((2, 4), "u1")
+        ds.createVariable("names", str, ("lat",))[:] = np.array(["north", "south"], object)
+        ds.createVariable("huge", "f4", ("big_lat", "big_lon"), chunksizes=(100, 100))
+        inner = ds.createGroup("inner")
+        inner.createDimension("n", 2)
+        inner.createVariable("x", "f4", ("n",))[:] = [1.0, 2.0]
+    forget_times(s.out / name)
+    s.add(name, "a group, a user-defined type, strings, and an unwritten grid too big to read",
+          "unsupported", reason="too big", format="NETCDF4", options={})
 
 
 # --------------------------------------------------------------------------
@@ -786,7 +863,8 @@ def read_manifest():
 
 def build(out, names):
     s = Set(out)
-    for group in (layouts, numbers, finding, containers, slices, land, unsupported, invalid):
+    for group in (layouts, numbers, finding, containers, slices, land, unsupported,
+                  netcdf4_only, invalid):
         group(s)
     synthetic = list(s.files)
     for name in names:

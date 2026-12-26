@@ -12,6 +12,8 @@ mod tetra;
 pub use image::Image;
 pub use orientation::Orientation;
 pub use projection::{Extent, Projection};
-pub use render::{Map, RenderError, RenderOptions, map_size, render, render_overwriting};
+pub use render::{
+    BACKGROUND, Map, RenderError, RenderOptions, map_size, render, render_overwriting,
+};
 pub use sphere::{lonlat_from_vector, vector_from_lonlat};
 pub use tetra::TetraRect;

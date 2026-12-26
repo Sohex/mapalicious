@@ -1,6 +1,7 @@
 //! The `mapalicious` command: files in, maps out.
 
 mod args;
+mod config;
 mod error;
 mod info;
 mod kind;
@@ -11,6 +12,7 @@ pub mod output;
 pub mod picture;
 mod render;
 mod selection;
+mod style;
 
 use std::ffi::OsString;
 use std::io::Write;

@@ -6,7 +6,7 @@ use netcdf_reader::NcVariable;
 use super::decode::text;
 
 /// How far past a pole, or round a full turn, rounding may take a coordinate.
-const SLACK: f64 = 1e-3;
+pub(super) const SLACK: f64 = 1e-3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -130,7 +130,7 @@ pub(super) fn are_indices(values: &[f64]) -> bool {
 }
 
 /// The step from one longitude to the next, the short way round.
-fn turn(from: f64, to: f64) -> f64 {
+pub(super) fn turn(from: f64, to: f64) -> f64 {
     let step = (to - from).rem_euclid(360.0);
     if step > 180.0 { step - 360.0 } else { step }
 }

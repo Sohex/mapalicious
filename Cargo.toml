@@ -14,9 +14,13 @@ unsafe_code = "forbid"
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
 
-# The renderer's tests draw millions of samples: unoptimised they take several
-# times as long as the rest of the tests together. Debug assertions stay on.
+# The tests of the renderer, and of drawing NetCDF grids, draw millions of
+# samples: unoptimised they take several times as long as the rest of the tests
+# together. Debug assertions stay on.
 [profile.dev.package.mapalicious]
+opt-level = 2
+
+[profile.dev.package.mapalicious-cli]
 opt-level = 2
 
 [profile.dev.package."*"]

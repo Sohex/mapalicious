@@ -108,14 +108,7 @@ fn check_axis(name: &str, axis: &mapalicious_cli::netcdf::Axis, want: &Value) {
 
 fn check_grid(name: &str, grid: &Grid, entry: &Value) {
     assert_eq!(grid.name, text(&entry["variable"]), "{name}");
-    // The manifest gives no units for this one, though the generator writes "1"
-    // on the variable.
-    let units = if name == "land-trap.nc" {
-        Some("1".to_owned())
-    } else {
-        optional(&entry["units"])
-    };
-    assert_eq!(grid.units, units, "{name}");
+    assert_eq!(grid.units, optional(&entry["units"]), "{name}");
     check_axis(name, &grid.lat, &entry["axes"]["lat"]);
     check_axis(name, &grid.lon, &entry["axes"]["lon"]);
     let cells = grid.lat.values.len() * grid.lon.values.len();
@@ -303,7 +296,6 @@ fn every_sample_is_described_within_80_columns() {
         let drawable = entry["outcome"] != "unsupported" && name != "axes-override.nc";
         let listed = said.lines().any(|l| l == "      can be drawn");
         assert_eq!(listed, drawable, "{name}\n{said}");
-        assert_eq!(said.contains("not supported yet"), drawable, "{name}");
         let Some(order) = entry["axes"]["order"].as_array() else {
             continue;
         };
@@ -478,8 +470,7 @@ fn a_selection_is_summed_up() {
 /// NetCDF-4 things that the classic files made here cannot have.
 #[test]
 fn a_netcdf4_files_oddities_are_named() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/nc4-odds.nc");
-    let file = Dataset::open(&path).unwrap();
+    let file = open("nc4-odds.nc").unwrap();
     let said = file.describe(&Selection::default()).unwrap();
     has(
         &said,

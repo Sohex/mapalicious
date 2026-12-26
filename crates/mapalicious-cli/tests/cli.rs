@@ -4,105 +4,12 @@
 #![allow(clippy::manual_assert_eq, reason = "whole pictures")]
 
 use std::fs;
-use std::path::{Path, PathBuf};
 
 use assert_cmd::Command;
 use image::{ImageFormat, RgbImage, RgbaImage};
 
-fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-/// A directory of a test's own to run in.
-struct Dir(PathBuf);
-
-impl Dir {
-    fn new(name: &str) -> Self {
-        let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.0.join(name)
-    }
-
-    fn write(&self, name: &str, contents: impl AsRef<[u8]>) {
-        fs::write(self.path(name), contents).unwrap();
-    }
-
-    fn files(&self) -> Vec<String> {
-        let mut names: Vec<String> = fs::read_dir(&self.0)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().into_string().unwrap())
-            .collect();
-        names.sort();
-        names
-    }
-
-    /// Runs `mapalicious` here: its status and what it said on stderr. Nothing
-    /// may go to stdout.
-    #[track_caller]
-    fn run(&self, args: &[&str]) -> (i32, String) {
-        let out = Command::new(env!("CARGO_BIN_EXE_mapalicious"))
-            .current_dir(&self.0)
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(out.stdout.is_empty(), "{args:?}");
-        let said = String::from_utf8(out.stderr).unwrap();
-        (out.status.code().expect("no signal"), said)
-    }
-
-    #[track_caller]
-    fn succeed(&self, args: &[&str]) -> String {
-        let (status, said) = self.run(args);
-        assert_eq!(status, 0, "{args:?}: {said}");
-        said
-    }
-
-    /// Expects a status, a message containing each of `want`, and no new or
-    /// changed files.
-    #[track_caller]
-    fn refuse(&self, args: &[&str], status: i32, want: &[&str]) {
-        let before = self.snapshot();
-        let (got, said) = self.run(args);
-        assert_eq!(got, status, "{args:?}: {said}");
-        for part in want {
-            assert!(said.contains(part), "{args:?}: no {part:?} in {said}");
-        }
-        assert!(!said.contains("panicked"), "{said}");
-        assert_eq!(self.snapshot(), before, "{args:?}");
-    }
-
-    fn snapshot(&self) -> Vec<(String, Vec<u8>)> {
-        self.files()
-            .into_iter()
-            .map(|name| {
-                let contents = fs::read(self.path(&name)).unwrap_or_default();
-                (name, contents)
-            })
-            .collect()
-    }
-
-    fn picture(&self, name: &str) -> RgbImage {
-        image::open(self.path(name)).unwrap().into_rgb8()
-    }
-}
-
-fn open(path: &Path) -> RgbImage {
-    image::open(path).unwrap().into_rgb8()
-}
-
-fn fixture(name: &str) -> String {
-    repo()
-        .join("fixtures")
-        .join(name)
-        .to_str()
-        .unwrap()
-        .to_owned()
-}
+mod dir;
+use dir::{Dir, fixture, open, repo};
 
 /// The solver's chosen quaternion for a world.
 fn chosen(manifest: &str, world: Option<&str>) -> [f64; 4] {
@@ -355,7 +262,7 @@ fn an_unreadable_input_is_refused_and_an_old_map_kept() {
         ("folder.png", "cannot read the input image"),
         ("cut.png", "damaged"),
         ("cut.jpg", "cut short"),
-        ("text.png", "not a PNG or JPEG image"),
+        ("text.png", "not a PNG, JPEG or NetCDF file"),
         ("empty.png", "the file is empty"),
         (
             "huge.png",
@@ -382,7 +289,7 @@ fn a_big_file_of_something_else_is_not_read_whole() {
     dir.refuse(
         &["render", "/dev/zero", "-o", "map.png"],
         1,
-        &["/dev/zero", "not a PNG or JPEG"],
+        &["/dev/zero", "not a PNG, JPEG or NetCDF"],
     );
 }
 
@@ -573,7 +480,7 @@ fn help_and_version_go_to_stdout() {
     assert!(run(&["--help"]).contains("render"));
     assert!(run(&["--help"]).contains("info"));
     let help = run(&["info", "--help"]);
-    for option in ["--var", "--at", "--lat-var", "--lon-var"] {
+    for option in ["--var", "--at", "--lat-var", "--lon-var", "--input-config"] {
         assert!(help.contains(option), "{option}");
     }
     let help = run(&["render", "--help"]);
@@ -588,6 +495,12 @@ fn help_and_version_go_to_stdout() {
         "--no-graticule",
         "--no-outline",
         "blended onto white",
+        "--var",
+        "--input-config",
+        "--colormap",
+        "--range",
+        "--values",
+        "Cynthia Brewer",
     ] {
         assert!(help.contains(option), "{option}");
     }
@@ -650,16 +563,12 @@ fn info_refuses_what_it_cannot_describe() {
     }
 }
 
+#[cfg(not(feature = "netcdf"))]
 #[test]
-fn a_netcdf_file_is_told_by_its_content_and_not_yet_drawn() {
+fn a_netcdf_file_is_told_by_its_content_and_explained() {
     let dir = Dir::new("netcdf-render");
     fs::copy(fixture("netcdf/base.nc"), dir.path("world.png")).unwrap();
-    let want = if cfg!(feature = "netcdf") {
-        "drawing NetCDF files is not supported yet; `mapalicious info`"
-    } else {
-        "built without NetCDF support"
-    };
-    dir.refuse(&["render", "world.png", "-o", "map.png"], 1, &[want]);
+    dir.refuse(&small("map.png", &[]), 1, &["built without NetCDF support"]);
 }
 
 #[cfg(not(feature = "netcdf"))]

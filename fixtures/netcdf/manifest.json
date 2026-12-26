@@ -3662,7 +3662,7 @@
      "lon"
     ]
    },
-   "units": null,
+   "units": "1",
    "step": null,
    "offset": null,
    "tolerance": 1e-06,
@@ -5348,6 +5348,13 @@
      "missing": false
     }
    ]
+  },
+  "nc4-odds.nc": {
+   "tests": "a group, a user-defined type, strings, and an unwritten grid too big to read",
+   "outcome": "unsupported",
+   "reason": "too big",
+   "format": "NETCDF4",
+   "options": {}
   },
   "no-coordinates.nc": {
    "tests": "a grid with no coordinate variables: its place is unknown",

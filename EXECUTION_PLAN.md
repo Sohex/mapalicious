@@ -165,13 +165,13 @@ Dependencies, kept short on purpose:
 
 | Crate | Where | For |
 |---|---|---|
-| `rayon` | library, optional feature | native threads; off for wasm |
+| `rayon` | library, optional feature, and CLI | native threads; off for wasm |
 | `rand_xoshiro` | library | seeded random streams |
 | `image` | CLI only | PNG and JPEG |
 | `netcdf-reader` | CLI only, `netcdf` feature, on by default | NetCDF 3 and 4 |
-| `clap`, `serde`, `serde_json` | CLI only | arguments, orientation file |
+| `clap`, `serde`, `serde_json`, `toml` | CLI only | arguments, orientation file, input config |
 | `wasm-bindgen` | wasm crate only | JS bindings; no `web-sys` |
-| `proptest`, `assert_cmd` | tests only | property tests, running the CLI |
+| `proptest`, `assert_cmd`, `peak_alloc` | tests only | property tests, running the CLI, memory limits |
 
 `netcdf-reader` is pure Rust, so release binaries need no C libraries. It was tried
 on seven variables from four files in `refs/`, classic and NetCDF-4, and matched
@@ -430,31 +430,33 @@ Finding things:
 
 - [x] `mapalicious info world.nc` lists the variables with their sizes, units and
       descriptions, says which can be drawn, and suggests the options to use.
-- [ ] (on `info`; `render` to come) `--var NAME` picks the variable and `--at time=3` a slice of any extra
+- [x] `--var NAME` picks the variable and `--at time=3` a slice of any extra
       dimension. If a choice is needed and missing, list the options and stop.
 - [x] Find the axes from CF metadata, then by common names (`lat`, `latitude`, `y`
       and so on). Some of the reference files give their latitudes no units.
       `--lat-var` and `--lon-var` override both.
-- [ ] `--input-config world.toml` saves these choices, so a set of files made the same
+- [x] `--input-config world.toml` saves these choices, so a set of files made the same
       way needs setting up once.
 
 Reading correctly:
 
-- [ ] Use the real coordinates: longitudes starting anywhere, latitudes in either
+- [x] Use the real coordinates: longitudes starting anywhere, latitudes in either
       order, and uneven (Gaussian) spacing. The reference files alone include two
       starting longitudes and uneven latitudes. Treating a grid as a plain image
       shifts or bends the map.
 - [x] Accept latitude and longitude in either dimension order.
 - [x] Apply `scale_factor`, `add_offset`, `_FillValue` and `missing_value`.
-- [ ] Show missing values as background, not as zero.
-- [ ] A grid that doesn't cover the whole globe still draws, with the rest as
-      background. The solver warns about it.
+- [x] Show missing values as background, not as zero.
+- [x] A grid that doesn't cover the whole globe still draws, with the rest as
+      background and a warning. The solver should warn too (Phase 4).
 
 Drawing:
 
-- [ ] `--colormap NAME` and `--range MIN,MAX` turn numbers into colour. Blend
+- [x] `--colormap NAME` and `--range MIN,MAX` turn numbers into colour. Blend
       between cells for continuous data and never for categories, where halfway
-      between class 1 and class 3 is not class 2.
+      between class 1 and class 3 is not class 2. A variable is categories if it has
+      `flag_values`, or no units and at most 32 distinct whole numbers;
+      `--values` overrides that.
 
 Choices the samples in `fixtures/netcdf/` already assume (change them together):
 

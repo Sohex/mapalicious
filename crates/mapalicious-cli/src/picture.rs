@@ -7,11 +7,10 @@ use std::path::Path;
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
 
 use crate::Failure;
-use crate::kind::is_netcdf;
+use crate::kind::{SIGNATURE, is_netcdf};
 
 #[cfg(feature = "netcdf")]
-const NETCDF: &str = "drawing NetCDF files is not supported yet; `mapalicious info` on it says \
-                      what it holds";
+const NETCDF: &str = "a NetCDF file, not a PNG or JPEG image";
 #[cfg(not(feature = "netcdf"))]
 use crate::kind::WITHOUT as NETCDF;
 
@@ -23,9 +22,6 @@ const MAX_PIXELS: u64 = 1 << 28;
 const MAX_BYTES: u64 = 1 << 31;
 /// What shows through transparent parts.
 const PAPER: u32 = 255;
-/// The longest signature told apart.
-const SIGNATURE: u64 = 8;
-
 /// 8-bit RGB, three bytes to a pixel, row-major, north at the top.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Picture {
@@ -78,7 +74,7 @@ fn format(data: &[u8]) -> Result<ImageFormat, String> {
     match image::guess_format(data) {
         Ok(found @ (ImageFormat::Png | ImageFormat::Jpeg)) => Ok(found),
         _ if is_netcdf(data) => Err(NETCDF.to_owned()),
-        _ => Err("not a PNG or JPEG image; convert it to one of those".to_owned()),
+        _ => Err("not a PNG, JPEG or NetCDF file, or a damaged one".to_owned()),
     }
 }
 
@@ -311,8 +307,10 @@ mod tests {
     fn what_is_not_a_picture_is_refused() {
         for (data, want) in [
             (&b""[..], "empty"),
-            (b"a map of the world", "not a PNG or JPEG"),
-            (b"GIF89a\x01\x00\x01\x00", "not a PNG or JPEG"),
+            (b"a map of the world", "not a PNG, JPEG or NetCDF"),
+            (b"GIF89a\x01\x00\x01\x00", "not a PNG, JPEG or NetCDF"),
+            // What is not looked into first, such as a pipe, is told too.
+            (b"CDF\x01\x00\x00\x00\x00", "a NetCDF file"),
         ] {
             let got = decode(data).unwrap_err();
             assert!(got.contains(want), "{got}");
@@ -342,7 +340,7 @@ mod tests {
         assert!(got.contains("too big"), "{got}");
         // Not a picture, however long, and it is not read to find out.
         let got = read_up_to(std::io::repeat(0), limit).unwrap_err();
-        assert!(got.contains("not a PNG or JPEG"), "{got}");
+        assert!(got.contains("not a PNG, JPEG or NetCDF"), "{got}");
     }
 
     #[test]

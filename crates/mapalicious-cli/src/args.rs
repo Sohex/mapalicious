@@ -6,6 +6,7 @@ use clap::{Args, Parser, Subcommand};
 use mapalicious::Orientation;
 
 use crate::selection::{self, Selection};
+use crate::style::{self, Colormap, Style, Values};
 
 #[derive(Debug, Parser)]
 #[command(name = "mapalicious", version)]
@@ -34,7 +35,14 @@ pub(crate) struct InfoArgs {
     #[arg(value_name = "FILE")]
     pub(crate) input: PathBuf,
 
-    /// Show the values of this NetCDF variable
+    #[command(flatten)]
+    pub(crate) netcdf: NetcdfArgs,
+}
+
+/// Which part of a NetCDF file to take.
+#[derive(Debug, Args)]
+pub(crate) struct NetcdfArgs {
+    /// The variable of a NetCDF file to take
     #[arg(long, value_name = "NAME")]
     pub(crate) var: Option<String>,
 
@@ -50,9 +58,14 @@ pub(crate) struct InfoArgs {
     /// The NetCDF variable holding the longitudes, if it is not found
     #[arg(long, value_name = "NAME")]
     pub(crate) lon_var: Option<String>,
+
+    /// A TOML file saving these choices for a NetCDF file, with the keys var,
+    /// at, lat-var, lon-var, colormap, range and values. The command line wins
+    #[arg(long, value_name = "FILE")]
+    pub(crate) input_config: Option<PathBuf>,
 }
 
-impl InfoArgs {
+impl NetcdfArgs {
     pub(crate) fn selection(&self) -> Selection {
         Selection {
             var: self.var.clone(),
@@ -65,19 +78,29 @@ impl InfoArgs {
 
 /// Draw a map on the tetrahedral rectangle.
 ///
-/// The input is a PNG or JPEG picture of the whole globe in the equirectangular
-/// layout: twice as wide as it is tall, north at the top, longitude -180 at the
+/// The input is a grid in a NetCDF file, or a PNG or JPEG picture of the whole
+/// globe in the equirectangular layout: twice as wide as it is tall, north at the top, longitude -180 at the
 /// left edge and 180 at the right. Greyscale, palette and 16-bit pictures are
 /// read as 8-bit colour, and transparent parts are blended onto white. Colour
 /// profiles are ignored.
 ///
+/// A NetCDF grid is placed by its own latitudes and longitudes. Its values are
+/// coloured by a colour map, and where it has none, or does not reach, the map
+/// shows its background. A variable that names its classes, or holds a few whole
+/// numbers and no units, is taken for categories, and never blended.
+///
 /// The orientation says how the globe is turned under the map. Give it as a
 /// file or a quaternion; with neither, the globe is left in its rest position.
 #[derive(Debug, Args)]
-#[command(after_help = "Example:\n  \
-    mapalicious render world.png --orientation o.json --width 4000 -o map.png")]
+#[command(after_help = "Examples:\n  \
+    mapalicious render world.png --orientation o.json --width 4000 -o map.png\n  \
+    mapalicious render sst.nc --var sst --at time=0 --colormap blue-red \
+    --range=-2,30 -o sst.png\n\n\
+    Colour maps: viridis (CC0, by Smith, van der Walt and Firing); blue-red\n\
+    includes color specifications and designs developed by Cynthia Brewer\n\
+    (http://colorbrewer.org/); okabe-ito, by Okabe and Ito.")]
 pub(crate) struct RenderArgs {
-    /// The picture of the world, PNG or JPEG
+    /// The world: a NetCDF, PNG or JPEG file, told apart by content
     #[arg(value_name = "INPUT")]
     pub(crate) input: PathBuf,
 
@@ -93,15 +116,15 @@ pub(crate) struct RenderArgs {
     #[arg(long, value_name = "W,X,Y,Z", value_parser = quaternion, allow_hyphen_values = true)]
     pub(crate) quaternion: Option<Orientation>,
 
-    /// Longitude at the middle of the input, if it is not 0
+    /// Longitude at the middle of the picture, if it is not 0. A NetCDF file
+    /// gives its own longitudes
     #[arg(
         long,
         value_name = "DEG",
         value_parser = degrees,
-        default_value = "0",
         allow_negative_numbers = true
     )]
-    pub(crate) center_lon: f64,
+    pub(crate) center_lon: Option<f64>,
 
     /// Width of the map in pixels [default: 4000]
     #[arg(long, value_name = "PIXELS", allow_negative_numbers = true)]
@@ -129,6 +152,33 @@ pub(crate) struct RenderArgs {
     /// fills the whole picture, so for now there is no such line
     #[arg(long)]
     pub(crate) no_outline: bool,
+
+    #[command(flatten)]
+    pub(crate) netcdf: NetcdfArgs,
+
+    /// The colour map for a NetCDF grid [default: viridis, or okabe-ito for
+    /// categories]
+    #[arg(long, value_name = "NAME")]
+    pub(crate) colormap: Option<Colormap>,
+
+    /// The values at the two ends of the colour map [default: those of the
+    /// data]. Beyond them are the end colours
+    #[arg(long, value_name = "MIN,MAX", value_parser = style::range, allow_hyphen_values = true)]
+    pub(crate) range: Option<[f64; 2]>,
+
+    /// What the numbers of a NetCDF grid are, if it is mistaken
+    #[arg(long, value_name = "KIND")]
+    pub(crate) values: Option<Values>,
+}
+
+impl RenderArgs {
+    pub(crate) fn style(&self) -> Style {
+        Style {
+            colormap: self.colormap,
+            range: self.range,
+            values: self.values,
+        }
+    }
 }
 
 fn degrees(text: &str) -> Result<f64, String> {

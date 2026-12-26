@@ -5,11 +5,16 @@
 
 mod axes;
 mod choose;
+mod colour;
 mod decode;
+mod draw;
 mod file;
+mod paint;
+mod raster;
 mod report;
 mod survey;
 
 pub use axes::{Axis, FoundBy, Spacing, spacing};
 pub use choose::Grid;
+pub(crate) use draw::picture;
 pub use file::Dataset;

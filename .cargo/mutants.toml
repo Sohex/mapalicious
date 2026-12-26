@@ -34,4 +34,8 @@ exclude_re = [
   # of different dimensions, so never equal.
   # guard: op=< fn=Dataset::grid rows=1
   'crates/mapalicious-cli/src/netcdf/choose\.rs:200:41: replace < with <= in ',
+  # NetCDF's `picture`: `- 180.0` to `+ 180.0` in the columns' longitudes. The
+  # two differ by a whole turn, and `columns` takes every longitude modulo one.
+  # guard: op=- fn=picture rows=1
+  'crates/mapalicious-cli/src/netcdf/raster\.rs:184:83: replace - with \+ in ',
 ]

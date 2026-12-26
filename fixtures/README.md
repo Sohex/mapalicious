@@ -317,6 +317,10 @@ cell-centred unless the file says otherwise). With latitude `a` and longitude
 - files with missing data have none within 25 degrees of 20N 60W
 - extra dimensions add `1000 time + 100 level` (indices from 0)
 
+`nc4-odds.nc` holds no world: it has what only NetCDF-4 can (a group, a
+user-defined type, strings) and a 20000 x 20000 grid that is never written, so
+that a reader is seen to refuse it without reading it.
+
 Per file, the manifest gives:
 
 - `outcome`, with no options: `draws`; `needs-choice` (draws once `options` are

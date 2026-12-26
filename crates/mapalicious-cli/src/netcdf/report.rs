@@ -59,7 +59,7 @@ impl Page {
 }
 
 /// A number to at most four decimal places.
-fn short(value: f64) -> String {
+pub(super) fn short(value: f64) -> String {
     let text = format!("{value:.4}");
     let text = text.trim_end_matches('0').trim_end_matches('.');
     if text == "-0" { "0" } else { text }.to_owned()
@@ -284,9 +284,36 @@ impl Dataset {
             }
             Choice::Read(..) => {}
         }
-        page.blank();
-        page.line(0, "Drawing NetCDF files is not supported yet.");
         Ok(page.0)
+    }
+
+    /// The options `render` needs beyond `selection` to draw from this file: a
+    /// variable and an index for each dimension it leaves open, taking the first
+    /// of each. `None` if nothing can be drawn as things are.
+    pub(crate) fn suggest(
+        &self,
+        selection: &Selection,
+    ) -> Result<Option<Vec<(&'static str, String)>>, Failure> {
+        let survey = self.survey(selection)?;
+        let grid = survey.grids().map(|(i, _)| i).find(|&i| {
+            selection
+                .var
+                .as_ref()
+                .is_none_or(|name| &survey.variables[i].name == name)
+        });
+        let Some(grid) = grid else {
+            return Ok(None);
+        };
+        let mut options = Vec::new();
+        if selection.var.is_none() && survey.grids().count() > 1 {
+            options.push(("--var", survey.variables[grid].name.clone()));
+        }
+        for (name, size) in extras(&survey, grid) {
+            if size > 1 && !selection.at.iter().any(|(n, _)| n == name) {
+                options.push(("--at", format!("{name}=0")));
+            }
+        }
+        Ok(Some(options))
     }
 }
 

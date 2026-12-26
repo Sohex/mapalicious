@@ -279,7 +279,10 @@ def test_unsupported_files_are_what_they_say(name):
     assert FILES[name]["reason"]
     with netCDF4.Dataset(DIR / name) as ds:
         v = ds.variables
-        if "curvilinear" in name:
+        if "odds" in name:
+            assert list(ds.groups) == ["inner"] and list(ds.enumtypes) == ["kind"]
+            assert v["names"].dtype is str and v["huge"].size > 1 << 28
+        elif "curvilinear" in name:
             assert v["lat"].ndim == v["lon"].ndim == 2
         elif "rotated" in name:
             assert v["rotated_pole"].grid_mapping_name == "rotated_latitude_longitude"

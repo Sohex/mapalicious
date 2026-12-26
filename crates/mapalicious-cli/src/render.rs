@@ -1,6 +1,7 @@
 //! `mapalicious render`.
 
 use std::io::Write;
+use std::path::Path;
 use std::time::Instant;
 
 use mapalicious::{
@@ -8,9 +9,12 @@ use mapalicious::{
 };
 
 use crate::args::RenderArgs;
+use crate::config::InputConfig;
 use crate::orientation_file::OrientationFile;
 use crate::output::{Format, Target};
-use crate::{Failure, picture};
+use crate::picture::Picture;
+use crate::style::Style;
+use crate::{Failure, Selection, kind, picture};
 
 pub(crate) fn run(args: &RenderArgs, log: &mut dyn Write) -> Result<(), Failure> {
     // Everything that can be wrong is checked before the slow parts.
@@ -23,10 +27,17 @@ pub(crate) fn run(args: &RenderArgs, log: &mut dyn Write) -> Result<(), Failure>
         (Some(path), _) => Some(OrientationFile::read(path)?.orientation),
         (None, orientation) => orientation,
     };
+    let (selection, style) = choices(args)?;
+    let netcdf = kind::is_netcdf_file(&args.input);
+    check_kind(args, netcdf)?;
     let target = Target::new(&args.output, &args.input)?;
 
     let start = Instant::now();
-    let mut picture = picture::read(&args.input)?;
+    let (mut picture, notes) = if netcdf {
+        grid(&args.input, &selection, &style, options.width)?
+    } else {
+        (picture::read(&args.input)?, Vec::new())
+    };
     let name = args.input.display();
     // Said only once nothing is left that could stop the drawing.
     let orientation = orientation.unwrap_or_else(|| {
@@ -42,6 +53,9 @@ pub(crate) fn run(args: &RenderArgs, log: &mut dyn Write) -> Result<(), Failure>
             &format!("{name}: transparent parts are blended onto white"),
         );
     }
+    for said in notes {
+        note(log, &said);
+    }
     let (width, height) = (picture.width, picture.height);
     if width != 2 * height {
         note(
@@ -53,7 +67,7 @@ pub(crate) fn run(args: &RenderArgs, log: &mut dyn Write) -> Result<(), Failure>
             ),
         );
     }
-    picture.recentre(args.center_lon);
+    picture.recentre(args.center_lon.unwrap_or(0.0));
     let read = start.elapsed();
 
     let start = Instant::now();
@@ -89,6 +103,63 @@ pub(crate) fn run(args: &RenderArgs, log: &mut dyn Write) -> Result<(), Failure>
     Ok(())
 }
 
+/// What was chosen of a NetCDF file: on the command line, and failing that in
+/// the input config.
+fn choices(args: &RenderArgs) -> Result<(Selection, Style), Failure> {
+    let (selection, style) = (args.netcdf.selection(), args.style());
+    Ok(match &args.netcdf.input_config {
+        Some(path) => InputConfig::read(path)?.under(selection, style),
+        None => (selection, style),
+    })
+}
+
+/// Refuses options that are for the other kind of input.
+fn check_kind(args: &RenderArgs, netcdf: bool) -> Result<(), Failure> {
+    let name = args.input.display();
+    if netcdf {
+        if args.center_lon.is_some() {
+            return Err(Failure::Usage(format!(
+                "{name}: --center-lon is for pictures; a NetCDF file gives its own longitudes"
+            )));
+        }
+    } else if args.netcdf.selection() != Selection::default()
+        || args.netcdf.input_config.is_some()
+        || args.style() != Style::default()
+    {
+        // A file that cannot be read says so itself.
+        if args.input.exists() {
+            return Err(Failure::Usage(format!(
+                "{name}: --var, --at, --lat-var, --lon-var, --colormap, --range, --values and \
+                 --input-config are for NetCDF files"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The picture of a NetCDF file's grid, for a map `width` pixels wide, and
+/// what to say of it.
+fn grid(
+    path: &Path,
+    selection: &Selection,
+    style: &Style,
+    width: usize,
+) -> Result<(Picture, Vec<String>), Failure> {
+    let name = path.display();
+    #[cfg(feature = "netcdf")]
+    {
+        crate::netcdf::picture(path, selection, style, width).map_err(|failure| match failure {
+            Failure::Failed(why) => Failure::Failed(format!("{name}: {why}")),
+            Failure::Usage(why) => Failure::Usage(format!("{name}: {why}")),
+        })
+    }
+    #[cfg(not(feature = "netcdf"))]
+    {
+        let _ = (selection, style, width);
+        Err(Failure::Failed(format!("{name}: {}", kind::WITHOUT)))
+    }
+}
+
 fn options(args: &RenderArgs) -> RenderOptions {
     let defaults = RenderOptions::default();
     RenderOptions {
@@ -104,7 +175,9 @@ fn options(args: &RenderArgs) -> RenderOptions {
 }
 
 fn note(log: &mut dyn Write, message: &str) {
-    // The map matters more than telling anyone about it.
+    // Names from a file must not steer the terminal. The map matters more than
+    // telling anyone about it.
+    let message = message.replace(char::is_control, "?");
     let _ = writeln!(log, "mapalicious: {message}");
 }
 
