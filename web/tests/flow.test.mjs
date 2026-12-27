@@ -317,10 +317,12 @@ gpuTest('solving, cancelling, and saving the orientation and the picture', async
     '-o', join(files, 'native.json')], { encoding: 'utf8' });
   assert.equal(native.status, 0, native.stderr);
   const cli = JSON.parse(await readFile(join(files, 'native.json'), 'utf8'));
-  t.diagnostic(`shape ${solved.score.shape_excess.toFixed(5)}, the command line's `
-    + `${cli.score.shape_excess.toFixed(5)}`);
+  // Shape and cut together, as the search weighs them (search.rs).
+  const [ours, theirs] = [solved, cli].map(o => o.score.shape_excess + 0.1 * o.score.cut);
+  t.diagnostic(`shape ${solved.score.shape_excess.toFixed(5)} cut ${solved.score.cut.toFixed(4)}, `
+    + `the command line's ${cli.score.shape_excess.toFixed(5)} and ${cli.score.cut.toFixed(4)}`);
   // A JPEG is not decoded alike by the two.
-  assert.ok(solved.score.shape_excess < cli.score.shape_excess + 0.002, verdict);
+  assert.ok(ours < theirs + 0.002, verdict);
 
   // The picture saved is the command line's, and what is on screen.
   await click('save-picture');

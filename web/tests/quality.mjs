@@ -1,7 +1,9 @@
 // Is the browser's solver as good as the command line's? Ten seeds on each test
-// world with its true mask, in both: the median of the browser's answers must be
-// in as good a tier, with a shape no more than 0.0005 worse, both scored on
-// Samples::dense. Sixty solves of each, so not part of the tests. Needs a
+// world with its true mask, in both: no seed of the browser's may be in a worse
+// tier than the worst of the native, and with shape and cut taken together, as
+// the search weighs them, the median of its answers must be no more than 0.0005
+// worse, both scored on Samples::dense. Either alone may differ, where two
+// answers are nearly as good. Sixty solves of each, so not part of the tests. Needs a
 // graphics chip to be quick; settings as harness.mjs has them.
 //
 //   node web/tests/quality.mjs [WORLD...]
@@ -18,12 +20,20 @@ const WORLDS = ['vesper', 'earth-blue-marble', 'synth-height', 'synth-labelled',
 const SEEDS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 // Tier::limits, the strictest first.
 const TIERS = [[0.11, 0.03], [0.143, 0.06], [1, 1]];
+// search.rs's CUT_WEIGHT.
+const together = s => s.shape_excess + 0.1 * s.cut;
 
 const tier = s => 1 + TIERS.findIndex(([cut, wrong]) => s.cut <= cut && s.misscaled <= wrong);
 const median = values => {
   const sorted = [...values].sort((a, b) => a - b);
   return (sorted[(sorted.length - 1) >> 1] + sorted[sorted.length >> 1]) / 2;
 };
+// The worst of each, which need not be of one seed.
+const worstOf = scores => ({
+  tier: Math.max(...scores.map(tier)),
+  ...Object.fromEntries(['cut', 'shape_excess', 'misscaled']
+    .map(name => [name, Math.max(...scores.map(s => s[name]))])),
+});
 const medians = scores => ({
   tier: median(scores.map(tier)),
   ...Object.fromEntries(['cut', 'shape_excess', 'misscaled']
@@ -62,12 +72,13 @@ try {
       { mask: `/scratch/${world}.png`, seeds: [seed] }));
     times.push(...here.map(s => s.times));
     const [ours, theirs] = [medians(here), medians(native)];
-    const short = ours.tier > theirs.tier
-      || (ours.tier === theirs.tier && ours.shape_excess > theirs.shape_excess + 0.0005);
+    const worst = Math.max(...here.map(tier)) - Math.max(...native.map(tier));
+    const [merit, against] = [here, native].map(scores => median(scores.map(together)));
+    const short = worst > 0 || (ours.tier === theirs.tier && merit > against + 0.0005);
     behind += short;
     console.log(`${world}${short ? '  BEHIND' : ''}\n  browser ${shown(ours)}\n  native  ${shown(theirs)}`
-      + `\n  worst seed: browser ${Math.max(...here.map(s => s.shape_excess)).toFixed(5)}, native `
-      + `${Math.max(...native.map(s => s.shape_excess)).toFixed(5)}`);
+      + `\n  shape and cut: browser ${merit.toFixed(5)}, native ${against.toFixed(5)}`
+      + `\n  worst seed: browser ${shown(worstOf(here))}\n              native  ${shown(worstOf(native))}`);
   }
   const of = name => Math.round(median(times.map(t => t[name])));
   console.log(`median of ${times.length} solves: ${of('all')} ms, of which starting ${of('start')}, `

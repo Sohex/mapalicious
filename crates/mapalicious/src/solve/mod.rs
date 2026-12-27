@@ -307,8 +307,8 @@ mod tests {
         let solver = Solver::new(&mask, &samples).unwrap();
         let q = Orientation::IDENTITY;
         let full = solver.score(q);
-        // The cost of the cut alone: 20 (2/3 - 0.11).
-        let least = 20.0 * (2.0 / 3.0 - 0.11);
+        // The cost of the cut alone: 0.1 (2/3) + 20 (2/3 - 0.11).
+        let least = 0.1 * (2.0 / 3.0) + 20.0 * (2.0 / 3.0 - 0.11);
         let cut_only = Score {
             cut: full.cut,
             shape_excess: 0.0,

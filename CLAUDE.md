@@ -1,6 +1,6 @@
 ## Status
 
-`EXECUTION_PLAN.md` is the source of truth for scope, design, phases and acceptance criteria. Read the relevant phase before starting work on it. Phase 0 (reference data, workspace, tooling) and Phase 1 (tetrahedral geometry) are done; Phase 2 (renderer and CLI) is done; Phase 3 (land and sea detection) is done; Phase 4 (solver) is done; Phase 5 (web viewer) and Phase 6 (land detection and solving in the browser) are done but for the first download's size and trying other browsers; Phase 6b (Goldberg and Gott's six measures) is done.
+`EXECUTION_PLAN.md` is the source of truth for scope, design, phases and acceptance criteria. Read the relevant phase before starting work on it. Phase 0 (reference data, workspace, tooling) and Phase 1 (tetrahedral geometry) are done; Phase 2 (renderer and CLI) is done; Phase 3 (land and sea detection) is done; Phase 4 (solver) is done; Phase 5 (web viewer) and Phase 6 (land detection and solving in the browser) are done but for the first download's size and trying other browsers; Phase 6b (Goldberg and Gott's six measures) and Phase 6c (fewer cuts) are done.
 
 Update this file as the workspace appears, particularly the Commands section.
 
@@ -79,7 +79,7 @@ Ideas that span these parts:
 - **The inverse is implemented twice**, in Rust (`f64`) and WGSL (`f32`), and so is the score of one orientation. Nothing else should be: the search, limits, sample points and tables all come from Rust. A change to one needs the same change in the other; a parity test guards this.
 - **The viewer must work without WebAssembly.** WebGPU draws and solves, with no WebGL2 fallback; wasm is loaded only to detect land or solve, where it runs the search. Nothing uses `SharedArrayBuffer`, so the page needs no special headers.
 - **The solver is deterministic per target.** Each refinement chain's random stream comes from `(seed, chain index)`, so thread count must not affect results. Compare the CPU with a GPU by score, not exact quaternion.
-- **Match the Python's geometry closely, but only its solver quality**, not its random numbers.
+- **Match the Python's geometry closely, but only its solver quality**, not its random numbers. The solver gives up a little shape for fewer cuts (`CUT_WEIGHT`), which the Python does not, so compare them on tier and on `shape + 0.1 x cut`.
 - **The Python is a starting point, not a standard.** Reach parity first, so that differences are understood, then improve on it where we can. Make each improvement a separate, deliberate change with a measurement showing it is better, and say which fixtures it no longer matches and what checks it instead. Don't copy a known flaw just to match.
 - **Never guess silently.** Land detection reports a confidence and an overlay, and `solve` stops when confidence is low. NetCDF handling follows the file's metadata, allows overrides, and explains unsupported layouts instead of drawing them wrongly.
 

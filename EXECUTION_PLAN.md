@@ -804,14 +804,28 @@ most 1% worse, and no more mis-scaled than the limit allows, found:
 | synth-political | 0.099 | 0.072 | 0.2619 | 0.2621 |
 | Vesper, synth-height, synth-parchment | 0.09 to 0.12 | no better found | | |
 
-- [ ] Trade a little shape for fewer cuts, in the shared Rust search. The shader already
-      returns all three scores, so it should not need to change.
-- [ ] Choose how much shape to give up from measurements over all the worlds and seeds, and
-      say what it costs. A person sees a cut continent before a 1% change in shape.
-- [ ] Say which checks against the Python no longer hold, and what replaces them.
+- [x] Trade a little shape for fewer cuts, in the shared Rust search: both the search and the
+      final choice go by `shape + 0.1 x cut`, within the same limit tiers. Changing only the
+      final choice was not enough, since the finalists often held none with few cuts. The
+      shader did not change.
+- [x] Weight chosen over ten seeds on each world. At 0.07 synth-political keeps most of its
+      cuts (0.084); at 0.12 it pays 2.9% of shape.
+- [x] The cost and choice are still the Python's but for the cut. Over ten seeds, shape may
+      be up to 1.5% worse than the Python's, the cut and the tier no worse, and shape and
+      cut together no worse.
 
-**Done when** the worlds above with fewer cuts to be had get most of them, no world gets a
-worse limit tier, and the browser still agrees with the native solver.
+Medians over ten seeds; no seed is in a worse tier:
+
+| World | Cut | Shape | Mis-scaled |
+|---|---|---|---|
+| Earth | 0.079 -> 0.009 | 0.2675 -> 0.2689 | 0.001 -> 0.024 |
+| synth-labelled | 0.104 -> 0.039 | 0.2799 -> 0.2807 | 0.029 -> 0.028 |
+| synth-political | 0.094 -> 0.044 | 0.2618 -> 0.2655 | 0.027 -> 0.020 |
+| synth-parchment | 0.109 -> 0.093 | 0.2311 -> 0.2318 | 0.027 -> 0.026 |
+| Vesper, synth-height | same | same | same |
+
+On Earth, North America is no longer torn in two, at the price of a visibly stretched South
+America: that is where the mis-scaled land comes from. It is still within the 3% limit.
 
 ### Phase 7: The other six projections
 

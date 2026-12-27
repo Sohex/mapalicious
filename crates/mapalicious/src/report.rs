@@ -113,7 +113,7 @@ pub fn verdict(found: &Solution) -> Vec<String> {
         ),
         Tier::Any => format!(
             "nothing was found within the usual limits, at most {usual}, nor within loosened \
-             ones, so this is the best shape whatever the cut and the sizes"
+             ones, so this is the best found whatever the limits"
         ),
     };
     vec![
@@ -207,6 +207,6 @@ mod tests {
             assert!(usual.contains(part), "{part}: {usual}");
         }
         assert!(said(Tier::Wider).contains("loosened to 14.3% and 6%"));
-        assert!(said(Tier::Any).contains("whatever the cut and the sizes"));
+        assert!(said(Tier::Any).contains("best found whatever the limits"));
     }
 }

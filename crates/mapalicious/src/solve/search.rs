@@ -19,6 +19,13 @@ const MISSCALED_MAX: f64 = 0.03;
 /// the map. The cut's limit needs none.
 const MARGIN: f64 = 0.005;
 
+/// What the share of the cut on land counts for beside the shape, within the
+/// limits as well as beyond them: a person sees a continent torn in two long
+/// before shapes a little worse. A point of the border taken off land is worth
+/// 0.001 of shape, some 0.4% of it. On the test worlds this buys large drops in
+/// the cut for at most 1.4% of shape; from about 0.11 it pays up to 3%.
+const CUT_WEIGHT: f64 = 0.1;
+
 /// How far the choice had to go from the usual limits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Tier {
@@ -26,7 +33,7 @@ pub enum Tier {
     Usual,
     /// Nothing was within those, so they were widened.
     Wider,
-    /// Nothing was within those either: the best shape whatever the limits.
+    /// Nothing was within those either: the best whatever the limits.
     Any,
 }
 
@@ -50,10 +57,17 @@ impl Tier {
     }
 }
 
-/// What refinement descends: the shape, and dearly for going over a limit. An
-/// orientation usually has to pass through forbidden ground to reach the good.
+/// What the cut adds to the shape: see [`CUT_WEIGHT`].
+fn torn(score: Score) -> f64 {
+    CUT_WEIGHT * score.cut
+}
+
+/// What refinement descends: the shape and the cut, and dearly for going over a
+/// limit. An orientation usually has to pass through forbidden ground to reach
+/// the good. A score of the cut alone, the rest zero, costs no more than the
+/// whole score, which lets a scorer stop early.
 pub(super) fn cost(score: Score) -> f64 {
-    penalised(score, MISSCALED_MAX - MARGIN)
+    torn(score) + penalised(score, MISSCALED_MAX - MARGIN)
 }
 
 /// The shape, and dearly for more cut than allowed or more than
@@ -64,12 +78,14 @@ fn penalised(score: Score, most_misscaled: f64) -> f64 {
         + 6.0 * (score.misscaled - most_misscaled).max(0.0)
 }
 
-/// The best shape among those within the strictest limits that any are, the
-/// first of equals. Returns its place in `scores`, which must not be empty.
+/// The least of shape and cut together among those within the strictest limits
+/// that any are, the first of equals. Returns its place in `scores`, which must
+/// not be empty.
 fn choose(scores: &[Score]) -> (usize, Tier) {
     for tier in Tier::ALL {
         let within = scores.iter().enumerate().filter(|(_, s)| tier.holds(**s));
-        let best = within.min_by(|a, b| a.1.shape_excess.total_cmp(&b.1.shape_excess));
+        let merit = |s: &Score| s.shape_excess + torn(*s);
+        let best = within.min_by(|a, b| merit(a.1).total_cmp(&merit(b.1)));
         if let Some((at, _)) = best {
             return (at, tier);
         }
@@ -358,6 +374,8 @@ impl Search {
 #[cfg(test)]
 #[allow(clippy::float_cmp, reason = "these results are exact")]
 mod tests {
+    use proptest::{prop_assert, proptest};
+
     use super::*;
     use crate::tetra::mesh_support::{read_f64, repo_root};
 
@@ -386,27 +404,58 @@ mod tests {
     }
 
     #[test]
-    fn going_over_a_limit_costs_in_proportion() {
-        assert_eq!(cost(score(0.11, 0.25, 0.0)), 0.25);
+    fn the_cut_always_costs_and_going_over_a_limit_costs_more() {
         assert_eq!(cost(score(0.0, 0.25, 0.0)), 0.25);
-        assert!((cost(score(0.21, 0.25, 0.0)) - 2.25).abs() < 1e-14);
+        // A tenth of the cut, within the limit.
+        assert!((cost(score(0.05, 0.25, 0.0)) - 0.255).abs() < 1e-14);
+        assert!((cost(score(0.11, 0.25, 0.0)) - 0.261).abs() < 1e-14);
+        // And 20 for each of what is over it.
+        assert!((cost(score(0.21, 0.25, 0.0)) - 2.271).abs() < 1e-14);
         // The mis-sized start to cost half a percent short of their limit.
         assert!((cost(score(0.0, 0.25, 0.025)) - 0.25).abs() < 1e-14);
         assert!((cost(score(0.0, 0.25, 0.125)) - 0.85).abs() < 1e-14);
     }
 
-    /// What the Python chose from what its refinement arrived at.
+    proptest! {
+        /// What a scorer may stop at, the cost of the cut alone, is never more
+        /// than the cost of the whole score.
+        #[test]
+        fn the_cut_alone_never_costs_more_than_the_whole(
+            cut in 0.0..=1.0_f64,
+            shape in 0.0..10.0_f64,
+            misscaled in 0.0..=1.0_f64,
+        ) {
+            prop_assert!(cost(score(cut, 0.0, 0.0)) <= cost(score(cut, shape, misscaled)));
+        }
+    }
+
     #[test]
-    fn the_choice_is_the_pythons() {
+    fn a_little_shape_is_given_for_fewer_cuts() {
+        let chosen = |shape| choose(&[score(0.10, 0.300, 0.0), score(0.05, shape, 0.0)]).0;
+        // Half the cut less is worth up to 0.005 of shape.
+        assert_eq!(chosen(0.3049), 1);
+        assert_eq!(chosen(0.3051), 0);
+        // The limits still come first.
+        let all = [score(0.12, 0.2, 0.0), score(0.11, 0.3, 0.0)];
+        assert_eq!(choose(&all), (1, Tier::Usual));
+    }
+
+    /// The Python takes the best shape within its limits, here its row 3, with
+    /// a cut of 0.0894 and a shape of 0.23506. The cut counted at a tenth, row
+    /// 25 is better: 0.0875 and 0.23524, together 0.243986 against 0.244001, as
+    /// `NumPy` finds from the same file. The limits are the Python's.
+    #[test]
+    fn the_choice_is_the_pythons_but_for_the_cut() {
         let refined = metrics("solver/synthetic/tetra_refined_metrics.npy");
         let quats = read_f64("solver/synthetic/tetra_refined_quaternions.npy");
         let text = std::fs::read_to_string(repo_root().join("fixtures/solver/manifest.json"));
         let manifest: serde_json::Value = serde_json::from_str(&text.unwrap()).unwrap();
         let chosen = &manifest["synthetic"]["tetra-rect"];
         let (at, tier) = choose(&refined);
-        for (got, want) in quats.data[4 * at..][..4].iter().zip(0..) {
+        for (got, want) in quats.data[4 * 3..][..4].iter().zip(0..) {
             assert_eq!(*got, chosen["quaternion"][want].as_f64().unwrap());
         }
+        assert_eq!(at, 25);
         let limits = &chosen["limits_used"];
         assert_eq!(tier.limits().0, limits["cut_max"].as_f64().unwrap());
         assert_eq!(tier.limits().1, limits["gross_max"].as_f64().unwrap());
