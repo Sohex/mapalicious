@@ -20,6 +20,8 @@ const STYLE = `
     display: block; background: none; border: 0; padding: 0; margin: 0 0 8px;
   }
   #panel ul { padding-left: 18px; }
+  #panel fieldset { border: 0; padding: 0; margin: 0; }
+  #panel legend { padding: 0; margin: 0 0 4px; }
   #panel .warning { border-left: 3px solid #e8a33d; padding-left: 8px; }
   #panel .row { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
   #panel button.primary { background: #2f6fb5; border-color: #2f6fb5; color: #fff; }

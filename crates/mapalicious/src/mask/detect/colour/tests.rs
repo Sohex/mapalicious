@@ -63,8 +63,57 @@ fn a_colour_says_sea_land_or_nothing() {
         (Lab([0.9, 0.0, -PALE_CHROMA]), SEA),
         (Lab([0.5, 0.0, CHROMA]), LAND),
     ] {
-        assert_eq!(lab.class(), want, "{lab:?}");
+        assert_eq!(lab.class(false), want, "{lab:?}");
     }
+}
+
+/// A colour of a lightness, green to red and blue to yellow.
+fn lab(lightness: f64, a: f64, b: f64) -> Lab {
+    Lab([lightness, a, b])
+}
+
+#[test]
+fn beside_a_teal_sea_teal_is_sea_and_muted_greens_do_not_say() {
+    // What each says without a teal sea, and with one.
+    for (colour, without, with) in [
+        (lch(0.6, 0.1, 180.0), LAND, SEA),
+        (lch(0.6, 0.1, 171.0), LAND, SEA),
+        (lch(0.6, 0.1, 169.0), LAND, LAND),
+        // Barely teal enough, and not quite.
+        (lab(0.6, -0.061, 0.0), LAND, SEA),
+        (lab(0.6, -0.06, 0.0), LAND, LAND),
+        // Muted, from green to teal.
+        (lch(0.6, 0.059, 180.0), LAND, UNSURE),
+        (lch(0.6, 0.059, 131.0), LAND, UNSURE),
+        (lch(0.6, 0.059, 129.0), LAND, LAND),
+        (lch(0.6, 0.03, 214.0), LAND, UNSURE),
+        (lch(0.6, 0.03, 216.0), LAND, LAND),
+        (lch(0.6, 0.061, 150.0), LAND, LAND),
+        (Lab([0.6, -MUTED_CHROMA, 0.0]), LAND, LAND),
+        // Blue is sea, and grey nothing, either way.
+        (lch(0.6, 0.1, 250.0), SEA, SEA),
+        (lch(0.6, 0.019, 180.0), UNSURE, UNSURE),
+    ] {
+        assert_eq!(colour.class(false), without, "{colour:?}");
+        assert_eq!(colour.class(true), with, "{colour:?}");
+    }
+}
+
+#[test]
+fn teal_is_a_sea_only_where_there_is_much_of_it_that_is_not_blue() {
+    // A shallow teal, not blue, and a deep one that is.
+    let (teal, deep, grey) = ([58, 189, 184], [1, 114, 124], [90, 90, 90]);
+    let classes = |teals: usize, deeps: usize| {
+        let mut rgb = vec![teal; teals];
+        rgb.resize(teals + deeps, deep);
+        rgb.resize(100, grey);
+        let colours = Colours::new(&Grid::new(100, 1), &rgb);
+        colours.classes(None)[0]
+    };
+    assert_eq!(classes(6, 0), SEA);
+    assert_eq!(classes(5, 0), LAND);
+    assert_eq!(classes(5, 90), LAND);
+    assert_eq!(classes(6, 90), SEA);
 }
 
 #[test]
@@ -106,6 +155,7 @@ fn cells(list: &[(u64, Lab)]) -> Colours {
     Colours {
         cells,
         of: (0..list.len()).map(|i| u16::try_from(i).unwrap()).collect(),
+        teal_sea: false,
     }
 }
 

@@ -14,6 +14,7 @@ function describe() {
     report: land.report().split('\n').filter(Boolean),
     groups: Array.from(land.groups()),
     canUndo: land.can_undo(),
+    ice: land.ice() ?? null,
   };
 }
 
@@ -38,6 +39,10 @@ const OPS = {
   },
   flipRegion([x, y, z]) {
     land.flip_region(x, y, z);
+    return describe();
+  },
+  setIce(choice) {
+    land.set_ice(choice);
     return describe();
   },
   invert() {

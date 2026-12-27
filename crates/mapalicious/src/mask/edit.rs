@@ -134,6 +134,7 @@ impl Detection {
     /// Turns all land to sea and all sea to land, groups and all.
     pub fn invert(&mut self) {
         self.mask.invert();
+        self.invert_ice();
         self.recount();
     }
 
@@ -149,7 +150,7 @@ impl Detection {
     }
 
     /// Sets each group's `land` from the mask.
-    fn recount(&mut self) {
+    pub(super) fn recount(&mut self) {
         let grid = Grid::new(self.mask.width(), self.mask.height());
         let mut areas = vec![(0, 0); self.groups.len()];
         for (at, (&group, is_land)) in self.group_of.iter().zip(self.mask.bools()).enumerate() {

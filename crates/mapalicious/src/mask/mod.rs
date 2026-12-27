@@ -7,7 +7,7 @@ mod rules;
 use std::f64::consts::PI;
 use std::fmt;
 
-pub use detect::{CONFIDENT, ColourGroup, DetectOptions, Detection, Doubt, detect_land};
+pub use detect::{CONFIDENT, ColourGroup, DetectOptions, Detection, Doubt, Ice, detect_land};
 pub use edit::{NotAMask, grey_levels};
 pub use rules::NotBlackAndWhite;
 

@@ -177,8 +177,42 @@ impl Grid {
         out
     }
 
+    /// The pixels with one of `of` in the square round them, `reach` to each
+    /// side.
+    pub(super) fn near(&self, of: &[bool], reach: usize) -> Vec<bool> {
+        let (width, height) = (self.width, self.height);
+        let mut along = vec![false; of.len()];
+        for (row, out) in of.chunks(width).zip(along.chunks_mut(width)) {
+            // How many are within reach, counted as the window moves round.
+            let at = |col: usize| usize::from(row[col % width]);
+            let mut count: usize = (0..=2 * reach)
+                .map(|step| at(step + width * reach - reach))
+                .sum();
+            for (col, out) in out.iter_mut().enumerate() {
+                *out = count > 0;
+                let col = col + width * reach;
+                count = count + at(col + reach + 1) - at(col - reach);
+            }
+        }
+        let mut near = vec![false; of.len()];
+        for col in 0..width {
+            let at = |row: usize| usize::from(along[row * width + col]);
+            let mut count: usize = (0..=reach.min(height - 1)).map(at).sum();
+            for row in 0..height {
+                near[row * width + col] = count > 0;
+                if row + reach + 1 < height {
+                    count += at(row + reach + 1);
+                }
+                if row >= reach {
+                    count -= at(row - reach);
+                }
+            }
+        }
+        near
+    }
+
     /// Whether the square round a pixel, `reach` to each side, is all one.
-    fn uniform_round(&self, of: &[u8], index: usize, reach: usize) -> bool {
+    pub(super) fn uniform_round<T: PartialEq>(&self, of: &[T], index: usize, reach: usize) -> bool {
         let row = index / self.width;
         let rows = row.saturating_sub(reach)..=(row + reach).min(self.height - 1);
         rows.into_iter().all(|r| {

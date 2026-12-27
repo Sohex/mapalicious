@@ -276,7 +276,14 @@ fn cells(list: &[(u64, Lab)]) -> (Grid, Colours) {
         })
         .collect();
     let of = (0..list.len()).map(|i| u16::try_from(i).unwrap()).collect();
-    (Grid::new(list.len(), 1), Colours { cells, of })
+    (
+        Grid::new(list.len(), 1),
+        Colours {
+            cells,
+            of,
+            teal_sea: false,
+        },
+    )
 }
 
 #[test]
@@ -306,7 +313,16 @@ fn limits(list: &[(usize, u64, Lab)]) -> f64 {
         .zip(0_u16..)
         .flat_map(|(&(n, ..), cell)| vec![cell; n])
         .collect();
-    paints(&grid, &Colours { cells, of }, &[SEA; 100], &[SEA; 100])
+    paints(
+        &grid,
+        &Colours {
+            cells,
+            of,
+            teal_sea: false,
+        },
+        &[SEA; 100],
+        &[SEA; 100],
+    )
 }
 
 #[test]

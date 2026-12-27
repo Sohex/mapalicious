@@ -590,6 +590,9 @@ Automatic detection:
 - [x] Confidence: the worst of a set of named warning signs (`Doubt`), 0 to 1. A mask is
       used unasked from 0.6 (`CONFIDENT`).
 - [x] Up to 10 groups of like colour, for a person to flip.
+- [x] Ice is land unless it fades into the water. `--ice land|sea`, or a choice in the page,
+      overrules that. Invert swaps the choice.
+- [x] Teal is water only where it behaves like water; see "Finding a sea that isn't blue".
 - [x] `mapalicious mask world.png -o land.png --preview overlay.png`. Below the limit it
       writes only the overlay and stops, unless given `--accept-low-confidence`.
 - [x] `solve` detects automatically when given no mask, and prints the land
@@ -602,9 +605,9 @@ How it does at the working size, weighted by area:
 |---|---|---|
 | Vesper | 97.5% | 0.73, used |
 | Earth, Blue Marble | 98.8% | 0.88, used |
-| Earth, Natural Earth (held out) | 97.9% | 0.57, stops: loses Greenland |
+| Earth, Natural Earth (held out) | 98.3% | 0.57, stops |
 | Political | 99.7% | 0.81, used |
-| Labelled (held out) | 98.3% | 0.41, stops |
+| Labelled (held out) | 98.7% | 0.41, stops |
 | Parchment; height map (held out) | 29%; 34% | 0, stops |
 
 What that leaves:
@@ -615,7 +618,7 @@ What that leaves:
 - 32 more pictures were kept from whoever wrote the detector. Two of them were used and
   wrong, both with **blue land and a tan sea**, which comes out exactly inverted. No
   colour rule can know this, so the overlay must always be easy to see and to invert;
-- grey, white, black, green and red seas are refused, not solved;
+- grey, white, black, green, cream and red seas are refused, not solved;
 - Vesper at 1024 wide is 96.4% right, under the 97% asked of the working size.
 
 **Done when**
@@ -628,9 +631,8 @@ What that leaves:
   confidence. Confidently wrong is the one unacceptable result;
 - once Phase 4 exists: solving with the detected mask, then scoring with the
   **true** one, lands in the same limit tier as solving with the true mask, with
-  `shape_excess` no more than 0.02 worse. So it does for Vesper and Blue Marble. It does not
-  for Natural Earth, whose mask lacks Greenland: `solve` refuses that one unless told to
-  accept it.
+  `shape_excess` no more than 0.02 worse. So it does for Vesper, Blue Marble and Natural
+  Earth, though `solve` still refuses the last unless told to accept it.
 
 ### Phase 4: Solver
 
@@ -741,7 +743,7 @@ projection has none; Phase 7 will need them.
 
 Measured on a Radeon 610M in Firefox: detection 0.5 to 0.6 s, a solve 1.8 s (1.4 s scoring in
 12 batches, 0.3 s judging). Over 10 seeds on each world the median shape is within 0.00001
-of the native solver's, in the same tier. The wasm and its script are 58 KB.
+of the native solver's, in the same tier. The wasm and its script are 63 KB.
 
 - [ ] Detection takes 1.1 s on a picture 16384 wide.
 - [ ] How the land tint is drawn is written twice without a test holding the two together
@@ -950,32 +952,48 @@ Until then, `tools/reference/` can generate meshes for other `area_weight` value
 
 Detection leans on blue hues, so it misreads painted and fantasy maps. There are 21 in
 `refs/fantasy-maps/` (git-ignored, licence unknown, so never commit them or anything made
-from them). It uses one, which looks right, and refuses the other 20 with a confidence of
-0.00. That is safe, but no help:
+from them). At first it used one, which looks right, and refused the other 20 with a
+confidence of 0.00. Now it uses six:
 
 | Style | Maps | What detection makes of it |
 |---|---|---|
-| Dark blue sea | lake-country, ocean-world | first used at 0.85; second nearly right, but polar ice and snowy peaks are sea |
-| Teal watercolour | fjord-coast, great-lagoon, spice-isles, storybook-hills, twin-lakes | deep water right, shallows and lagoons are land |
-| Ink on parchment, grey-green sea | desert-heart, frostmarch, old-empire, shattered-ring, three-sisters | all land |
-| Alien colours: purple or dark green sea | crater-seas, red-rock-isles | sea is land; bluish snow is sea |
-| Political, cream sea, blue rivers | dozen-realms, river-leagues | all land but the rivers |
-| Black and white ink | broken-coast, circle-of-five, five-regions, lands-end, serpent-coast | patches of both |
+| Dark blue sea | lake-country, ocean-world | first used at 0.86; second refused: polar ice and snowy peaks are sea |
+| Teal watercolour | fjord-coast, great-lagoon, spice-isles, storybook-hills, twin-lakes | **all used**, 97.7% to 99.4% right, but storybook-hills only just (0.61) |
+| Ink on parchment, grey-green sea | desert-heart, frostmarch, old-empire, shattered-ring, three-sisters | refused: all land |
+| Alien colours: purple or dark green sea | crater-seas, red-rock-isles | refused: sea is land |
+| Political, cream sea, blue rivers | dozen-realms, river-leagues | refused: all land but the rivers |
+| Black and white ink | broken-coast, circle-of-five, five-regions, lands-end, serpent-coast | refused: patches of both |
 
-In the first four styles the sea is easy to see as the **smooth** part, and the land as the
-rough one. Smoothness is used now only to settle small unsure areas.
+Done:
 
-- [ ] Draw true masks by hand, kept beside them, with polar ice as land.
-- [ ] **Ice counts as land** unless it fades into the water, as Vesper's sea ice does. This
-      should also bring back Greenland on Natural Earth. Calling everything pale land is too
-      blunt: it took Natural Earth from 97.9% to 99.2% right, but Vesper from 97.5% to
-      93.7%, and confident mistakes on 160 generated worlds from 1 to 18. The sharpness of
-      the ice's edge is the clue to improve; it is used today and still loses Greenland.
-- [ ] One choice for a person to make when that is wrong, "ice is land" or "ice is sea", in
-      the page and as a CLI option.
-- [ ] Try the simplest change on its own: more of teal counted as blue.
-- [ ] Try "large, smooth and connected" as evidence for which colours are sea, along with
-      hue and not in place of it. It should help with grey, black, green and red seas too.
+- [x] True masks for the 12 maps used for tuning, kept beside them, with polar ice as land.
+      They were judged by eye: about 99% right for the painted maps and 97% for the ink ones.
+- [x] **Ice counts as land** unless it fades into the water. Greenland was lost to the rule
+      for small lettering, which now applies only to thin things.
+- [x] A choice for a person to make when that is wrong, in the page and as `--ice`. The
+      confidence is of what was found, so a wrong choice does not lower it.
+- [x] **Teal counts as water**, but only where it behaves as water. Simply counting more teal
+      as blue read teal land beside a blue sea as sea, and was sure of it. So teal must be at
+      least 6% of the globe and must not shade softly into other land. Beside a blue sea, at
+      most a quarter of it may lie beyond 32 pixels (of 2048) from the blue, and at least 55%
+      of their shared edge must fade into clearly blue water. With no blue sea, it must be the
+      largest region, and the rest must hold both warm and green land. Otherwise teal is land,
+      as before.
+- [x] `tests/detect_many.rs` counts confident mistakes over 2,000 made worlds and 900 with
+      teal in them. None is new: 8 before and after of the first, 38 before and 35 after of
+      the second. The mistakes left are ice that fades out and shallows read as land.
+- [x] 120 further worlds, made by someone else with other seeds and colours: none newly
+      wrong, 7 teal seas gained, one teal political map now refused though right.
+- [x] Tried and dropped: "large, smooth and connected" as evidence for sea. The largest
+      smooth area is mostly sea, but masks grown from it were only 61% to 96% right.
+
+Left:
+
+- [ ] Parchment, purple, green, red and cream seas, and a teal sea whose land is all green.
+- [ ] Ice that fades out, and shallows, can still be wrong at a high confidence.
+- [ ] Where a world has little land, all teal and ringed by pale blue, taking teal for water
+      leaves almost no land. It is refused, but the old reading was right.
+- [ ] Detection takes up to a fifth longer than before. Time it again on a quiet machine.
 - [ ] Political maps need another clue, if any: the sea is one flat colour, but so is each
       country, and here the sea is cream.
 - [ ] The black and white ones have their sea hatched and much of their land blank, so

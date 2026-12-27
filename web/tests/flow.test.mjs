@@ -196,6 +196,8 @@ gpuTest('the land is found, shown, and mended by colour, by place and whole', as
   await picture('islands.png');
   await click('find');
   await step('Check the land');
+  // There is no ice to choose about.
+  assert.equal(await text('ice-0'), null);
   // One button of each name: the page's gives way to the box's.
   assert.equal(await run(() => document.getElementById('find').offsetParent), null);
   // The mark of the place Enter flips is set at the middle of the map, to show
@@ -281,6 +283,90 @@ gpuTest('the land is found, shown, and mended by colour, by place and whole', as
   assert.equal(await title(), null);
   assert.equal(await run(() => document.getElementById('map').clientWidth), 1100);
   assert.notEqual(await run(() => document.getElementById('find').offsetParent), null);
+});
+
+// A green island, a disc of ice with a hard edge and another, of sea ice, that
+// fades out from 14 degrees to 26, all clear of one another in a blue sea.
+async function iceFloes() {
+  const [island, hard, soft] = [[1, 0, 0], [0, 0, 1], [-1, 0, 0]];
+  const sea = [30, 70, 150], white = [242, 244, 246];
+  await writePng(join(files, 'ice.png'), 1024, 512, (col, row) => {
+    const lon = (col + 0.5) / 1024 * 2 * Math.PI - Math.PI;
+    const lat = Math.PI / 2 - (row + 0.5) / 512 * Math.PI;
+    const v = [Math.cos(lat) * Math.sin(lon), Math.sin(lat), Math.cos(lat) * Math.cos(lon)];
+    const from = c => Math.acos(Math.min(1, v[0] * c[0] + v[1] * c[1] + v[2] * c[2]))
+      * 180 / Math.PI;
+    if (from(island) < 35) return [80, 140, 60];
+    if (from(hard) < 25) return white;
+    const fade = Math.min(1, Math.max(0, (26 - from(soft)) / 12));
+    return sea.map((c, i) => Math.round(c + (white[i] - c) * fade));
+  });
+}
+
+gpuTest('ice is taken for land or sea as chosen, by keyboard too, and undone', async t => {
+  await browser.page.viewport(1100, 750);
+  await viewer();
+  await iceFloes();
+  await picture('ice.png');
+  await click('find');
+  await step('Check the land');
+  const checked = () => run(() => [0, 1, 2].findIndex(
+    i => document.getElementById(`ice-${i}`).checked));
+  assert.equal(await checked(), 0);
+  // As found, the hard ice is land and the sea ice sea.
+  const found = cap(35) + cap(25);
+  assert.ok(Math.abs(await share() - found) <= 0.6, `${await share()} is not ${found}`);
+
+  await mend('ice-2');
+  assert.equal(await checked(), 2);
+  assert.ok(Math.abs(await share() - cap(35)) <= 0.6, `${await share()}`);
+  await mend('ice-1');
+  // All the pale of both: more than as found, by no more than the sea ice has.
+  const all = await share();
+  t.diagnostic(`ice as land: ${all}%, as found ${found.toFixed(1)}%`);
+  assert.ok(all > found + 0.5 && all < found + cap(26), `${all}`);
+
+  // Another mend stays when the ice changes, and each is undone by itself.
+  const near = async want => assert.ok(Math.abs(await share() - want) <= 1,
+    `${await share()} is not ${want}`);
+  // Turned about, what was taken for land is sea, and the choice says so.
+  await mend('invert');
+  assert.equal(await checked(), 2);
+  await near(100 - all);
+  await mend('ice-1');
+  await near(100 - cap(35));
+  await mend('invert');
+  assert.equal(await checked(), 2);
+  await near(cap(35));
+  for (const [choice, want] of [[1, 100 - cap(35)], [2, 100 - all], [1, all], [2, cap(35)],
+    [0, found]]) {
+    // Not every step back changes what is shown.
+    await click('undo');
+    await pause(1000);
+    await until(() => !document.querySelector('#invert:disabled'));
+    assert.equal(await checked(), choice);
+    await near(want);
+  }
+  assert.equal(await run(() => document.getElementById('undo').disabled), true);
+
+  // The arrow keys move between the three, and focus goes with them.
+  await run(() => document.getElementById('ice-0').focus());
+  const press = async key => {
+    const before = await panel();
+    await browser.page.act([{ type: 'key', id: 'keys',
+      actions: [{ type: 'keyDown', value: key }, { type: 'keyUp', value: key }] }]);
+    await until(before => document.getElementById('panel').textContent !== before
+      && !document.querySelector('#invert:disabled'), before);
+  };
+  const [down, up] = ['\uE015', '\uE013'];
+  await press(down);
+  assert.equal(await checked(), 1);
+  await press(down);
+  assert.equal(await checked(), 2);
+  assert.equal(await run(() => document.activeElement.id), 'ice-2');
+  await press(up);
+  assert.equal(await checked(), 1);
+  assert.equal(await run(() => document.activeElement.id), 'ice-1');
 });
 
 gpuTest('solving, cancelling, and saving the orientation and the picture', async t => {

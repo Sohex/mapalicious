@@ -525,8 +525,7 @@ fn a_detected_mask_solves_nearly_as_well_as_the_true_one() {
             short.push(name);
         }
     }
-    // Known: the detected mask of the Natural Earth picture loses Greenland, and
-    // detection itself does not trust it, so the search puts Greenland where it
-    // should not be. A change either way is news.
-    assert_eq!(short, ["earth-natural-earth"], "how detected masks solve");
+    // The detected mask of the Natural Earth picture used to lose Greenland, and
+    // the search then put Greenland where it should not be. None is short now.
+    assert!(short.is_empty(), "how detected masks solve: {short:?}");
 }

@@ -31,6 +31,7 @@ cargo test -p mapalicious-cli --no-default-features   # without NetCDF; clippy l
 cargo test --release -p mapalicious --features rayon --test render -- --ignored   # full size, needs refs/
 cargo test --release -p mapalicious --features rayon --test large -- --ignored    # memory on a 21600-wide source
 cargo test --release -p mapalicious --features rayon --test solve -- --ignored --nocapture    # solver quality over seeds, about 70 s
+cargo test --release -p mapalicious --features rayon --test detect_many -- --ignored --nocapture    # confident mistakes over made worlds, about 3 min
 cargo build --release --target wasm32-unknown-unknown -p mapalicious -p mapalicious-wasm
 ```
 
@@ -61,7 +62,7 @@ git config core.hooksPath .githooks                   # enable the pre-commit ho
 
 On `main` with no remote, `mutants-diff.sh` sees only uncommitted changes, so run it before committing or give it a BASE.
 
-`mapalicious render world.png --orientation o.json -o map.png` draws PNG, JPEG and NetCDF input, and `mapalicious info FILE` says what a file holds and how to draw it. `mapalicious mask FILE -o land.png --preview overlay.png` makes a land mask from a mask, transparency, `--sea-level`, `--sea-color`, a NetCDF variable or, failing those, the look of the picture; when unsure it stops and writes only the preview. `mapalicious solve world.png -o o.json` finds land the same way and writes the orientation that `render` reads. `mapalicious measure [world.png --orientation o.json]` judges a map by Goldberg and Gott's six measures, over the globe and over the land; the solver does not use them.
+`mapalicious render world.png --orientation o.json -o map.png` draws PNG, JPEG and NetCDF input, and `mapalicious info FILE` says what a file holds and how to draw it. `mapalicious mask FILE -o land.png --preview overlay.png` makes a land mask from a mask, transparency, `--sea-level`, `--sea-color`, a NetCDF variable or, failing those, the look of the picture; when unsure it stops and writes only the preview. Ice counts as land unless it fades into the water; `--ice land|sea` overrules that. `mapalicious solve world.png -o o.json` finds land the same way and writes the orientation that `render` reads. `mapalicious measure [world.png --orientation o.json]` judges a map by Goldberg and Gott's six measures, over the globe and over the land; the solver does not use them.
 
 The wasm build needs `rustup target add wasm32-unknown-unknown`.
 

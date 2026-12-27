@@ -11,7 +11,7 @@
 use std::f64::consts::PI;
 use std::path::PathBuf;
 
-use mapalicious::{CONFIDENT, DetectOptions, Detection, Doubt, Image, LandMask, detect_land};
+use mapalicious::{CONFIDENT, DetectOptions, Detection, Doubt, Ice, Image, LandMask, detect_land};
 
 const W: usize = 512;
 const H: usize = 256;
@@ -99,6 +99,19 @@ fn detect(width: usize, height: usize, rgb: &[u8]) -> Detection {
 }
 
 /// The share of the globe's area on which a mask agrees with the truth.
+impl World {
+    /// The share of the globe's area where `is` holds.
+    fn share(&self, is: impl Fn(usize) -> bool) -> f64 {
+        let (mut held, mut all) = (0.0, 0.0);
+        for i in 0..self.land.len() {
+            let weight = place(i, W, H).1.cos();
+            all += weight;
+            held += if is(i) { weight } else { 0.0 };
+        }
+        held / all
+    }
+}
+
 fn right(mask: &LandMask, width: usize, height: usize, truth: impl Fn(usize) -> bool) -> f64 {
     let (mut same, mut all) = (0.0, 0.0);
     for i in 0..width * height {
@@ -424,6 +437,212 @@ fn a_colour_group_turns_from_land_to_sea_and_back() {
     // The group's pixels that the colour alone did not make land are land now.
     assert!(got.groups[group].land);
     assert!(got.mask.land_fraction() >= before.land_fraction());
+}
+
+/// How far a place is from a longitude and latitude, in degrees.
+fn from(v: [f64; 3], lon: f64, lat: f64) -> f64 {
+    let c = mapalicious::vector_from_lonlat(lon, lat);
+    let dot: f64 = (0..3).map(|k| v[k] * c[k]).sum();
+    dot.clamp(-1.0, 1.0).acos().to_degrees()
+}
+
+// Neither is blue enough to be sea on that account.
+const TEAL_DEEP: [u8; 3] = [30, 125, 118];
+const TEAL_SHALLOW: [u8; 3] = [60, 185, 170];
+const SNOW: [u8; 3] = [242, 244, 246];
+
+#[test]
+fn a_teal_sea_is_found_shallows_and_all() {
+    let world = world(|_, _, v, inside| {
+        if inside > 0.0 {
+            mix(GREEN, TAN, 0.5 + wobble(v, 11.0))
+        } else {
+            mix(TEAL_DEEP, TEAL_SHALLOW, 1.0 + inside / 6.0)
+        }
+    });
+    // Whether it is sure enough is another matter: the mask is right.
+    let got = detect(W, H, &world.rgb);
+    let share = right(&got.mask, W, H, |i| world.land[i]);
+    assert!(share >= 0.99, "{share}");
+}
+
+#[test]
+fn too_little_teal_to_be_a_sea_is_read_as_it_was_without_it() {
+    let world = world(|_, _, v, inside| {
+        if inside > 0.0 {
+            mix(GREEN, TAN, 0.5 + wobble(v, 11.0))
+        } else {
+            let wide = if from(v, 20.0, -20.0) < 90.0 {
+                12.0
+            } else {
+                0.1
+            };
+            mix([30, 80, 150], TEAL_SHALLOW, 1.0 + inside / wide)
+        }
+    });
+    // A fringe of shallows, too narrow to make a teal sea, stays with the land
+    // as its colour says.
+    let teal = |i: usize| world.rgb[3 * i + 1] > world.rgb[3 * i + 2] && !world.land[i];
+    let share = world.share(teal);
+    assert!(share > 0.01 && share < 0.05, "{share}");
+    let got = detect(W, H, &world.rgb);
+    let right = right(&got.mask, W, H, |i| world.land[i] || teal(i));
+    assert!(right >= 0.99, "{right}");
+}
+
+#[test]
+fn a_teal_lake_beside_a_blue_sea_is_land() {
+    // Far larger than a lake that is given to the land for its size alone.
+    let paint = |_: f64, _: f64, v: [f64; 3], inside: f64| {
+        if from(v, 20.0, -20.0) < 8.0 {
+            TEAL_SHALLOW
+        } else {
+            relief(v, inside)
+        }
+    };
+    let got = detect(W, H, &world(paint).rgb);
+    assert!(got.mask.at(20.0, -20.0));
+}
+
+#[test]
+fn ice_fading_into_a_teal_sea_is_sea() {
+    // Cream ice, which fades into teal through a muted green.
+    const CREAM: [u8; 3] = [222, 208, 178];
+    let paint = |_: f64, lat: f64, v: [f64; 3], inside: f64| {
+        if inside > 0.0 {
+            return mix(GREEN, TAN, 0.5 + wobble(v, 11.0));
+        }
+        let past = lat.to_degrees().abs() + 3.0 * wobble(v, 9.0) - 68.0;
+        mix(TEAL_DEEP, CREAM, past / 16.0 + 0.5)
+    };
+    let got = detect(W, H, &world(paint).rgb);
+    for lat in [84.0, -84.0] {
+        assert!(!got.mask.at(-120.0, lat), "{lat}");
+    }
+}
+
+#[test]
+fn a_small_island_of_ice_is_land() {
+    // 0.3% of the globe, which lettering out at sea might also cover.
+    let paint = |_: f64, _: f64, v: [f64; 3], inside: f64| {
+        if from(v, -140.0, 5.0) < 6.5 {
+            SNOW
+        } else {
+            relief(v, inside)
+        }
+    };
+    let got = detect(W, H, &world(paint).rgb);
+    assert!(got.mask.at(-140.0, 5.0));
+}
+
+/// Where the ice of [`icy`] is.
+const HARD: (f64, f64) = (-140.0, 5.0);
+const SOFT: (f64, f64) = (135.0, -25.0);
+const PEAKS: (f64, f64) = (20.0, -20.0);
+const ISLET: (f64, f64) = (-15.0, 30.0);
+const ROCK: (f64, f64) = (75.0, -45.0);
+
+/// The usual world with a disc of hard-edged ice at sea, a disc of sea ice that
+/// fades out, snow inland, a small round island and one of grey rock.
+fn icy() -> World {
+    world(|_, _, v, inside| {
+        let near = |(lon, lat): (f64, f64)| from(v, lon, lat);
+        if near(HARD) < 12.0 || near(PEAKS) < 6.0 {
+            SNOW
+        } else if near(ROCK) < 8.0 {
+            [110, 110, 110]
+        } else if near(ISLET) < 4.0 {
+            GREEN
+        } else {
+            mix(relief(v, inside), SNOW, (20.0 - near(SOFT)) / 12.0)
+        }
+    })
+}
+
+#[test]
+fn ice_is_taken_for_land_or_sea_as_asked_and_nothing_else_is() {
+    let world = icy();
+    let image = Image::new(W, H, &world.rgb).unwrap();
+    let mut got = detect_land(&image, &DetectOptions::default());
+    assert!(got.has_ice());
+    assert_eq!(got.ice(), Ice::Auto);
+    let at = |mask: &LandMask| [HARD, SOFT, PEAKS].map(|(lon, lat)| mask.at(lon, lat));
+    assert_eq!(at(&got.mask), [true, false, true]);
+    let auto = got.mask.clone();
+    for (ice, want) in [
+        (Ice::Land, [true, true, true]),
+        (Ice::Sea, [false, false, true]),
+        (Ice::Auto, [true, false, true]),
+    ] {
+        got.set_ice(ice);
+        assert_eq!((got.ice(), at(&got.mask)), (ice, want), "{ice:?}");
+        // Grey says no more than ice does, but is not pale.
+        assert!(got.mask.at(ROCK.0, ROCK.1), "{ice:?}");
+        // Told beforehand, the same.
+        let mut options = DetectOptions::default();
+        options.ice = ice;
+        let told = detect_land(&image, &options);
+        assert_eq!((told.ice(), &told.mask), (ice, &got.mask), "{ice:?}");
+    }
+    assert_eq!(got.mask, auto);
+
+    // Only the ice changes, and whatever was mended stays.
+    let (lon, lat) = ISLET;
+    let (row, col) = got.mask.pixel(lon, lat);
+    got.flip_region(row, col);
+    for ice in [Ice::Sea, Ice::Auto] {
+        got.set_ice(ice);
+        assert!(!got.mask.at(lon, lat), "{ice:?}");
+    }
+    got.flip_region(row, col);
+
+    // Turned about, ice taken for land is sea and the other way, and says so.
+    for (before, after) in [
+        (Ice::Land, Ice::Sea),
+        (Ice::Sea, Ice::Land),
+        (Ice::Auto, Ice::Auto),
+    ] {
+        got.set_ice(before);
+        got.invert();
+        assert_eq!(got.ice(), after, "{before:?}");
+        let turned = got.mask.clone();
+        got.set_ice(after);
+        assert_eq!(got.mask, turned, "{before:?}");
+        got.invert();
+        assert_eq!(got.ice(), before);
+    }
+
+    // All turned about, ice is still what it is called, and as found is turned.
+    got.invert();
+    got.set_ice(Ice::Land);
+    // The snow inland is not: it stays as it was turned.
+    assert_eq!(at(&got.mask), [true, true, false]);
+    got.set_ice(Ice::Auto);
+    assert_eq!(at(&got.mask), [false, true, false]);
+}
+
+#[test]
+fn groups_follow_the_ice() {
+    let world = icy();
+    let mut got = detect(W, H, &world.rgb);
+    let white = (0..got.groups.len())
+        .find(|&g| got.groups[g].colour.iter().all(|&c| c > 235))
+        .expect("a group of white");
+    got.set_ice(Ice::Sea);
+    let as_sea = got.groups[white].land;
+    got.set_ice(Ice::Land);
+    assert!(!as_sea && got.groups[white].land);
+}
+
+#[test]
+fn a_world_without_ice_has_none_to_choose() {
+    let world = world(|_, _, v, inside| relief(v, inside));
+    let mut got = detect(W, H, &world.rgb);
+    assert!(!got.has_ice());
+    let before = got.mask.clone();
+    got.set_ice(Ice::Sea);
+    got.set_ice(Ice::Land);
+    assert_eq!(got.mask, before);
 }
 
 /// A test world's picture and true mask.

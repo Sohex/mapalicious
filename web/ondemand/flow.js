@@ -79,6 +79,18 @@ export function createFlow(app, parts) {
     ];
   }
 
+  // What to take ice for, offered where there is ice.
+  function ice() {
+    if (land.ice === null) return false;
+    const choices = ['Automatic', 'Ice is land', 'Ice is sea'].map((name, i) =>
+      element('label', {}, element('input', {
+        id: `ice-${i}`, type: 'radio', name: 'ice', checked: land.ice === i,
+        onchange: () => mend('setIce', i),
+      }), name));
+    return element('fieldset', {},
+      element('legend', {}, 'Ice and snow by the sea:'), row(...choices));
+  }
+
   function landBox() {
     const upload = element('input', {
       id: 'mask-file', type: 'file', accept: 'image/png,image/jpeg', hidden: true,
@@ -98,6 +110,7 @@ export function createFlow(app, parts) {
       element('p', {}, 'Orange is land and blue is sea: if they are the wrong way round, press '
         + 'Invert. Click or tap the map (or focus it and press Enter) to flip one stretch.'),
       row(tintToggle()),
+      ice(),
       ...groups() || [],
       row(button('invert', 'Invert', () => mend('invert')),
         button('undo', 'Undo', () => mend('undo'), { disabled: busy || !land.canUndo }),

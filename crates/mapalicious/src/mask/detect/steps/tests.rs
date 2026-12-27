@@ -73,7 +73,7 @@ fn an_unsure_region_is_judged_by_what_it_borders() {
         (border(0.0, 5.0, 0.0), (LAND, false)),
         (Border::default(), (LAND, false)),
     ] {
-        assert_eq!(verdict(border, large), want, "{border:?}");
+        assert_eq!(verdict(border, large, false), want, "{border:?}");
     }
 }
 
@@ -85,24 +85,24 @@ fn a_step_too_small_to_be_an_edge_is_soft() {
         step,
         far: 0.0,
     };
-    assert_eq!(verdict(faint(0.29), 0.1).0, SEA);
-    assert_eq!(verdict(faint(0.31), 0.1).0, LAND);
+    assert_eq!(verdict(faint(0.29), 0.1, false).0, SEA);
+    assert_eq!(verdict(faint(0.31), 0.1, false).0, LAND);
 }
 
 #[test]
 fn something_small_and_alone_in_the_sea_is_sea_however_hard() {
     let hard = |land| border(10.0, land, 1.0);
-    assert_eq!(verdict(hard(0.0), 0.0049), (SEA, false));
-    assert_eq!(verdict(hard(0.2), 0.0049), (SEA, false));
-    assert_eq!(verdict(hard(0.21), 0.0049).0, LAND);
-    assert_eq!(verdict(hard(0.0), 0.0051).0, LAND);
+    assert_eq!(verdict(hard(0.0), 0.0049, false), (SEA, false));
+    assert_eq!(verdict(hard(0.2), 0.0049, false), (SEA, false));
+    assert_eq!(verdict(hard(0.21), 0.0049, false).0, LAND);
+    assert_eq!(verdict(hard(0.0), 0.0051, false).0, LAND);
 }
 
 #[test]
 fn each_limit_of_a_verdict_is_itself_outside_it() {
     let soft = |sea: f64, land: f64| border(sea, land, 0.2);
     // Just small enough to be lettering.
-    assert_eq!(verdict(border(10.0, 0.0, 1.0), LABEL).0, LAND);
+    assert_eq!(verdict(border(10.0, 0.0, 1.0), LABEL, false).0, LAND);
     // Just too hard a step, with no far one to hold it against.
     let step = Border {
         sea: 10.0,
@@ -110,10 +110,10 @@ fn each_limit_of_a_verdict_is_itself_outside_it() {
         step: FAINT * 10.0,
         far: 0.0,
     };
-    assert_eq!(verdict(step, 0.1).0, LAND);
+    assert_eq!(verdict(step, 0.1, false).0, LAND);
     // Just far enough from too little sea not to be close.
     let sea = SEA_BORDER - CLOSE_SHARE;
-    assert_eq!(verdict(soft(sea, 1.0 - sea), 0.1), (LAND, false));
+    assert_eq!(verdict(soft(sea, 1.0 - sea), 0.1, false), (LAND, false));
 }
 
 /// Sea up to column 500, unsure to column 700 and land beyond, painted blue up
@@ -319,4 +319,279 @@ fn small_water_is_given_to_the_land_but_never_the_sea() {
     let mut all = vec![LAND; grid.len()];
     fill_lakes(&grid, &mut all);
     assert!(!all.contains(&SEA));
+}
+
+/// Sea 102 by 51, where lettering is up to two pixels thick, with `rows` by
+/// `cols` marked round the equator. Sixteen or so pixels there are as much as
+/// lettering covers.
+fn marked(rows: usize, cols: usize) -> (Grid, Vec<bool>) {
+    let grid = Grid::new(102, 51);
+    let marked = (0..grid.len())
+        .map(|i| (24..24 + rows).contains(&(i / 102)) && (10..10 + cols).contains(&(i % 102)))
+        .collect();
+    (grid, marked)
+}
+
+#[test]
+fn a_small_thing_thicker_than_lettering_is_judged_by_its_edge() {
+    for (rows, cols, want) in [(3, 3, LAND), (2, 4, SEA), (4, 2, SEA)] {
+        let (grid, white) = marked(rows, cols);
+        let rgb: Vec<_> = white
+            .iter()
+            .map(|&w| if w { WHITE } else { BLUE })
+            .collect();
+        let mut labels: Vec<u8> = white.iter().map(|&w| u8::from(w) * UNSURE).collect();
+        let colours = Colours::new(&grid, &rgb);
+        settle(&grid, &mut labels, &colours);
+        assert_eq!(labels[24 * 102 + 10], want, "{rows} by {cols}");
+    }
+}
+
+#[test]
+fn ice_is_what_is_pale_along_the_sea_and_no_lettering() {
+    // Thick enough, too thin, and thin but more than any lettering covers.
+    for (rows, cols, want) in [(3, 3, true), (2, 4, false), (2, 30, true)] {
+        let (grid, pale) = marked(rows, cols);
+        let sea = vec![SEA; grid.len()];
+        let got = ice(&grid, &pale, &sea);
+        let want: Vec<bool> = pale.iter().map(|&p| p && want).collect();
+        assert_eq!(got, want, "{rows} by {cols}");
+        // With land all round it is no ice.
+        let land = vec![LAND; grid.len()];
+        assert!(
+            !ice(&grid, &pale, &land).contains(&true),
+            "{rows} by {cols}"
+        );
+    }
+}
+
+#[test]
+fn ice_runs_for_more_than_a_quarter_of_its_border_along_the_sea() {
+    // Two by two in the middle of four rows, which weigh alike: eight edges.
+    let grid = Grid::new(16, 4);
+    let block = [16 + 4, 16 + 5, 32 + 4, 32 + 5];
+    let pale: Vec<bool> = (0..grid.len()).map(|i| block.contains(&i)).collect();
+    let round = [4, 5, 16 + 3, 16 + 6, 32 + 3, 32 + 6, 48 + 4, 48 + 5];
+    for (seas, want) in [(2, false), (3, true)] {
+        let mut labels = vec![LAND; grid.len()];
+        for &at in &round[..seas] {
+            labels[at] = SEA;
+        }
+        assert_eq!(ice(&grid, &pale, &labels)[16 + 4], want, "{seas}");
+    }
+}
+
+#[test]
+fn near_is_whether_the_square_round_a_pixel_has_any() {
+    let grid = Grid::new(11, 7);
+    let of: Vec<bool> = (0..grid.len()).map(|i| [0, 26, 75].contains(&i)).collect();
+    for reach in [0, 1, 2, 5, 9] {
+        let want: Vec<bool> = (0..grid.len())
+            .map(|i| {
+                (0..grid.len()).filter(|&j| of[j]).any(|j| {
+                    let across = (i % 11).abs_diff(j % 11);
+                    (i / 11).abs_diff(j / 11) <= reach && across.min(11 - across) <= reach
+                })
+            })
+            .collect();
+        assert_eq!(grid.near(&of, reach), want, "{reach}");
+    }
+}
+
+const DEEP: [u8; 3] = [30, 80, 150];
+const TEAL: [u8; 3] = [60, 185, 158];
+const GRASS: [u8; 3] = [80, 130, 60];
+const SAND: [u8; 3] = [190, 160, 100];
+
+type Stripe = (usize, [u8; 3], [u8; 3]);
+
+fn flat(width: usize, colour: [u8; 3]) -> Stripe {
+    (width, colour, colour)
+}
+
+/// Whether teal is water in a picture made of these stripes, each a width and
+/// the colours it runs from and to.
+fn water(stripes: &[Stripe]) -> bool {
+    let width = stripes.iter().map(|s| s.0).sum();
+    let grid = Grid::new(width, 4);
+    let row: Vec<[u8; 3]> = stripes
+        .iter()
+        .flat_map(|&(width, from, to)| {
+            #[allow(clippy::cast_possible_truncation, reason = "a mix of bytes")]
+            (0..width).map(move |i| {
+                [0, 1, 2].map(|k| {
+                    let (from, to) = (usize::from(from[k]), usize::from(to[k]));
+                    ((from * (width - i) + to * i) / width) as u8
+                })
+            })
+        })
+        .collect();
+    let rgb: Vec<_> = row.iter().copied().cycle().take(grid.len()).collect();
+    teal_is_water(&grid, &Colours::new(&grid, &rgb))
+}
+
+/// A blue sea that fades to teal over a few pixels, as much teal as `past`
+/// beyond that, and grass.
+fn coast(fade: usize, past: usize) -> [Stripe; 4] {
+    [
+        flat(400, DEEP),
+        (fade, DEEP, TEAL),
+        flat(past, TEAL),
+        flat(624 - fade - past, GRASS),
+    ]
+}
+
+#[test]
+fn shallows_fade_into_a_blue_sea_and_teal_land_does_not() {
+    assert!(water(&coast(16, 8)));
+    // A hard coast on the blue.
+    assert!(!water(&coast(1, 23)));
+    // As many soft edges on the blue as hard are too few, and two to one are
+    // enough.
+    let soft = [(16, DEEP, TEAL), flat(8, TEAL), flat(100, GRASS)];
+    let hard = [flat(24, TEAL), flat(100, GRASS)];
+    let blue = flat(100, DEEP);
+    let half = [&[blue][..], &soft, &[blue], &hard, &[flat(576, DEEP)]].concat();
+    assert!(!water(&half));
+    let most = [
+        &[blue][..],
+        &soft,
+        &[blue],
+        &soft,
+        &[blue],
+        &hard,
+        &[flat(352, DEEP)],
+    ]
+    .concat();
+    assert!(water(&most));
+}
+
+#[test]
+fn shallows_lie_by_the_blue() {
+    // The shallows are 16 pixels here, and the fade is 16 wide, of which the
+    // far end is teal.
+    assert!(water(&coast(16, 8)));
+    assert!(!water(&coast(16, 40)));
+}
+
+#[test]
+fn teal_that_shades_into_land_is_land() {
+    let fade = (16, DEEP, TEAL);
+    let shade = (80, TEAL, GRASS);
+    let one = [
+        flat(400, DEEP),
+        fade,
+        flat(4, TEAL),
+        shade,
+        flat(524, GRASS),
+    ];
+    assert!(!water(&one));
+    // And with no blue sea at all.
+    let back = (80, GRASS, TEAL);
+    let sea = flat(600, TEAL);
+    assert!(!water(&[
+        sea,
+        shade,
+        flat(132, GRASS),
+        flat(132, SAND),
+        back
+    ]));
+}
+
+#[test]
+fn with_no_blue_sea_teal_is_water_where_it_is_the_ocean_and_the_rest_is_land() {
+    let teal = flat(600, TEAL);
+    assert!(water(&[teal, flat(212, GRASS), flat(212, SAND)]));
+    // Land all of one kind of colour may as well be the sea.
+    assert!(!water(&[teal, flat(424, GRASS)]));
+    assert!(!water(&[teal, flat(424, SAND)]));
+    // A little of a second kind, and not quite enough.
+    assert!(water(&[teal, flat(381, GRASS), flat(43, SAND)]));
+    assert!(!water(&[teal, flat(382, GRASS), flat(42, SAND)]));
+    assert!(water(&[teal, flat(43, GRASS), flat(381, SAND)]));
+    assert!(!water(&[teal, flat(42, GRASS), flat(382, SAND)]));
+    // Teal that is not the largest thing is not the ocean.
+    let land = |teal: usize| {
+        let rest = 1024 - teal;
+        [
+            flat(teal, TEAL),
+            flat(rest / 2, GRASS),
+            flat(rest - rest / 2, SAND),
+        ]
+    };
+    assert!(water(&land(512)));
+    assert!(!water(&land(511)));
+}
+
+#[test]
+fn a_little_blue_is_no_blue_sea() {
+    // Teal with hard coasts to the blue and the land: with a blue sea it would
+    // have to be shallows. A fiftieth of the globe in blue makes one.
+    for (blue, want) in [(19, true), (20, false)] {
+        let stripes = [
+            flat(blue, DEEP),
+            flat(600, TEAL),
+            flat(200 - blue, GRASS),
+            flat(200, SAND),
+        ];
+        assert_eq!(water(&stripes), want, "{blue}");
+    }
+}
+
+/// A teal blue enough to be water, and too near teal to say where the sea is.
+const BARELY: [u8; 3] = [40, 160, 170];
+
+#[test]
+fn a_fade_counts_only_into_water_that_is_clearly_blue() {
+    // One soft coast on a deep blue, and two on a barely blue one: a hard coast
+    // on the deep blue is all that says anything of the latter.
+    let grass = flat(100, GRASS);
+    let mottle = [flat(8, TEAL), (16, TEAL, BARELY), flat(40, BARELY), grass];
+    let hard = [flat(100, DEEP), flat(24, TEAL), grass];
+    let stripes = [&hard[..], &mottle, &mottle, &[flat(548, DEEP)]].concat();
+    assert!(!water(&stripes));
+}
+
+#[test]
+fn the_water_beyond_a_coast_is_looked_at_a_far_reach_out() {
+    // At 512 wide a coast is compared 3 pixels out, and again 12 rather than
+    // the 6 of its width. A soft fade on each side of some teal, and a hard
+    // coast on each side of more, on a barely blue water that is clearly blue
+    // only in one column each side. Where that is the column looked at, the hard
+    // coasts count and leave too few soft.
+    let clear: [u8; 3] = [60, 170, 195];
+    for (before, want) in [(11, false), (8, true), (5, true), (13, true)] {
+        let stripes = [
+            flat(100, DEEP),
+            (20, DEEP, TEAL),
+            flat(4, TEAL),
+            (20, TEAL, DEEP),
+            flat(100, DEEP),
+            flat(16, BARELY),
+            flat(1, clear),
+            flat(before, BARELY),
+            flat(16, TEAL),
+            flat(before, BARELY),
+            flat(1, clear),
+            flat(16, BARELY),
+        ];
+        let used: usize = stripes.iter().map(|s| s.0).sum();
+        let stripes = [&stripes[..], &[flat(512 - used, DEEP)]].concat();
+        assert_eq!(water(&stripes), want, "{before}");
+    }
+}
+
+#[test]
+fn teal_may_shade_into_land_along_three_fifths_of_their_edge() {
+    // Five stretches of teal with no blue: ten edges on land.
+    let teal = flat(100, TEAL);
+    let shading = [(40, TEAL, GRASS), flat(20, GRASS), (40, GRASS, TEAL)];
+    let (grass, sand) = (flat(100, GRASS), flat(100, SAND));
+    let mut stripes = Vec::new();
+    for _ in 0..3 {
+        stripes.push(teal);
+        stripes.extend(shading);
+    }
+    stripes.extend([teal, grass, teal, sand]);
+    assert!(water(&stripes));
 }

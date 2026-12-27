@@ -29,6 +29,31 @@ const SEA_BORDER: f64 = 0.25;
 /// the most land it may touch.
 const LABEL: f64 = 5e-3;
 const AFLOAT: f64 = 0.02;
+/// Nothing drawn in letters is thicker than twice this, in pixels of a picture
+/// 2048 wide. A thicker thing, however small, may be an island of ice.
+const LETTER: usize = 20;
+/// Where there is a blue sea, teal is water only as its shallows are: all but
+/// this share of it within this many pixels of the blue, of a picture 2048
+/// wide,
+const OFFSHORE: f64 = 0.25;
+const SHALLOWS: usize = 32;
+/// fading into the blue along this share or more of where the two meet,
+const FADING: f64 = 0.55;
+/// where the blue beyond is clearly blue and no teal that leans that way: a
+/// hue of this many degrees or more,
+const CLEAR_BLUE: f64 = 210.0;
+/// and not into the colours of land, along more than this share.
+const SHADING: f64 = 0.6;
+/// The least reach, in pixels, at which its coasts are compared.
+const TEAL_REACH: usize = 3;
+/// With no blue sea, what is not teal must be land beyond doubt: green, and
+/// also warm as earth and sand are, each this share of it or more. A sea is
+/// painted one kind of colour.
+const WARM_HUES: std::ops::Range<f64> = 20.0..105.0;
+const GREEN_HUES: std::ops::Range<f64> = 105.0..180.0;
+const VARIED: f64 = 0.1;
+/// The least of the globe in blue for the picture to have a blue sea.
+const BLUE_SEA: f64 = 0.02;
 /// How near the two tests for sea ice a region may come before its verdict is a
 /// close thing.
 const CLOSE_SHARE: f64 = 0.1;
@@ -75,7 +100,7 @@ struct Border {
 /// was a close thing. It is sea if a fair part of its border is on sea and the
 /// colour changes gently there, as at the edge of sea ice or cloud; ice on land
 /// ends sharply at the water.
-fn verdict(border: Border, area: f64) -> (u8, bool) {
+fn verdict(border: Border, area: f64, thick: bool) -> (u8, bool) {
     let Border {
         sea,
         land,
@@ -86,7 +111,7 @@ fn verdict(border: Border, area: f64) -> (u8, bool) {
         return (LAND, false);
     }
     // Lettering and little clouds, out at sea and nowhere near land.
-    if area < LABEL && land <= AFLOAT * sea {
+    if area < LABEL && !thick && land <= AFLOAT * sea {
         return (SEA, false);
     }
     let share = sea / (sea + land);
@@ -96,11 +121,24 @@ fn verdict(border: Border, area: f64) -> (u8, bool) {
     (if is_sea { SEA } else { LAND }, close)
 }
 
+/// The step in colour between places `reach` to each side of the edge between
+/// a pixel and its neighbour that `way`.
+fn across(
+    grid: &Grid,
+    lab: impl Fn(usize) -> Lab,
+    (at, way, next): (usize, usize, usize),
+    reach: usize,
+) -> f64 {
+    let inside = walk(grid, at, way ^ 1, reach - 1);
+    lab(inside).distance(lab(walk(grid, next, way, reach - 1)))
+}
+
 /// Makes each unsure region land or sea by what it borders. Gives the share of
 /// the globe where that was a close thing.
 pub(super) fn settle(grid: &Grid, labels: &mut [u8], colours: &Colours) -> f64 {
     let regions = grid.regions(labels);
     let mut borders = vec![Border::default(); regions.areas.len()];
+    let thick = thick(grid, labels, &regions, |i| labels[i] == UNSURE);
     let lab = |i: usize| -> Lab { colours.cells[usize::from(colours.of[i])].lab };
     let reach = scaled(EDGE_REACH, grid.width);
     let deep = scaled(FAR_REACH, grid.width);
@@ -113,20 +151,16 @@ pub(super) fn settle(grid: &Grid, labels: &mut [u8], colours: &Colours) -> f64 {
                 border.land += weight;
             } else if labels[next] == SEA {
                 border.sea += weight;
-                // The step between places as far each side of the edge.
-                let across = |reach: usize| {
-                    let inside = walk(grid, at, way ^ 1, reach - 1);
-                    lab(inside).distance(lab(walk(grid, next, way, reach - 1)))
-                };
-                border.step += weight * across(reach);
-                border.far += weight * across(deep);
+                border.step += weight * across(grid, lab, (at, way, next), reach);
+                border.far += weight * across(grid, lab, (at, way, next), deep);
             }
         }
     }
     let verdicts: Vec<(u8, bool)> = borders
         .into_iter()
         .zip(&regions.areas)
-        .map(|(border, &area)| verdict(border, grid.part(area)))
+        .zip(thick)
+        .map(|((border, &area), thick)| verdict(border, grid.part(area), thick))
         .collect();
     let mut close = 0;
     for (at, label) in labels.iter_mut().enumerate() {
@@ -137,6 +171,136 @@ pub(super) fn settle(grid: &Grid, labels: &mut [u8], colours: &Colours) -> f64 {
         }
     }
     grid.part(close)
+}
+
+/// The share of the globe in the largest region where `of` holds.
+fn largest(grid: &Grid, of: &[bool]) -> f64 {
+    let regions = grid.regions(of);
+    let area = (0..grid.len())
+        .filter(|&i| of[i])
+        .map(|i| regions.areas[regions.of[i] as usize])
+        .max();
+    area.map_or(0.0, |area| grid.part(area))
+}
+
+/// Whether the teal of a picture is water: much of it does not show that. Land
+/// may be teal, and then meets a blue sea at a hard coast, lies far from it, or
+/// shades into other land; with no blue sea, another colour may be the sea.
+/// Where any of that is so, teal is read as land, as it is where there is too
+/// little of it.
+pub(super) fn teal_is_water(grid: &Grid, colours: &Colours) -> bool {
+    let of = |i: usize| usize::from(colours.of[i]);
+    let classes = |teal_sea: bool| -> Vec<u8> {
+        let cells: Vec<u8> = colours
+            .cells
+            .iter()
+            .map(|c| c.lab.class(teal_sea))
+            .collect();
+        (0..grid.len()).map(|i| cells[of(i)]).collect()
+    };
+    let (without, with) = (classes(false), classes(true));
+    let teal: Vec<bool> = (0..grid.len())
+        .map(|i| with[i] == SEA && without[i] != SEA)
+        .collect();
+    let lab = |i: usize| colours.cells[of(i)].lab;
+    // Never so near that a blurred coast in a small picture looks to fade.
+    let reach = scaled(EDGE_REACH, grid.width).max(TEAL_REACH);
+    let deep = scaled(FAR_REACH, grid.width).max(4 * TEAL_REACH);
+    // Along the blue and along land: how much edge, and how much of it soft.
+    let (mut blue, mut land) = ((0, 0), (0, 0));
+    for at in (0..grid.len()).filter(|&i| teal[i]) {
+        for (way, next) in ways(grid, at) {
+            let along = if without[next] == SEA {
+                &mut blue
+            } else if with[next] == LAND {
+                &mut land
+            } else {
+                continue;
+            };
+            // A teal that leans to blue here and there is mottled, and tells
+            // nothing of the sea.
+            if without[next] == SEA && lab(walk(grid, next, way, deep - 1)).hue() < CLEAR_BLUE {
+                continue;
+            }
+            let weight = grid.weight(at);
+            along.0 += weight;
+            let across = |reach| across(grid, lab, (at, way, next), reach);
+            if across(reach) < (SOFT * across(deep)).max(FAINT) {
+                along.1 += weight;
+            }
+        }
+    }
+    #[allow(clippy::cast_precision_loss, reason = "shares")]
+    let soft = |(all, soft): (u64, u64)| soft as f64 / all.max(1) as f64;
+    if soft(land) > SHADING {
+        return false;
+    }
+    let sea: Vec<bool> = without.iter().map(|&class| class == SEA).collect();
+    if grid.share(|i| sea[i]) < BLUE_SEA {
+        // Nothing to hold it against but its size, an ocean being the largest
+        // thing there is, and whether the rest looks like land.
+        let other: Vec<bool> = teal.iter().map(|&t| !t).collect();
+        let all = grid.share(|i| with[i] == LAND);
+        let painted = |hues: std::ops::Range<f64>| {
+            grid.share(|i| with[i] == LAND && hues.contains(&lab(i).hue())) >= VARIED * all
+        };
+        return largest(grid, &teal) >= largest(grid, &other)
+            && painted(WARM_HUES)
+            && painted(GREEN_HUES);
+    }
+    let near = grid.near(&sea, scaled(SHALLOWS, grid.width));
+    let offshore = grid.share(|i| teal[i] && !near[i]) / grid.share(|i| teal[i]);
+    offshore <= OFFSHORE && soft(blue) >= FADING
+}
+
+/// Which of the small regions where `is` holds are thicker than lettering.
+/// Large ones are not asked about.
+fn thick<T: PartialEq + Copy>(
+    grid: &Grid,
+    of: &[T],
+    regions: &Regions,
+    is: impl Fn(usize) -> bool,
+) -> Vec<bool> {
+    let letter = scaled(LETTER, grid.width);
+    let mut thick = vec![false; regions.areas.len()];
+    for at in (0..grid.len()).filter(|&i| is(i)) {
+        let region = regions.of[at] as usize;
+        if !thick[region] && grid.part(regions.areas[region]) < LABEL {
+            thick[region] = grid.uniform_round(of, at, letter);
+        }
+    }
+    thick
+}
+
+/// Which pixels are ice: those of the `pale` areas that the colours did not
+/// settle and that run far along the sea, lettering aside. Ice on the sea and
+/// on land alike: what a person may say is all land or all sea.
+pub(super) fn ice(grid: &Grid, pale: &[bool], labels: &[u8]) -> Vec<bool> {
+    let regions = grid.regions(pale);
+    let thick = thick(grid, pale, &regions, |i| pale[i]);
+    let mut borders = vec![(0, 0); regions.areas.len()];
+    for at in (0..grid.len()).filter(|&i| pale[i]) {
+        let (sea, land) = &mut borders[regions.of[at] as usize];
+        for next in grid.beside(at).filter(|&n| !pale[n]) {
+            *(if labels[next] == SEA {
+                &mut *sea
+            } else {
+                &mut *land
+            }) += grid.weight(at);
+        }
+    }
+    #[allow(clippy::cast_precision_loss, reason = "a share")]
+    let iced: Vec<bool> = borders
+        .iter()
+        .zip(&regions.areas)
+        .zip(thick)
+        .map(|((&(sea, land), &area), thick)| {
+            sea as f64 > SEA_BORDER * (sea + land) as f64 && (thick || grid.part(area) >= LABEL)
+        })
+        .collect();
+    (0..grid.len())
+        .map(|i| pale[i] && iced[regions.of[i] as usize])
+        .collect()
 }
 
 /// The neighbours of a pixel with the way to each: 0 east, 1 west, 2 north and

@@ -17,6 +17,15 @@ const PALE_CHROMA: f64 = 0.045;
 /// grey one must be.
 const BLUE_HUES: std::ops::RangeInclusive<f64> = 190.0..=300.0;
 const BLUE: f64 = 0.025;
+/// Teal is greener than that. It is taken for water only where this much of
+/// the globe or more is teal and not already blue: a few teal lakes are no sea.
+const TEAL_HUE: f64 = 170.0;
+const TEAL: f64 = 0.06;
+const TEAL_SEA: f64 = 0.06;
+/// Beside a teal sea, a muted colour from green to teal does not say: it is
+/// what ice fading into such a sea passes through.
+const MUTED_HUES: std::ops::RangeInclusive<f64> = 130.0..=215.0;
+const MUTED_CHROMA: f64 = 0.06;
 
 /// How near a colour must be to the commonest to be the same flat paint.
 const SAME: f64 = 0.012;
@@ -69,18 +78,35 @@ impl Lab {
         self.0[2]
     }
 
-    fn is_blue(self) -> bool {
-        let [_, a, b] = self.0;
-        b < -BLUE && BLUE_HUES.contains(&b.atan2(a).to_degrees().rem_euclid(360.0))
+    /// Light with hardly any colour, as ice and snow are.
+    pub(super) fn is_pale(self) -> bool {
+        self.0[0] > PALE_LIGHTNESS && self.chroma() < PALE_CHROMA
     }
 
-    /// What this colour alone says.
-    fn class(self) -> u8 {
-        let pale = self.0[0] > PALE_LIGHTNESS && self.chroma() < PALE_CHROMA;
-        if pale || self.chroma() < CHROMA {
+    /// In degrees round from red.
+    pub(super) fn hue(self) -> f64 {
+        let [_, a, b] = self.0;
+        b.atan2(a).to_degrees().rem_euclid(360.0)
+    }
+
+    fn is_blue(self) -> bool {
+        self.yellow() < -BLUE && BLUE_HUES.contains(&self.hue())
+    }
+
+    /// Far towards green from grey, at a hue no greener than teal's. The
+    /// bluest of these are blue too.
+    fn is_teal(self) -> bool {
+        self.0[1] < -TEAL && self.hue() >= TEAL_HUE
+    }
+
+    /// What this colour alone says, in a picture with a teal sea or without.
+    pub(super) fn class(self, teal_sea: bool) -> u8 {
+        if self.is_pale() || self.chroma() < CHROMA {
             UNSURE
-        } else if self.is_blue() {
+        } else if self.is_blue() || teal_sea && self.is_teal() {
             SEA
+        } else if teal_sea && self.chroma() < MUTED_CHROMA && MUTED_HUES.contains(&self.hue()) {
+            UNSURE
         } else {
             LAND
         }
@@ -98,6 +124,8 @@ pub(super) struct Colours {
     pub(super) cells: Vec<Cell>,
     /// The cell of each pixel.
     pub(super) of: Vec<u16>,
+    /// Whether teal is water here.
+    pub(super) teal_sea: bool,
 }
 
 impl Colours {
@@ -130,7 +158,7 @@ impl Colours {
                 *slot
             })
             .collect();
-        let cells = sums
+        let cells: Vec<Cell> = sums
             .into_iter()
             .map(|(area, sum)| {
                 // The rows at the poles may have no weight to speak of.
@@ -144,7 +172,17 @@ impl Colours {
                 }
             })
             .collect();
-        Self { cells, of }
+        let share = |is: fn(Lab) -> bool| -> u64 {
+            cells.iter().filter(|c| is(c.lab)).map(|c| c.area).sum()
+        };
+        #[allow(clippy::cast_precision_loss, reason = "shares")]
+        let teal_sea = share(|lab| lab.is_teal() && !lab.is_blue()) as f64
+            >= TEAL_SEA * share(|_| true) as f64;
+        Self {
+            cells,
+            of,
+            teal_sea,
+        }
     }
 
     /// The one colour the sea is painted, if it is painted so.
@@ -155,7 +193,7 @@ impl Colours {
             let alike = cell.lab.distance(flat) <= SAME;
             all += cell.area;
             same += if alike { cell.area } else { 0 };
-            bluish += if alike || cell.lab.class() == SEA {
+            bluish += if alike || cell.lab.class(self.teal_sea) == SEA {
                 cell.area
             } else {
                 0
@@ -176,8 +214,8 @@ impl Colours {
             .iter()
             .map(|cell| match flat {
                 Some(&flat) if cell.lab.distance(flat) <= SAME => SEA,
-                Some(_) if cell.lab.class() == SEA => UNSURE,
-                _ => cell.lab.class(),
+                Some(_) if cell.lab.class(self.teal_sea) == SEA => UNSURE,
+                _ => cell.lab.class(self.teal_sea),
             })
             .collect();
         self.of.iter().map(|&c| by_cell[usize::from(c)]).collect()

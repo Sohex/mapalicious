@@ -17,7 +17,7 @@ mod web;
 
 pub use image::{Image, on_white};
 pub use mask::{
-    CONFIDENT, ColourGroup, DetectOptions, Detection, Doubt, LandMask, MaskError, NotAMask,
+    CONFIDENT, ColourGroup, DetectOptions, Detection, Doubt, Ice, LandMask, MaskError, NotAMask,
     NotBlackAndWhite, detect_land, grey_levels,
 };
 pub use measure::{Detail, Measures, Survey};

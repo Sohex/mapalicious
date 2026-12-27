@@ -46,9 +46,22 @@ exclude_re = [
   # multiple of 2^-54 wherever it comes near 0.15, and 0.15 is not one, so the
   # two are never equal.
   # guard: op=< fn=verdict rows=1
-  'crates/mapalicious/src/mask/detect/steps\.rs:94:87: replace < with <= in ',
+  'crates/mapalicious/src/mask/detect/steps\.rs:119:87: replace < with <= in ',
   # The solver's `Rng::stream`: `|` to `^` in a stream's name. The two halves
   # have no bit in common.
   # guard: op=| fn=Rng::stream rows=1
   'crates/mapalicious/src/solve/random\.rs:29:43: replace \| with \^ in ',
+  # Detection's `thick`: `< LABEL` to `<=`. A region of just that share is no
+  # lettering whether or not it is thick, to `verdict` and to `ice` alike.
+  # guard: op=< fn=thick rows=1
+  'crates/mapalicious/src/mask/detect/steps\.rs:268:63: replace < with <= in ',
+  # Detection's `teal_is_water`: `hue() < CLEAR_BLUE` to `<=`. A hue of just
+  # 210 degrees is an arctangent landing on it to the last bit; the tangent
+  # there is irrational, and no average of 8-bit colours is known to.
+  # guard: op=< fn=teal_is_water rows=1
+  'crates/mapalicious/src/mask/detect/steps\.rs:222:83: replace < with <= in ',
+  # And the near step `<` the far one to `<=`. Both are distances between
+  # averaged colours, one scaled or a constant, equal only to the last bit.
+  # guard: op=< fn=teal_is_water rows=1
+  'crates/mapalicious/src/mask/detect/steps\.rs:228:30: replace < with <= in ',
 ]

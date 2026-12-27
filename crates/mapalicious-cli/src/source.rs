@@ -4,9 +4,9 @@
 use std::path::{Path, PathBuf};
 
 use image::DynamicImage;
-use mapalicious::{DetectOptions, Detection, Image, LandMask, NotAMask, detect_land};
+use mapalicious::{DetectOptions, Detection, Ice, Image, LandMask, NotAMask, detect_land};
 
-use crate::args::{LandArgs, NetcdfArgs};
+use crate::args::{IceChoice, LandArgs, NetcdfArgs};
 use crate::config::InputConfig;
 use crate::land_test::LandTest;
 use crate::picture::{self, Picture};
@@ -253,7 +253,16 @@ fn from_picture(request: &Request, image: DynamicImage) -> Result<FromPicture, F
     }
     let picture = picture::to_rgb(image);
     let rgb = Image::new(width, height, &picture.rgb).map_err(|e| fail(&e))?;
-    let detection = detect_land(&rgb, &DetectOptions::default());
+    let mut options = DetectOptions::default();
+    options.ice = match land.ice {
+        None => Ice::Auto,
+        Some(IceChoice::Land) => Ice::Land,
+        Some(IceChoice::Sea) => Ice::Sea,
+    };
+    let detection = detect_land(&rgb, &options);
+    if let Some(ice) = land.ice {
+        notes.push(ice_note(ice, detection.has_ice()).to_owned());
+    }
     Ok(FromPicture {
         mask: detection.mask.clone(),
         from: format!("the look of {name}"),
@@ -261,6 +270,15 @@ fn from_picture(request: &Request, image: DynamicImage) -> Result<FromPicture, F
         detection: Some(detection),
         picture,
     })
+}
+
+/// What to say of `--ice`: whether there was any ice for it to act on.
+fn ice_note(ice: IceChoice, found: bool) -> &'static str {
+    match (found, ice) {
+        (false, _) => "no ice was found, so --ice changes nothing",
+        (true, IceChoice::Land) => "ice is taken for land, as --ice asks",
+        (true, IceChoice::Sea) => "ice is taken for sea, as --ice asks",
+    }
 }
 
 /// The mask drawn in a picture of its own.
@@ -438,10 +456,19 @@ pub(crate) fn find(request: &Request) -> Result<Found, Failure> {
         }
     };
 
-    if request.land.accept_low_confidence && detection.is_none() {
+    let for_a_look = [
+        (
+            "--accept-low-confidence",
+            request.land.accept_low_confidence,
+        ),
+        ("--ice", request.land.ice.is_some()),
+    ];
+    if let Some((option, _)) = for_a_look.iter().find(|(_, given)| *given)
+        && detection.is_none()
+    {
         return Err(Failure::Usage(format!(
-            "{}: --accept-low-confidence is for a mask found by the look of a picture, and \
-             this one is from {from}",
+            "{}: {option} is for a mask found by the look of a picture, and this one is from \
+             {from}",
             request.input.display()
         )));
     }

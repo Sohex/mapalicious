@@ -6,6 +6,7 @@
 #![allow(clippy::cast_precision_loss, reason = "pixel numbers")]
 
 use std::fs;
+use std::process::Command;
 
 use image::{DynamicImage, GrayAlphaImage, GrayImage, ImageBuffer, Luma, Rgb, RgbImage, RgbaImage};
 use serde_json::Value;
@@ -1008,3 +1009,133 @@ mod netcdf {
 #[cfg(feature = "netcdf")]
 #[allow(dead_code, reason = "netcdf.rs uses the rest")]
 mod cdf;
+
+/// How far a pixel of a 512 by 256 picture is from a longitude on the equator,
+/// in degrees.
+fn from_equator(x: u32, y: u32, lon: f64) -> f64 {
+    let east = ((f64::from(x) + 0.5) / 512.0 * 360.0 - 180.0 - lon).to_radians();
+    let north = (90.0 - (f64::from(y) + 0.5) / 256.0 * 180.0).to_radians();
+    (north.cos() * east.cos())
+        .clamp(-1.0, 1.0)
+        .acos()
+        .to_degrees()
+}
+
+/// A blue sea with a green island, a disc of ice that ends sharply and one that
+/// fades out, as `ice.png`.
+fn ice_floes(dir: &Dir) {
+    let (sea, green, ice) = ([30, 70, 150], [90, 140, 60], [242, 244, 246]);
+    RgbImage::from_fn(512, 256, |x, y| {
+        let near = |lon| from_equator(x, y, lon);
+        if near(0.0) < 35.0 {
+            Rgb(green)
+        } else if near(120.0) < 25.0 {
+            Rgb(ice)
+        } else {
+            let white = ((26.0 - near(-120.0)) / 12.0).clamp(0.0, 1.0);
+            Rgb([0, 1, 2].map(|k| {
+                let mixed = f64::from(sea[k]) * (1.0 - white) + f64::from(ice[k]) * white;
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let byte = mixed.round() as u8;
+                byte
+            }))
+        }
+    })
+    .save(dir.path("ice.png"))
+    .unwrap();
+}
+
+#[test]
+fn ice_is_taken_for_land_or_sea_as_asked() {
+    let dir = Dir::new("ice");
+    ice_floes(&dir);
+    // The middles of the island, the sharp floe and the soft one.
+    let middles = |mask: &GrayImage| [256, 427, 85].map(|x| mask.get_pixel(x, 128).0[0] == 255);
+    for (ice, want, note) in [
+        (None, [true, true, false], None),
+        (
+            Some("land"),
+            [true, true, true],
+            Some("ice is taken for land, as --ice asks"),
+        ),
+        (
+            Some("sea"),
+            [true, false, false],
+            Some("ice is taken for sea, as --ice asks"),
+        ),
+    ] {
+        let mut args = vec!["ice.png", "--accept-low-confidence"];
+        args.extend(ice.iter().flat_map(|&ice| ["--ice", ice]));
+        let (mask, said) = mask_of(&dir, &args);
+        assert_eq!(middles(&mask), want, "{ice:?}: {said}");
+        match note {
+            Some(note) => assert!(said.contains(note), "{said}"),
+            None => assert!(!said.contains("--ice"), "{said}"),
+        }
+    }
+    // The other commands that find land: the sharp floe is a fifth of it.
+    let land = |ice: &str| -> Value {
+        let out = Command::new(env!("CARGO_BIN_EXE_mapalicious"))
+            .current_dir(&dir.0)
+            .args(["measure", "ice.png", "--accept-low-confidence", "--json"])
+            .args(["--ice", ice])
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let printed = String::from_utf8(out.stdout).unwrap();
+        serde_json::from_str::<Value>(&printed).unwrap()["land"].clone()
+    };
+    assert_ne!(land("land"), land("sea"));
+    let said = dir.succeed(&[
+        "solve",
+        "ice.png",
+        "--trials",
+        "100",
+        "--accept-low-confidence",
+        "--ice",
+        "sea",
+        "-o",
+        "o.json",
+    ]);
+    assert!(said.contains("ice is taken for sea"), "{said}");
+}
+
+#[test]
+fn ice_is_only_chosen_for_a_look_that_finds_some() {
+    let dir = Dir::new("ice-refused");
+    let world = fixture("testworlds/synth-height.png");
+    dir.refuse(
+        &[
+            "mask",
+            &world,
+            "--sea-level",
+            "96",
+            "--ice",
+            "sea",
+            "-o",
+            "no.png",
+        ],
+        2,
+        &["cannot be used with"],
+    );
+    half_clear(&dir, "clear.png");
+    dir.refuse(
+        &["mask", "clear.png", "--ice", "land", "-o", "no.png"],
+        2,
+        &["--ice is for", "this one is from the transparency"],
+    );
+    RgbImage::from_fn(512, 256, |x, y| {
+        if from_equator(x, y, 0.0) < 35.0 {
+            Rgb([90, 140, 60])
+        } else {
+            Rgb([30, 70, 150])
+        }
+    })
+    .save(dir.path("bare.png"))
+    .unwrap();
+    let (_, said) = mask_of(&dir, &["bare.png", "--ice", "sea"]);
+    assert!(
+        said.contains("no ice was found, so --ice changes nothing"),
+        "{said}"
+    );
+}

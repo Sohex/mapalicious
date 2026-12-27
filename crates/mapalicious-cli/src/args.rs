@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use mapalicious::Orientation;
 
 use crate::land_test::LandTest;
@@ -81,6 +81,13 @@ impl NetcdfArgs {
     }
 }
 
+/// What `--ice` may say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub(crate) enum IceChoice {
+    Land,
+    Sea,
+}
+
 /// Where to learn what is land. With none of these, the input decides: a NetCDF
 /// file by the variable that says it is land, a picture by its transparency or
 /// else by the look of it.
@@ -135,6 +142,19 @@ pub(crate) struct LandArgs {
     #[arg(long)]
     pub(crate) ignore_alpha: bool,
 
+    /// What to take ice for, in a mask found by the look of a picture: the pale
+    /// areas that run far along the sea [default: land where it ends sharply at
+    /// the water, sea where it fades into it]. The confidence stays the same
+    #[arg(
+        long,
+        value_enum,
+        value_name = "LAND|SEA",
+        conflicts_with_all = [
+            "mask", "land_file", "land_var", "land_when", "sea_level", "sea_color"
+        ]
+    )]
+    pub(crate) ice: Option<IceChoice>,
+
     /// Take the mask found by the look of the picture even if it is not to be
     /// trusted
     #[arg(
@@ -157,7 +177,8 @@ pub(crate) struct LandArgs {
 /// Lakes stay as the source has them.
 ///
 /// With none of those, land and sea are told apart by the look of the picture,
-/// and small lakes are land. How sure that is gets printed as a number from 0
+/// and small lakes are land. Ice is land unless it fades into the water, which
+/// --ice overrules. How sure that is gets printed as a number from 0
 /// to 1. Below 0.6 no mask is written, only any --preview; look at it, and then
 /// give one of the options above, or --accept-low-confidence.
 ///

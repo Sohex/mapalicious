@@ -10,7 +10,7 @@
 )]
 
 use mapalicious::{
-    CONFIDENT, DetectOptions, Detection, Image, LandMask, Orientation, Samples, Score, Search,
+    CONFIDENT, DetectOptions, Detection, Ice, Image, LandMask, Orientation, Samples, Score, Search,
     SearchOptions, Solver, TetraRect, confidence_report, detect_land, land_warning, on_white,
     verdict,
 };
@@ -18,6 +18,9 @@ use wasm_bindgen::prelude::*;
 
 /// How many mends can be taken back.
 const HISTORY: usize = 10;
+
+/// What ice may be taken for, as the page numbers it.
+const ICE: [Ice; 3] = [Ice::Auto, Ice::Land, Ice::Sea];
 
 #[derive(Clone)]
 enum Source {
@@ -120,6 +123,30 @@ impl Land {
         match &mut self.now {
             Source::Detected(found) => found.flip_region(row, col),
             Source::Given(mask, _) => mask.flip_region(row, col),
+        }
+    }
+
+    /// Takes the ice for what was found (0), land (1) or sea (2).
+    pub fn set_ice(&mut self, ice: usize) -> Result<(), String> {
+        let (Source::Detected(_), Some(&ice)) = (&self.now, ICE.get(ice)) else {
+            return Err("there is no such choice".to_owned());
+        };
+        self.keep();
+        if let Source::Detected(found) = &mut self.now {
+            found.set_ice(ice);
+        }
+        Ok(())
+    }
+
+    /// What the ice is taken for, as [`set_ice`](Self::set_ice) numbers it;
+    /// nothing if there is no ice to choose about.
+    #[must_use]
+    pub fn ice(&self) -> Option<usize> {
+        match &self.now {
+            Source::Detected(found) if found.has_ice() => {
+                ICE.iter().position(|&ice| ice == found.ice())
+            }
+            _ => None,
         }
     }
 
