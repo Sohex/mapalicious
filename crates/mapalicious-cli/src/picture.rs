@@ -4,8 +4,8 @@ use std::fs::File;
 use std::io::{Cursor, Read};
 use std::path::Path;
 
-use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
-use mapalicious::on_white;
+use image::{DynamicImage, ImageBuffer, ImageDecoder, ImageFormat, ImageReader, Limits};
+use mapalicious::{grey_levels, on_white};
 
 use crate::Failure;
 use crate::kind::{SIGNATURE, is_netcdf};
@@ -147,25 +147,45 @@ pub(crate) struct Grey {
     pub(crate) white: u16,
 }
 
+/// Red, green and blue of each pixel as the file has them, and the level that
+/// is white. Alpha is passed over.
+pub(crate) fn colours(image: &DynamicImage) -> (Box<dyn Iterator<Item = [u16; 3]> + '_>, u16) {
+    fn each<'a, P: image::Pixel + 'a>(
+        image: &'a ImageBuffer<P, Vec<P::Subpixel>>,
+        rgb: impl Fn(&[P::Subpixel]) -> [P::Subpixel; 3] + 'a,
+    ) -> Box<dyn Iterator<Item = [u16; 3]> + 'a>
+    where
+        P::Subpixel: Into<u16>,
+    {
+        Box::new(
+            image
+                .pixels()
+                .map(move |p| rgb(p.channels()).map(Into::into)),
+        )
+    }
+    let luma = |p: &[u8]| [p[0]; 3];
+    let luma16 = |p: &[u16]| [p[0]; 3];
+    let rgb = |p: &[u8]| [p[0], p[1], p[2]];
+    let rgb16 = |p: &[u16]| [p[0], p[1], p[2]];
+    match image {
+        DynamicImage::ImageLuma8(i) => (each(i, luma), 255),
+        DynamicImage::ImageLumaA8(i) => (each(i, luma), 255),
+        DynamicImage::ImageRgb8(i) => (each(i, rgb), 255),
+        DynamicImage::ImageRgba8(i) => (each(i, rgb), 255),
+        DynamicImage::ImageLuma16(i) => (each(i, luma16), u16::MAX),
+        DynamicImage::ImageLumaA16(i) => (each(i, luma16), u16::MAX),
+        DynamicImage::ImageRgb16(i) => (each(i, rgb16), u16::MAX),
+        DynamicImage::ImageRgba16(i) => (each(i, rgb16), u16::MAX),
+        // Not what a PNG or JPEG decodes to.
+        _ => (Box::new(std::iter::once([0, 1, 2])), 0),
+    }
+}
+
 /// The levels of a picture that is grey all over, whatever it is stored as;
 /// `None` if any pixel has a colour. Alpha is passed over.
 pub(crate) fn grey(image: &DynamicImage) -> Option<Grey> {
-    fn alike<T: PartialEq + Copy + Into<u16>>(p: &[T]) -> Option<u16> {
-        (p[0] == p[1] && p[1] == p[2]).then(|| p[0].into())
-    }
-    let (levels, white): (Option<Vec<u16>>, u16) = match image {
-        DynamicImage::ImageLuma8(i) => (Some(i.pixels().map(|p| p.0[0].into()).collect()), 255),
-        DynamicImage::ImageLumaA8(i) => (Some(i.pixels().map(|p| p.0[0].into()).collect()), 255),
-        DynamicImage::ImageRgb8(i) => (i.pixels().map(|p| alike(&p.0)).collect(), 255),
-        DynamicImage::ImageRgba8(i) => (i.pixels().map(|p| alike(&p.0)).collect(), 255),
-        DynamicImage::ImageLuma16(i) => (Some(i.pixels().map(|p| p.0[0]).collect()), u16::MAX),
-        DynamicImage::ImageLumaA16(i) => (Some(i.pixels().map(|p| p.0[0]).collect()), u16::MAX),
-        DynamicImage::ImageRgb16(i) => (i.pixels().map(|p| alike(&p.0)).collect(), u16::MAX),
-        DynamicImage::ImageRgba16(i) => (i.pixels().map(|p| alike(&p.0)).collect(), u16::MAX),
-        // Not what a PNG or JPEG decodes to.
-        _ => (None, 0),
-    };
-    levels.map(|levels| Grey { levels, white })
+    let (colours, white) = colours(image);
+    grey_levels(colours).map(|levels| Grey { levels, white })
 }
 
 fn check_size(width: u32, height: u32) -> Result<(), String> {

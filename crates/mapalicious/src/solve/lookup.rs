@@ -98,7 +98,7 @@ impl Bands {
 
 /// A mask's pixels, found from vectors.
 #[derive(Clone, Debug)]
-pub(super) struct Lookup {
+pub(crate) struct Lookup {
     columns: Bands,
     /// From the south, the opposite of the mask's rows.
     rows: Bands,
@@ -108,7 +108,7 @@ pub(super) struct Lookup {
 }
 
 impl Lookup {
-    pub(super) fn new(mask: &LandMask) -> Self {
+    pub(crate) fn new(mask: &LandMask) -> Self {
         let (width, height) = (mask.width(), mask.height());
         let mut land = vec![0; (width * height).div_ceil(64)];
         for row in 0..height {
@@ -127,7 +127,7 @@ impl Lookup {
 
     /// Whether there is land where a vector points.
     #[inline]
-    pub(super) fn is_land(&self, [x, y, z]: [f64; 3]) -> bool {
+    pub(crate) fn is_land(&self, [x, y, z]: [f64; 3]) -> bool {
         let column = self.columns.find(pseudo(x, z));
         let row = self.rows.find(pseudo(y, (x * x + z * z).sqrt()));
         let at = row * self.width + column;

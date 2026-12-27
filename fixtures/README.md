@@ -27,12 +27,19 @@ uv run --project tools/reference python tools/reference/make_fixtures.py --only 
 uv run --project tools/reference python tools/reference/make_fixtures.py --only seed-stats
 ```
 
-Each group (`mesh`, `points`, `worlds`, `lookup`, `solver`, `renders`, `solver-worlds`,
-`renders-worlds`, `seed-stats`) is one directory with its scalars in JSON.
+Each group (`mesh`, `points`, `worlds`, `lookup`, `solver`, `renders`, `measures`,
+`solver-worlds`, `renders-worlds`, `seed-stats`) is one directory with its scalars in JSON.
 `--check` is byte-exact for the pinned library versions on one machine; a CPU
 with different SIMD support may differ in the last bits. `make_worlds.py --check`
 and `make_netcdf.py --check` exit 2, naming them, if they lack the inputs for some
 worlds or files.
+
+`measures/` holds Goldberg and Gott's six measures of the tetrahedral rectangle,
+made by `tools/reference/measures.py`, which follows each great circle on the map
+step by step as their paper does: at single places (`points.npy`, `local.npy`, with
+the columns the manifest names), over the whole globe, and over the land of two test
+worlds. A port need not sample as it does; the Rust tests say how near they expect
+to come.
 
 ## Formats and conventions
 

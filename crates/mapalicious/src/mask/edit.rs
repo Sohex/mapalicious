@@ -27,10 +27,40 @@ impl fmt::Display for NotAMask {
 
 impl std::error::Error for NotAMask {}
 
+/// The level of each pixel of a picture that is grey all over; `None` if any
+/// has a colour.
+pub fn grey_levels(colours: impl IntoIterator<Item = [u16; 3]>) -> Option<Vec<u16>> {
+    colours
+        .into_iter()
+        .map(|[r, g, b]| (r == g && g == b).then_some(r))
+        .collect()
+}
+
 impl LandMask {
-    /// The mask drawn by a picture of 8-bit red, green, blue and alpha, which
-    /// has to be opaque and grey: see
-    /// [`from_black_and_white`](Self::from_black_and_white).
+    /// The mask drawn by a picture, which has to be opaque and grey: see
+    /// [`from_black_and_white`](Self::from_black_and_white). `colours` are its
+    /// red, green and blue in levels up to `white`, and `alpha` its alpha in 8
+    /// bits, or nothing for a picture that has none.
+    ///
+    /// # Errors
+    ///
+    /// [`NotAMask`] if the picture is not one.
+    pub fn from_picture(
+        width: usize,
+        height: usize,
+        colours: impl IntoIterator<Item = [u16; 3]>,
+        alpha: impl IntoIterator<Item = u8>,
+        white: u16,
+    ) -> Result<Self, NotAMask> {
+        if alpha.into_iter().any(|a| a < u8::MAX) {
+            return Err(NotAMask::Transparent);
+        }
+        let grey = grey_levels(colours).ok_or(NotAMask::Colour)?;
+        Self::from_black_and_white(width, height, &grey, white).map_err(NotAMask::Greys)
+    }
+
+    /// [`from_picture`](Self::from_picture) of 8-bit red, green, blue and
+    /// alpha.
     ///
     /// # Errors
     ///
@@ -46,14 +76,9 @@ impl LandMask {
             };
             return Err(NotAMask::Greys(NotBlackAndWhite::Size(size)));
         }
-        if pixels.iter().any(|p| p[3] < u8::MAX) {
-            return Err(NotAMask::Transparent);
-        }
-        if pixels.iter().any(|p| p[0] != p[1] || p[1] != p[2]) {
-            return Err(NotAMask::Colour);
-        }
-        let grey: Vec<u16> = pixels.iter().map(|p| p[0].into()).collect();
-        Self::from_black_and_white(width, height, &grey, u8::MAX.into()).map_err(NotAMask::Greys)
+        let colours = pixels.iter().map(|p| [p[0], p[1], p[2]].map(u16::from));
+        let alpha = pixels.iter().map(|p| p[3]);
+        Self::from_picture(width, height, colours, alpha, u8::MAX.into())
     }
 
     /// A grey level for each pixel, row by row: 255 for land and 0 for sea.

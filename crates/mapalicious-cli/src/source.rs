@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use image::DynamicImage;
-use mapalicious::{DetectOptions, Detection, Image, LandMask, detect_land};
+use mapalicious::{DetectOptions, Detection, Image, LandMask, NotAMask, detect_land};
 
 use crate::args::{LandArgs, NetcdfArgs};
 use crate::config::InputConfig;
@@ -270,16 +270,16 @@ fn from_mask_image(path: &Path) -> Result<LandMask, Failure> {
                   with --sea-level N, and for a picture with a coloured sea use --sea-color";
     let fail = |why: String| Failure::Failed(format!("{name}: not a mask: {why}; {advice}"));
     let image = picture::open(path)?;
-    if picture::alpha(&image).is_some_and(|alpha| alpha.iter().any(|&a| a < u8::MAX)) {
-        return Err(Failure::Failed(format!(
-            "{name}: not a mask: it is partly transparent; give it as the input to use its \
-             transparency, or save it opaque"
-        )));
-    }
-    let grey = picture::grey(&image).ok_or_else(|| fail("it has colour".to_owned()))?;
     let (width, height) = (image.width() as usize, image.height() as usize);
-    LandMask::from_black_and_white(width, height, &grey.levels, grey.white)
-        .map_err(|e| fail(e.to_string()))
+    let (colours, white) = picture::colours(&image);
+    let alpha = picture::alpha(&image).unwrap_or_default();
+    LandMask::from_picture(width, height, colours, alpha, white).map_err(|e| match e {
+        NotAMask::Transparent => Failure::Failed(format!(
+            "{name}: not a mask: {e}; give it as the input to use its transparency, or save it \
+             opaque"
+        )),
+        NotAMask::Colour | NotAMask::Greys(_) => fail(e.to_string()),
+    })
 }
 
 fn shape_note(name: &Path, width: usize, height: usize) -> Option<String> {

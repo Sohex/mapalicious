@@ -23,3 +23,13 @@ pub trait Projection: Sync {
     /// border counts as on it.
     fn inverse(&self, x: f64, y: f64) -> Option<[f64; 3]>;
 }
+
+/// A projection that says where its map tears the globe, which judging it
+/// needs: see [`Survey`](crate::Survey).
+pub trait Cuts: Projection {
+    /// The cuts, each once: a line of the plane, as its corners, along **one**
+    /// of the two banks, with every point of it on the map. A globe cut along a
+    /// curve shows it twice on the map's border, and only one of the two is
+    /// given.
+    fn cuts(&self) -> Vec<Vec<(f64, f64)>>;
+}

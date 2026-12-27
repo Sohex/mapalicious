@@ -22,7 +22,7 @@ pub(crate) use mesh::support as mesh_support;
 pub(crate) mod smooth;
 pub(crate) mod spline;
 
-use crate::{Extent, Projection};
+use crate::{Cuts, Extent, Projection};
 
 pub(crate) const SQRT_3: f64 = 1.732_050_807_568_877_2;
 
@@ -268,6 +268,20 @@ impl Projection for TetraRect {
         // Lattice coordinates along e1 and e2, in face sides.
         let q = x * (2.0 / SQRT_3) - 1.0;
         Some(self.table.surface(y - q / 2.0, q))
+    }
+}
+
+impl Cuts for TetraRect {
+    /// Each side of the rectangle is folded about its middle, a vertex of the
+    /// tetrahedron, so half of each side is the whole of a cut.
+    fn cuts(&self) -> Vec<Vec<(f64, f64)>> {
+        let half = SQRT_3 / 2.0;
+        vec![
+            vec![(0.0, 0.0), (half, 0.0)],
+            vec![(0.0, 1.0), (half, 1.0)],
+            vec![(0.0, 0.0), (0.0, 0.5)],
+            vec![(SQRT_3, 0.0), (SQRT_3, 0.5)],
+        ]
     }
 }
 

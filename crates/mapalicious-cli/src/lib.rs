@@ -7,6 +7,7 @@ mod info;
 mod kind;
 mod land_test;
 mod mask;
+mod measure;
 #[cfg(feature = "netcdf")]
 pub mod netcdf;
 pub mod orientation_file;
@@ -54,6 +55,7 @@ pub fn run(
         args::Command::Render(args) => render::run(&args, log),
         args::Command::Mask(args) => mask::run(&args, log),
         args::Command::Solve(args) => solve::run(&args, log),
+        args::Command::Measure(args) => measure::run(&args, out, log),
         args::Command::Info(args) => info::run(&args, out),
     };
     match done {

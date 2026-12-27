@@ -744,9 +744,8 @@ Measured on a Radeon 610M in Firefox: detection 0.5 to 0.6 s, a solve 1.8 s (1.4
 of the native solver's, in the same tier. The wasm and its script are 58 KB.
 
 - [ ] Detection takes 1.1 s on a picture 16384 wide.
-- [ ] Two small things are written twice without a test holding them together: how the land
-      tint is drawn (`overlay.wgsl`, `preview.rs`), and the rule that a mask is grey and
-      opaque (library and CLI).
+- [ ] How the land tint is drawn is written twice without a test holding the two together
+      (`overlay.wgsl`, `preview.rs`).
 
 **Done when**
 
@@ -764,27 +763,55 @@ area and cuts in its own way; Goldberg and Gott (2007) also measure **flexion** 
 great circles bend), **skewness** (how unevenly they are spaced along their length) and
 **distance** error.
 
-- [ ] All six for any `Projection`, by their definitions, needing only the inverse. Along a
+- [x] All six for any `Projection`, by their definitions, needing only the inverse. Along a
       great circle the globe's vector satisfies `V'' = -V`, which gives the plane curve's
-      second derivative from those of `V`.
-- [ ] Two versions: over the whole globe, which does not depend on orientation and compares
+      second derivative from those of `V`. A projection also says where its cuts are
+      (`Cuts`).
+- [x] Two versions: over the whole globe, which does not depend on orientation and compares
       projections with one another; and over land only, with distances between pairs of
       points on land, which does and compares orientations.
-- [ ] Report them beside the solver's scores. **Change what the solver aims for only as a
-      separate step**, if land-only values show that today's choice is poor on an axis it
-      ignores. A new term would also have to be written in WGSL.
-
-A rough trial over 300,000 points. The first row's published values are 0.51, 0.41, 0.64,
-0.60, 0.449 and 0.25:
+- [x] `mapalicious measure` prints both. `solve` and `render` are unchanged.
 
 | | Isotropy | Area | Flexion | Skewness | Distance | Cuts |
 |---|---|---|---|---|---|---|
-| Equirectangular | 0.52 | 0.42 | 0.64 | 0.63 | 0.45 | 0.25 |
-| Tetrahedral rectangle | 0.25 | 0.26 | 0.53 | 0.28 | 0.40 | 0.50 |
+| Equirectangular, published | 0.51 | 0.41 | 0.64 | 0.60 | 0.449 | 0.25 |
+| Equirectangular, exact | 0.521 | 0.421 | 0.637 | 0.637 | 0.449 | 0.25 |
+| Tetrahedral rectangle | 0.254 | 0.262 | 0.533 | 0.279 | 0.396 | 0.5 |
+| Vesper's land, as published | 0.250 | 0.156 | 0.350 | 0.193 | 0.411 | 0.224 |
 
-**Done when** the values match closed formulas where there are any (the tetrahedral cut is
-exactly 0.5) and the published ones to their stated precision, or the difference is
-explained (skewness above).
+About the paper (arXiv astro-ph/0608501):
+
+- Its numbers come from 30,000 random points, which is noisy, most of all for skewness. In
+  4,000 repeats of its method, skewness came out at 0.60 or less about 3% of the time.
+- Its distance formula (eq. 57) gives its published numbers only with the mean taken off.
+- Its skewness for Lambert's azimuthal map, 2.1, looks like a mistake: the exact value is
+  0.648.
+
+**The solver needs no term for flexion, skewness or distance.** Against hundreds of
+orientations with nearly as good a shape, flexion and skewness had at most 6% to gain. The
+large gains in distance, up to half, came with far fewer cuts through land: Phase 6c.
+
+### Phase 6c: Fewer cuts for nearly the same shape
+
+The solver treats cuts as a limit (11% of the border on land) and does nothing to go below
+it. Often it could, for almost nothing. A separate search for the fewest cuts with shape at
+most 1% worse, and no more mis-scaled than the limit allows, found:
+
+| World | Cut now | Cut possible | Shape now | Shape then |
+|---|---|---|---|---|
+| Earth | 0.083 | 0.008 | 0.2679 | 0.2700 |
+| synth-labelled | 0.104 | 0.038 | 0.2805 | 0.2812 |
+| synth-political | 0.099 | 0.072 | 0.2619 | 0.2621 |
+| Vesper, synth-height, synth-parchment | 0.09 to 0.12 | no better found | | |
+
+- [ ] Trade a little shape for fewer cuts, in the shared Rust search. The shader already
+      returns all three scores, so it should not need to change.
+- [ ] Choose how much shape to give up from measurements over all the worlds and seeds, and
+      say what it costs. A person sees a cut continent before a 1% change in shape.
+- [ ] Say which checks against the Python no longer hold, and what replaces them.
+
+**Done when** the worlds above with fewer cuts to be had get most of them, no world gets a
+worse limit tier, and the browser still agrees with the native solver.
 
 ### Phase 7: The other six projections
 

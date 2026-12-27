@@ -37,7 +37,10 @@ const STYLE = `
   /* What goes on from here stays in sight, however far the rest is scrolled. */
   #panel .actions {
     position: sticky; bottom: -10px; margin: 0 -12px -10px; padding: 8px 12px 10px;
-    background: var(--panel); border-top: 1px solid var(--rule);
+    /* Opaque, or what scrolls under it shows through: the box's own colour over
+       the page's, which is what the box is seen against. */
+    background: linear-gradient(var(--panel), var(--panel)) rgb(13 16 21);
+    border-top: 1px solid var(--rule);
   }
   #panel .actions .row, #panel .actions p { margin-bottom: 0; }
   #panel .actions p + .row { margin-top: 8px; }

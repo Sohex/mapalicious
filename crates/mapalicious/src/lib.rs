@@ -4,6 +4,7 @@
 
 mod image;
 mod mask;
+mod measure;
 mod orientation;
 mod projection;
 mod render;
@@ -17,10 +18,11 @@ mod web;
 pub use image::{Image, on_white};
 pub use mask::{
     CONFIDENT, ColourGroup, DetectOptions, Detection, Doubt, LandMask, MaskError, NotAMask,
-    NotBlackAndWhite, detect_land,
+    NotBlackAndWhite, detect_land, grey_levels,
 };
+pub use measure::{Detail, Measures, Survey};
 pub use orientation::Orientation;
-pub use projection::{Extent, Projection};
+pub use projection::{Cuts, Extent, Projection};
 pub use render::{
     BACKGROUND, Map, RenderError, RenderOptions, map_size, render, render_overwriting,
 };

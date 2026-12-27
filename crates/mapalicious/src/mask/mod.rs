@@ -8,7 +8,7 @@ use std::f64::consts::PI;
 use std::fmt;
 
 pub use detect::{CONFIDENT, ColourGroup, DetectOptions, Detection, Doubt, detect_land};
-pub use edit::NotAMask;
+pub use edit::{NotAMask, grey_levels};
 pub use rules::NotBlackAndWhite;
 
 const WORD: usize = u64::BITS as usize;

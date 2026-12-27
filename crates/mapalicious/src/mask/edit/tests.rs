@@ -191,3 +191,32 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn a_picture_is_grey_only_if_every_pixel_is() {
+    assert_eq!(
+        grey_levels([[0; 3], [65535; 3], [7; 3]]),
+        Some(vec![0, 65535, 7])
+    );
+    for colour in [[1, 0, 0], [0, 1, 0], [0, 0, 1]] {
+        assert_eq!(grey_levels([[0; 3], colour]), None, "{colour:?}");
+    }
+}
+
+/// Levels are judged against the white given, and no alpha is no transparency.
+#[test]
+fn a_picture_of_sixteen_bits_is_a_mask_at_its_own_white() {
+    let of = |levels: [u16; 2], alpha: &[u8]| {
+        let colours = levels.map(|v| [v; 3]);
+        LandMask::from_picture(2, 1, colours, alpha.iter().copied(), u16::MAX)
+            .map(|mask| mask.grey())
+    };
+    assert_eq!(of([65535, 0], &[]), Ok(vec![255, 0]));
+    assert_eq!(of([0, 65535], &[255, 255]), Ok(vec![0, 255]));
+    assert_eq!(of([0, 65535], &[255, 254]), Err(NotAMask::Transparent));
+    // White for 8 bits is nearly black for 16.
+    assert_eq!(
+        of([0, 255], &[]),
+        Err(NotAMask::Greys(NotBlackAndWhite::Dim))
+    );
+}

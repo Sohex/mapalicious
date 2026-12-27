@@ -1,6 +1,6 @@
 ## Status
 
-`EXECUTION_PLAN.md` is the source of truth for scope, design, phases and acceptance criteria. Read the relevant phase before starting work on it. Phase 0 (reference data, workspace, tooling) and Phase 1 (tetrahedral geometry) are done; Phase 2 (renderer and CLI) is done; Phase 3 (land and sea detection) is done; Phase 4 (solver) is done; Phase 5 (web viewer) and Phase 6 (land detection and solving in the browser) are done but for the first download's size and trying other browsers.
+`EXECUTION_PLAN.md` is the source of truth for scope, design, phases and acceptance criteria. Read the relevant phase before starting work on it. Phase 0 (reference data, workspace, tooling) and Phase 1 (tetrahedral geometry) are done; Phase 2 (renderer and CLI) is done; Phase 3 (land and sea detection) is done; Phase 4 (solver) is done; Phase 5 (web viewer) and Phase 6 (land detection and solving in the browser) are done but for the first download's size and trying other browsers; Phase 6b (Goldberg and Gott's six measures) is done.
 
 Update this file as the workspace appears, particularly the Commands section.
 
@@ -61,7 +61,7 @@ git config core.hooksPath .githooks                   # enable the pre-commit ho
 
 On `main` with no remote, `mutants-diff.sh` sees only uncommitted changes, so run it before committing or give it a BASE.
 
-`mapalicious render world.png --orientation o.json -o map.png` draws PNG, JPEG and NetCDF input, and `mapalicious info FILE` says what a file holds and how to draw it. `mapalicious mask FILE -o land.png --preview overlay.png` makes a land mask from a mask, transparency, `--sea-level`, `--sea-color`, a NetCDF variable or, failing those, the look of the picture; when unsure it stops and writes only the preview. `mapalicious solve world.png -o o.json` finds land the same way and writes the orientation that `render` reads.
+`mapalicious render world.png --orientation o.json -o map.png` draws PNG, JPEG and NetCDF input, and `mapalicious info FILE` says what a file holds and how to draw it. `mapalicious mask FILE -o land.png --preview overlay.png` makes a land mask from a mask, transparency, `--sea-level`, `--sea-color`, a NetCDF variable or, failing those, the look of the picture; when unsure it stops and writes only the preview. `mapalicious solve world.png -o o.json` finds land the same way and writes the orientation that `render` reads. `mapalicious measure [world.png --orientation o.json]` judges a map by Goldberg and Gott's six measures, over the globe and over the land; the solver does not use them.
 
 The wasm build needs `rustup target add wasm32-unknown-unknown`.
 

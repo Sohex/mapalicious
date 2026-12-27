@@ -36,6 +36,7 @@ import scipy
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import measures as M  # noqa: E402
 import projections as P  # noqa: E402
 import render_projections as R  # noqa: E402
 import testworld  # noqa: E402
@@ -936,6 +937,54 @@ def renders_group(ctx, out):
     save_json(out / "manifest.json", record)
 
 
+def land_of(name, quat):
+    """What of a test world's land a map turned by `quat` shows, and the share
+    of the globe that is land."""
+    _, mask = load_world(name)
+    base = R.BaseMap(np.zeros((*mask.shape, 3), np.uint8), mask)
+
+    def counts(v):
+        lon, lat = P.to_lonlat(P.rotate(v.reshape(-1, 3), np.array(quat)))
+        return base.land_at(lon, lat).reshape(v.shape[:-1])
+
+    # Each row of the mask weighs as the cosine of its latitude.
+    row = np.cos(np.radians(90.0 - (np.arange(mask.shape[0]) + 0.5) / mask.shape[0] * 180.0))
+    return counts, float((row @ mask.sum(axis=1)) / (row.sum() * mask.shape[1]))
+
+
+def measures_group(ctx, out):
+    """Goldberg and Gott's six, by measures.py: at single places of the
+    tetrahedral rectangle, over all of it, and over the land of test worlds."""
+    proj = P.SmoothTetrahedralRectangle()
+
+    def vectors(p):
+        return proj.vectors(p[:, 0], p[:, 1])[0]
+
+    width = float(np.sqrt(3.0))
+    rng = np.random.default_rng(SEED + 7)
+    points = rng.uniform([0.0, 0.0], [width, 1.0], (200, 2))
+    # And some close to a vertex inside the map, where it is a cone.
+    turn = rng.uniform(0, 2 * np.pi, 40)
+    reach = np.repeat([0.03, 0.06], 20)
+    vertex = np.array([width / 4, 0.25])
+    near = vertex + reach[:, None] * np.stack([np.cos(turn), np.sin(turn)], axis=1)
+    points = np.concatenate([points, near])
+    here = M.local(vectors, points, 256)
+    save(out / "points.npy", points)
+    columns = ["area", "isotropy", "size", "flexion", "skewness"]
+    save(out / "local.npy", np.stack([here[c] for c in columns], axis=1))
+
+    survey = M.Survey(vectors, (0.0, width, 0.0, 1.0), 180, 24, 1_000_000, SEED + 8)
+    record = {"versions": versions(), "local_columns": columns, "globe": survey.measures(),
+              "land": []}
+    for name in ["vesper", "earth-natural-earth"]:
+        for quat in [[1.0, 0.0, 0.0, 0.0], PUBLISHED_QUAT]:
+            counts, share = land_of(name, quat)
+            record["land"].append({"world": name, "quaternion": quat, "share": share,
+                                   **survey.measures(counts, share)})
+    save_json(out / "manifest.json", record)
+
+
 def renders_worlds_group(ctx, out):
     record = {"versions": versions(), "width": RENDER_WIDTH, "supersample": 2}
     for name in WORLD_RENDERS:
@@ -955,6 +1004,7 @@ GROUPS = {
     "lookup": lookup_group,
     "solver": solver_group,
     "renders": renders_group,
+    "measures": measures_group,
     "solver-worlds": solver_worlds_group,
     "renders-worlds": renders_worlds_group,
     "seed-stats": seed_stats_group,

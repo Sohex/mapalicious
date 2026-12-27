@@ -22,6 +22,7 @@ pub(crate) enum Command {
     Render(RenderArgs),
     Mask(MaskArgs),
     Solve(SolveArgs),
+    Measure(MeasureArgs),
     Info(InfoArgs),
 }
 
@@ -249,6 +250,69 @@ pub(crate) struct SolveArgs {
     /// Random orientations to start from [default: 40000]
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=10_000_000))]
     pub(crate) trials: Option<u32>,
+
+    #[command(flatten)]
+    pub(crate) netcdf: NetcdfArgs,
+}
+
+/// Judge a map by the six measures of Goldberg and Gott (2007): isotropy, area,
+/// flexion, skewness, distances and cuts. Less is better in all of them.
+///
+/// Without an input, only the whole globe is measured, which is the
+/// projection's own and the same however the globe is turned. With one, its
+/// land is measured too, for the orientation given. What is land comes from
+/// --mask or the input, as for the mask command, which says how.
+///
+/// The solver does not use these.
+#[derive(Debug, Args)]
+#[command(
+    mut_group("LandArgs", |group| group.requires("input")),
+    mut_group("NetcdfArgs", |group| group.requires("input")),
+    after_help = "Examples:\n  \
+    mapalicious measure\n  \
+    mapalicious measure world.png --mask land.png --orientation o.json\n  \
+    mapalicious measure world.png --orientation o.json --json"
+)]
+pub(crate) struct MeasureArgs {
+    /// The world: a NetCDF, PNG or JPEG file, told apart by content
+    #[arg(value_name = "INPUT")]
+    pub(crate) input: Option<PathBuf>,
+
+    /// Orientation file (JSON) to measure the land for
+    #[arg(
+        long,
+        value_name = "FILE",
+        requires = "input",
+        conflicts_with = "quaternion"
+    )]
+    pub(crate) orientation: Option<PathBuf>,
+
+    /// Orientation as a quaternion, such as 0.5,-0.5,0.5,0.5
+    #[arg(
+        long,
+        value_name = "W,X,Y,Z",
+        requires = "input",
+        value_parser = quaternion,
+        allow_hyphen_values = true
+    )]
+    pub(crate) quaternion: Option<Orientation>,
+
+    /// Print JSON instead of a table
+    #[arg(long)]
+    pub(crate) json: bool,
+
+    #[command(flatten)]
+    pub(crate) land: LandArgs,
+
+    /// Longitude at the middle of the input pictures, if it is not 0
+    #[arg(
+        long,
+        value_name = "DEG",
+        requires = "input",
+        value_parser = degrees,
+        allow_negative_numbers = true
+    )]
+    pub(crate) center_lon: Option<f64>,
 
     #[command(flatten)]
     pub(crate) netcdf: NetcdfArgs,

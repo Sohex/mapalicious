@@ -1,7 +1,7 @@
 //! Finding the orientation that keeps land off the map's cuts and out of its
 //! distortion.
 
-mod lookup;
+pub(crate) mod lookup;
 mod random;
 mod samples;
 mod search;
