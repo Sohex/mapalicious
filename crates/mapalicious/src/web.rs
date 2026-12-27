@@ -18,7 +18,7 @@ use crate::render::sampling::USUAL;
 use crate::tetra::smooth::FINE;
 use crate::tetra::spline::STENCIL;
 use crate::tetra::{BLEND, CORNERS, SQRT_3, VERTEX, smoothed_weights};
-use crate::{BACKGROUND, RenderOptions};
+use crate::{BACKGROUND, COAST_TINT, LAND_TINT, RenderOptions, SEA_TINT};
 
 /// The weights in `table.bin` are whole multiples of `2^-QUANTUM_BITS`.
 const QUANTUM_BITS: i32 = 19;
@@ -184,6 +184,17 @@ fn shader() -> String {
     )
 }
 
+/// `ondemand/tints.wgsl`: the colours the command line marks a mask with.
+fn tints() -> String {
+    let [land, sea, coast] =
+        [LAND_TINT, SEA_TINT, COAST_TINT].map(|c| vec3(c.map(|level| f64::from(level) / 255.0)));
+    format!(
+        "{HEADER}const LAND_TINT: vec3f = {land};\n\
+         const SEA_TINT: vec3f = {sea};\n\
+         const COAST_TINT: vec3f = {coast};\n"
+    )
+}
+
 fn web(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../web")
@@ -192,7 +203,11 @@ fn web(name: &str) -> PathBuf {
 
 #[test]
 fn the_web_files_are_up_to_date() {
-    let texts = [("generated.js", script()), ("generated.wgsl", shader())];
+    let texts = [
+        ("generated.js", script()),
+        ("generated.wgsl", shader()),
+        ("ondemand/tints.wgsl", tints()),
+    ];
     let table = table();
     if std::env::var_os("MAPALICIOUS_WRITE_WEB").is_some() {
         for (name, text) in &texts {

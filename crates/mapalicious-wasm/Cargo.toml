@@ -9,5 +9,11 @@ publish.workspace = true
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[dependencies]
+mapalicious = { path = "../mapalicious" }
+# The command line tool of the same version writes the JavaScript, so the two are
+# pinned together: see scripts/build-web.sh.
+wasm-bindgen = "=0.2.130"
+
 [lints]
 workspace = true

@@ -18,6 +18,8 @@ const state = {
   graticule: true,
   picture: null, // the file, to read again if the device is lost
 };
+// What is loaded on demand sets these: see Loaded on demand, below.
+const hooks = {};
 let renderer = null, context = null, vectors = null, pending = false;
 
 const say = message => { $('message').textContent = message; };
@@ -30,7 +32,8 @@ function redraw() {
     if (!renderer) return;
     const { width, height } = canvas;
     const step = 1 / g.scale(state.view, width, height);
-    renderer.draw(context.getCurrentTexture().createView(), {
+    const target = context.getCurrentTexture().createView();
+    renderer.draw(target, {
       rotation: g.matrix(state.q),
       origin: g.toPlane(state.view, width, height, 0, 0),
       step: [step, -step],
@@ -38,6 +41,7 @@ function redraw() {
       graticule: state.graticule,
       dim: DIM,
     });
+    hooks.drawn?.(target);
     // For the tests: an idle page draws nothing.
     canvas.dataset.frames = +(canvas.dataset.frames ?? 0) + 1;
     canvas.dataset.view = JSON.stringify(state.view);
@@ -80,6 +84,7 @@ const restAt = ([px, py]) =>
 
 const pointers = new Map(); // id to place
 let grabbed = null; // the point of the globe under the one pointer
+let pressed = null; // where a press that may be only a tap started
 
 function grab() {
   grabbed = vectors && pointers.size === 1
@@ -99,6 +104,7 @@ canvas.addEventListener('pointerdown', event => {
   // Fails only for a made-up event.
   try { canvas.setPointerCapture(event.pointerId); } catch {}
   pointers.set(event.pointerId, place(event));
+  pressed = pointers.size === 1 ? place(event) : null;
   grab();
 });
 
@@ -106,6 +112,10 @@ canvas.addEventListener('pointermove', event => {
   if (!pointers.has(event.pointerId)) return;
   const before = pointers.size === 2 ? pinch() : null;
   pointers.set(event.pointerId, place(event));
+  // A shaking finger or hand still taps.
+  if (pressed && Math.hypot(...place(event).map((v, i) => v - pressed[i])) > 6 * devicePixelRatio) {
+    pressed = null;
+  }
   if (before) {
     const after = pinch();
     const { width, height } = canvas;
@@ -123,6 +133,8 @@ canvas.addEventListener('pointermove', event => {
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
   canvas.addEventListener(type, event => {
     if (!pointers.delete(event.pointerId)) return;
+    if (type === 'pointerup' && pressed && vectors) tap(pressed);
+    pressed = null;
     grab();
     settle();
   });
@@ -137,6 +149,8 @@ canvas.addEventListener('wheel', event => {
   look(g.zoomAt(state.view, canvas.width, canvas.height, ...place(event), factor));
   grab();
 }, { passive: false });
+
+const tap = at => hooks.tapped?.(g.rotate(state.q, restAt(at)));
 
 // --- Keys ------------------------------------------------------------------
 
@@ -180,6 +194,7 @@ canvas.addEventListener('keydown', event => {
     '-': () => zoomMiddle(0.8),
     0: () => look(g.HOME),
     g: () => toggle(),
+    Enter: () => { if (vectors) tap(middle()); },
   }[event.key];
   if (act) {
     event.preventDefault();
@@ -197,6 +212,7 @@ async function openPicture(file) {
     await renderer.setPicture(source);
     state.picture = file;
     say(notes.join(' '));
+    hooks.replaced?.();
     redraw();
   } catch (e) {
     say(`Cannot open ${file.name}: ${e.message}`);
@@ -234,14 +250,17 @@ addEventListener('drop', event => {
   for (const file of event.dataTransfer.files) open(file);
 });
 
-$('save').addEventListener('click', () => {
+function download(blob, name) {
   const link = document.createElement('a');
-  link.href = URL.createObjectURL(
-    new Blob([formatOrientation(state.q, state.score)], { type: 'application/json' }));
-  link.download = 'orientation.json';
+  link.href = URL.createObjectURL(blob);
+  link.download = name;
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-});
+}
+
+$('save').addEventListener('click', () => download(
+  new Blob([formatOrientation(state.q, state.score)], { type: 'application/json' }),
+  'orientation.json'));
 
 $('graticule').addEventListener('change', event => toggle(event.target.checked));
 
@@ -255,6 +274,30 @@ addEventListener('hashchange', () => {
   const q = parseHash(location.hash);
   if (q) turn(q);
 });
+
+// --- Loaded on demand ------------------------------------------------------
+
+// Finding the land, solving and saving a picture are in ondemand/, fetched when
+// first asked for. They import nothing of the viewer's: all they use of it is
+// handed to them here.
+const app = {
+  canvas, state, hooks, say, redraw, turn, settle, download, readPicture, sampleWorld,
+  geometry: g, dim: DIM, renderer: () => renderer,
+};
+
+let later = null;
+
+for (const id of ['find', 'export']) {
+  $(id).addEventListener('click', async () => {
+    try {
+      later ??= import('./ondemand/start.js').then(m => m.start(app))
+        .catch(e => { later = null; throw e; });
+      await (await later)[id]();
+    } catch (e) {
+      say(`That needs files that could not be loaded: ${e.message}`);
+    }
+  });
+}
 
 // --- Start -----------------------------------------------------------------
 
@@ -301,6 +344,8 @@ async function start() {
     // Dragging starts to work when this arrives.
     vectors ??= await made.inverse(g.gridPoints(), g.matrix(g.IDENTITY));
     canvas.dataset.ready = '';
+    $('find').disabled = $('export').disabled = false;
+    hooks.replaced?.();
     // For the tests, to take the device away.
     canvas.loseDevice = () => made.device.destroy();
   } catch (e) {

@@ -84,6 +84,8 @@ async function pictures(files) {
 // Writes the test pictures into `files` and has the command line draw its maps
 // of them there. Returns the cases.
 export async function prepare(files) {
+  // What the page loads to solve with.
+  execFileSync(join(root, 'scripts/build-web.sh'), { cwd: root, stdio: ['ignore', 'ignore', 'inherit'] });
   await pictures(files);
   await writeFile(join(files, 'political.png'),
     await readFile(join(root, 'fixtures/testworlds/synth-political.png')));
@@ -119,6 +121,29 @@ export async function prepare(files) {
 // parity.js there.
 export function checks({ cases }) {
   return [
+    ['scores', async (call, report) => {
+      const got = await call('scores');
+      const shown = list => list.map(v => v.toExponential(1)).join(' ');
+      for (const [world, worst] of Object.entries(got.fixtures)) {
+        report(`${world}: cut, shape, mis-scaled off the fixtures by ${shown(worst)}`);
+      }
+      report(`off the Rust on the page's samples by ${shown(got.rust)}`);
+      assert.equal(Object.keys(got.fixtures).length, 8);
+      for (const worst of [...Object.values(got.fixtures), got.rust]) {
+        for (const off of worst) assert.ok(off <= 2e-3, JSON.stringify(got));
+      }
+      assert.equal(got.none, 0);
+    }],
+    // Small tiles, so that there are many of them and many edges.
+    ...cases.filter(c => c.name === 'graticule, turned' || c.name === 'smooth, turned')
+      .map(c => [`saved in tiles: ${c.name}`, async (call, report) => {
+        const got = await call('exported', { ...c.args, side: 130 });
+        report(`against the command line: mean ${got.against.mean.toFixed(3)}, worst `
+          + `${got.against.max}; against one drawing: worst ${got.seams.max}`);
+        assert.ok(got.against.mean <= c.mean && got.against.flatMax <= c.flat
+          && got.against.max <= c.max && got.against.over <= c.over, JSON.stringify(got));
+        assert.ok(got.seams.max <= 1 && got.seams.mean < 0.01, JSON.stringify(got));
+      }]),
     ['vectors', async (call, report) => {
       const got = await call('vectors');
       report(`${got.count} points: at rest ${got.rest.toExponential(2)}, turned `

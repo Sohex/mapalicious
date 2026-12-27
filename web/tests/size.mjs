@@ -1,19 +1,27 @@
-// The viewer's download, which the plan holds to 14.5 KB with brotli: every
-// file in web/ outside tests/, each compressed on its own as a server would.
-// Run it with node; it fails over the limit.
+// What the page downloads, each file compressed with brotli on its own as a
+// server would. Two limits, from the plan: the viewer's first download, every
+// file in web/ but those below, and the wasm that finding the land and solving
+// load. ondemand/ is only reported. Run it with node, after
+// scripts/build-web.sh; it fails over either limit.
+//
+//   node web/tests/size.mjs          both
+//   node web/tests/size.mjs first    the first download, which needs no build
+//   node web/tests/size.mjs wasm
 
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { brotliCompressSync, constants } from 'node:zlib';
 
 export const LIMIT = 14_500;
+export const WASM_LIMIT = 60_000;
 
-export function measure(directory = fileURLToPath(new URL('..', import.meta.url))) {
+const web = fileURLToPath(new URL('..', import.meta.url));
+
+export function measure(directory, skip = []) {
   return readdirSync(directory, { withFileTypes: true })
-    // package.json only tells node what the .js files are.
-    .filter(entry => !['tests', 'package.json'].includes(entry.name))
+    .filter(entry => !skip.includes(entry.name))
     .map(entry => {
-      if (!entry.isFile()) throw new Error(`web/${entry.name} is not counted`);
+      if (!entry.isFile()) throw new Error(`${directory}/${entry.name} is not counted`);
       const bytes = readFileSync(`${directory}/${entry.name}`);
       const packed = brotliCompressSync(bytes,
         { params: { [constants.BROTLI_PARAM_QUALITY]: constants.BROTLI_MAX_QUALITY } });
@@ -22,15 +30,39 @@ export function measure(directory = fileURLToPath(new URL('..', import.meta.url)
     .sort((a, b) => b.brotli - a.brotli);
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const files = measure();
+function report(title, files) {
   const total = key => files.reduce((sum, file) => sum + file[key], 0);
+  console.log(title);
   for (const { name, raw, brotli } of [...files,
     { name: 'total', raw: total('raw'), brotli: total('brotli') }]) {
-    console.log(`${name.padEnd(16)}${String(raw).padStart(8)}${String(brotli).padStart(8)}`);
+    console.log(`  ${name.padEnd(26)}${String(raw).padStart(8)}${String(brotli).padStart(8)}`);
   }
-  if (total('brotli') > LIMIT) {
-    console.error(`over the limit of ${LIMIT} bytes by ${total('brotli') - LIMIT}`);
-    process.exit(1);
+  return total('brotli');
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const over = (what, size, limit) => {
+    if (size <= limit) return;
+    console.error(`${what} is over the limit of ${limit} bytes by ${size - limit}`);
+    process.exitCode = 1;
+  };
+  const [only] = process.argv.slice(2);
+  if (only !== 'wasm') {
+    // package.json only tells node what the .js files are.
+    const first = report('the first download',
+      measure(web, ['tests', 'package.json', 'ondemand', 'pkg']));
+    over('the first download', first, LIMIT);
+  }
+  if (only !== 'first') {
+    report('on demand, without the wasm', measure(`${web}/ondemand`));
+    if (!existsSync(`${web}/pkg`)) {
+      console.error('web/pkg/ is not built: run scripts/build-web.sh');
+      process.exitCode = 1;
+    } else {
+      const built = measure(`${web}/pkg`);
+      report('built by scripts/build-web.sh', built);
+      const wasm = built.find(file => file.name.endsWith('.wasm')).brotli;
+      over('the wasm', wasm, WASM_LIMIT);
+    }
   }
 }

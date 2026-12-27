@@ -3,7 +3,7 @@
 
 use std::f64::consts::PI;
 
-pub(super) struct Grid {
+pub(in crate::mask) struct Grid {
     pub(super) width: usize,
     pub(super) height: usize,
     /// The area of a pixel in each row, in whole numbers so that sums do not
@@ -13,9 +13,9 @@ pub(super) struct Grid {
 }
 
 /// The connected areas of equal value.
-pub(super) struct Regions {
+pub(in crate::mask) struct Regions {
     /// The region of each pixel, numbered from 0.
-    pub(super) of: Vec<u32>,
+    pub(in crate::mask) of: Vec<u32>,
     /// The area of each region, in the grid's units.
     pub(super) areas: Vec<u64>,
 }
@@ -27,7 +27,7 @@ impl Grid {
         clippy::cast_precision_loss,
         reason = "a weight of no more than 2^20"
     )]
-    pub(super) fn new(width: usize, height: usize) -> Self {
+    pub(in crate::mask) fn new(width: usize, height: usize) -> Self {
         let weights: Vec<u64> = (0..height)
             .map(|row| {
                 let from_pole = (row as f64 + 0.5) / height as f64 * PI;
@@ -47,7 +47,7 @@ impl Grid {
         self.width * self.height
     }
 
-    pub(super) fn weight(&self, index: usize) -> u64 {
+    pub(in crate::mask) fn weight(&self, index: usize) -> u64 {
         self.weights[index / self.width]
     }
 
@@ -82,7 +82,7 @@ impl Grid {
     }
 
     /// The connected areas over which `of` is the same.
-    pub(super) fn regions<T: PartialEq + Copy>(&self, of: &[T]) -> Regions {
+    pub(in crate::mask) fn regions<T: PartialEq + Copy>(&self, of: &[T]) -> Regions {
         const NONE: u32 = u32::MAX;
         let mut region = vec![NONE; self.len()];
         let mut areas = Vec::new();

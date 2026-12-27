@@ -2,7 +2,7 @@
 
 use image::imageops::{self, FilterType};
 use image::{ImageBuffer, Rgb};
-use mapalicious::LandMask;
+use mapalicious::{COAST_TINT, LAND_TINT, LandMask, SEA_TINT};
 
 use crate::picture::Picture;
 
@@ -12,11 +12,6 @@ const WIDEST: usize = 2048;
 /// A grid is drawn for a map this wide, which gives a picture of [`WIDEST`].
 #[cfg(feature = "netcdf")]
 pub(crate) const MAP_WIDTH: usize = 1024;
-
-/// The colours laid over land, sea and the coast between them.
-const LAND: [u8; 3] = [255, 120, 0];
-const SEA: [u8; 3] = [0, 30, 110];
-const COAST: [u8; 3] = [255, 0, 255];
 
 /// The picture at another size: averaged where it is shrunk.
 fn resized(picture: &Picture, width: usize, height: usize) -> Vec<u8> {
@@ -64,9 +59,9 @@ pub(crate) fn preview(picture: &Picture, mask: &LandMask) -> Picture {
             let east = land[row * width + (col + 1) % width];
             let south = land[(row + 1).min(height - 1) * width + col];
             let colour = if here != east || here != south {
-                COAST
+                COAST_TINT
             } else {
-                let tint = if here { LAND } else { SEA };
+                let tint = if here { LAND_TINT } else { SEA_TINT };
                 let at = 3 * (row * width + col);
                 half([under[at], under[at + 1], under[at + 2]], tint)
             };
@@ -119,10 +114,10 @@ mod tests {
         assert_eq!(pixel(&got, 900, 100), [0, 65, 55]);
         // The coast is on the western or northern pixel of the two that differ.
         for (col, row) in [(255, 100), (767, 100), (400, 255)] {
-            assert_eq!(pixel(&got, col, row), COAST, "{col} {row}");
+            assert_eq!(pixel(&got, col, row), COAST_TINT, "{col} {row}");
         }
         for (col, row) in [(256, 100), (768, 100), (400, 256), (400, 511)] {
-            assert_ne!(pixel(&got, col, row), COAST, "{col} {row}");
+            assert_ne!(pixel(&got, col, row), COAST_TINT, "{col} {row}");
         }
     }
 
@@ -136,9 +131,9 @@ mod tests {
         };
         let mask = LandMask::from_bools(2, 1, &[true, false]).unwrap();
         let got = preview(&picture, &mask);
-        assert_eq!(pixel(&got, 1023, 7), COAST);
-        assert_eq!(pixel(&got, 511, 7), COAST);
-        assert_ne!(pixel(&got, 0, 7), COAST);
+        assert_eq!(pixel(&got, 1023, 7), COAST_TINT);
+        assert_eq!(pixel(&got, 511, 7), COAST_TINT);
+        assert_ne!(pixel(&got, 0, 7), COAST_TINT);
     }
 
     #[test]
@@ -157,7 +152,7 @@ mod tests {
         let mask = LandMask::from_bools(2, 1, &[false; 2]).unwrap();
         let got = preview(&picture, &mask);
         assert_eq!(got.width, WIDEST);
-        assert_eq!(pixel(&got, 5, 5), half([50; 3], SEA));
+        assert_eq!(pixel(&got, 5, 5), half([50; 3], SEA_TINT));
         // The wider of the two decides, and an odd width is made even.
         let mask = LandMask::from_bools(1501, 1, &[false; 1501]).unwrap();
         let picture = Picture {

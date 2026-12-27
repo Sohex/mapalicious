@@ -1,12 +1,14 @@
 //! Which parts of a world are land: the one thing the solver needs to know.
 
 mod detect;
+mod edit;
 mod rules;
 
 use std::f64::consts::PI;
 use std::fmt;
 
 pub use detect::{CONFIDENT, ColourGroup, DetectOptions, Detection, Doubt, detect_land};
+pub use edit::NotAMask;
 pub use rules::NotBlackAndWhite;
 
 const WORD: usize = u64::BITS as usize;
@@ -127,11 +129,25 @@ impl LandMask {
         reason = "pixel numbers, wrapped or clamped to be in range"
     )]
     pub fn at(&self, lon: f64, lat: f64) -> bool {
+        let (row, col) = self.pixel(lon, lat);
+        self.get(row, col)
+    }
+
+    /// The pixel that [`at`](Self::at) reads, as `(row, col)`.
+    #[must_use]
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss,
+        reason = "pixel numbers, wrapped or clamped to be in range"
+    )]
+    pub fn pixel(&self, lon: f64, lat: f64) -> (usize, usize) {
         let nearest =
             |along: f64, side: usize| (along * side as f64 - 0.5).round_ties_even() as i64;
         let col = nearest((lon + 180.0) / 360.0, self.width).rem_euclid(self.width as i64);
         let row = nearest((90.0 - lat) / 180.0, self.height).clamp(0, self.height as i64 - 1);
-        self.get(row as usize, col as usize)
+        (row as usize, col as usize)
     }
 
     /// How much of the globe's area is land, from 0 to 1: each row weighs as

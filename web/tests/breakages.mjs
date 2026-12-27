@@ -10,6 +10,7 @@ import { open, scratch } from './harness.mjs';
 import { caller, checks, prepare } from './suite.mjs';
 
 const one = (file, name, from, to) => ({ file, name, from, to });
+const score = (name, from, to) => one('ondemand/score.wgsl', name, from, to);
 const map = (name, from, to) => one('map.wgsl', name, from, to);
 const picture = (name, from, to) => one('picture.wgsl', name, from, to);
 
@@ -73,6 +74,32 @@ const BREAKAGES = [
   one('renderer.js', 'matrix sent by rows', 'rotation.map(row => row[column])', 'rotation[column]'),
   one('renderer.js', 'longitude does not wrap', "addressModeU: 'repeat', ", ''),
   one('table.js', 'weights not permuted to their corners', 'face[order[k]]', 'face[k]'),
+  // The scorer.
+  score('turned the wrong way', 'v + q.x * t', 'v - q.x * t'),
+  score('second cross reversed', 'cross(q.yzw, t)', 'cross(t, q.yzw)'),
+  score('longitude arguments swapped', 'atan2(east, v.z)', 'atan2(v.z, east)'),
+  score('mask upside down', '0.5 - lat / PI', '0.5 + lat / PI'),
+  score('longitude not measured from the antimeridian', '(2.0 * PI) + 0.5)', '(2.0 * PI))'),
+  score('rows of the wrong length', 'row * size.x', 'row * size.y'),
+  score('wrong word of the mask', 'at / 32u', 'at / 31u'),
+  score('wrong bit of the word', 'at % 32u', 'at % 31u'),
+  score('cut not a share of the border', 'f32(arrayLength(&border))', 'f32(arrayLength(&interior))'),
+  score('globe weights ignored', 'area += sample.w;', 'area += 1.0;'),
+  score('excess taken for mis-scaling', 'sample.w * marks[i].x', 'sample.w * marks[i].y'),
+  score('mis-scaling not weighted', 'wrong += sample.w * marks[i].y', 'wrong += marks[i].y'),
+  score('no guard for no land', 'select(0.0, 1.0 / area, area > 0.0)', '1.0 / area'),
+  one('ondemand/scorer.js', 'jobs not offset', 'offset: 16 * from', 'offset: 0'),
+  one('ondemand/scorer.js', 'last orientations of a job left out',
+    'Math.ceil(length / 64)', 'Math.floor(length / 64)'),
+  // Saving a picture.
+  one('ondemand/export.js', 'every tile drawn as the first row',
+    '1 - tile.y / height', '1'),
+  one('ondemand/export.js', 'every tile drawn as the first column',
+    'tile.x * across / width', '0'),
+  one('ondemand/export.js', 'part tiles left out', 'x < width; x += side', 'x + side < width; x += side'),
+  one('ondemand/export.js', 'rows of the read buffer unpadded', 'y * stride + 4 * tile.width',
+    '4 * y * tile.width + 4 * tile.width'),
+  one('ondemand/export.js', 'red and blue not swapped', "format.startsWith('bgra')", 'false'),
 ];
 
 const chosen = process.argv.slice(2);
@@ -88,10 +115,13 @@ let missed = 0;
 try {
   const list = checks(await prepare(files));
   // Each check, in turn, until one fails; with no breakage, all must pass.
-  const firstFailure = async prefix => {
+  // `file` is what is broken, whose own checks go first.
+  const firstFailure = async (prefix, file = '') => {
     await browser.page.goto('/web/tests/blank.html');
     const call = caller(browser.page, prefix);
-    for (const [name, check] of list) {
+    const own = file.includes('export') ? 'saved' : file.includes('scor') ? 'scores' : 'vectors';
+    const ordered = [...list].sort((a, b) => b[0].startsWith(own) - a[0].startsWith(own));
+    for (const [name, check] of ordered) {
       try {
         await check(call, () => {});
       } catch (e) {
@@ -105,7 +135,7 @@ try {
   for (const [i, breakage] of breakages.entries()) {
     // An error other than a failed check, a shader that does not compile say,
     // shows nothing about the checks.
-    const found = await firstFailure(`/broken/${i}`);
+    const found = await firstFailure(`/broken/${i}`, breakage.file);
     if (!found?.caught) missed++;
     console.log(`${found?.caught ? 'caught' : found ? 'ERROR ' : 'MISSED'}  ${breakage.name}`
       + (found ? `  (${found.caught ? found.name : found.why.slice(0, 200)})` : ''));

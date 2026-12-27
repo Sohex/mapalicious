@@ -722,26 +722,38 @@ projection has none; Phase 7 will need them.
 
 ### Phase 6: Detection and solver in the browser
 
-- [ ] Wasm wrapper exposing `detect_land` and Phase 4's search, run in a worker. Build it
-      for speed, not size: detection took 0.5 to 0.6 s in Node at `opt-level=3` and over
-      1.5 s at `"z"`, for 30 KB and 27 KB compressed.
-- [ ] The scorer in WGSL, a compute shader that takes a batch of orientations. Its sample
+- [x] Wasm wrapper exposing land detection, mending the mask and Phase 4's search, run in a
+      worker. Built for speed by `scripts/build-web.sh` into `web/pkg/`, which is not
+      committed: deploying must build it and serve `.wasm` as `application/wasm`.
+- [x] The scorer in WGSL, a compute shader that takes a batch of orientations. Its sample
       points and weights come from the Rust, and the Rust judges the finalists on
-      `Samples::dense`, which takes 0.2 to 0.4 s on one native thread.
-- [ ] Progress and cancel. Animate the map to the answer.
-- [ ] Detect land when an image is loaded for solving, and show it as an overlay
-      before anything else happens. To fix it: click a colour group to flip it,
-      click a single region to flip only that, invert the lot, or upload a mask. Region flips are
-      what sort out ice.
-- [ ] PNG export, drawn in tiles. Very large output is the CLI's job, so also
-      offer the orientation file for download.
+      `Samples::dense`.
+- [x] Progress and cancel. Animate the map to the answer.
+- [x] Detect land when asked for the best view, and show it as an overlay before anything
+      else happens. To fix it: click a colour group to flip it, click a single region to
+      flip only that, invert the lot, undo, or upload a mask. Below the confidence limit
+      it asks for a check before solving.
+- [x] PNG export, drawn in tiles, at 2000, 4000 or 8000 wide. Very large output is the
+      CLI's job.
+- [x] Everything here is loaded on demand from `web/ondemand/`, which imports nothing of
+      the viewer's, and all its addresses are in `start.js`. It adds 0.6 KB to the first
+      download.
+
+Measured on a Radeon 610M in Firefox: detection 0.5 to 0.6 s, a solve 1.8 s (1.4 s scoring in
+12 batches, 0.3 s judging). Over 10 seeds on each world the median shape is within 0.00001
+of the native solver's, in the same tier. The wasm and its script are 58 KB.
+
+- [ ] Detection takes 1.1 s on a picture 16384 wide.
+- [ ] Two small things are written twice without a test holding them together: how the land
+      tint is drawn (`overlay.wgsl`, `preview.rs`), and the rule that a mask is grey and
+      opaque (library and CLI).
 
 **Done when**
 
-- the shader's scores match the 100 fixture orientations to 2e-3 (the trial managed
-  1.3e-3; points on a pixel boundary round differently);
+- the shader's scores match the 100 fixture orientations to 2e-3 (they are within 7.5e-4;
+  points on a pixel boundary round differently);
 - across 10 seeds on each test world, its median result, scored exactly, is at least as
-  good as the native solver's, in the same limit tier;
+  good as the native solver's, in the same limit tier (`web/tests/quality.mjs`);
 - someone can drop in an Earth map, check the detected land, solve, and export a map
   without reading instructions.
 

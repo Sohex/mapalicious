@@ -4,7 +4,8 @@
 // As the command line, transparent parts show white.
 const PAPER = 'white';
 
-export async function readPicture(blob, maxSide) {
+// With `paper` null they are left as they are.
+export async function readPicture(blob, maxSide, paper = PAPER) {
   const bitmap = await createImageBitmap(blob,
     { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
   const { width, height } = bitmap;
@@ -12,8 +13,10 @@ export async function readPicture(blob, maxSide) {
   const canvas = new OffscreenCanvas(
     Math.max(1, Math.round(width * shrink)), Math.max(1, Math.round(height * shrink)));
   const paint = canvas.getContext('2d');
-  paint.fillStyle = PAPER;
-  paint.fillRect(0, 0, canvas.width, canvas.height);
+  if (paper) {
+    paint.fillStyle = paper;
+    paint.fillRect(0, 0, canvas.width, canvas.height);
+  }
   paint.imageSmoothingQuality = 'high';
   paint.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   bitmap.close();

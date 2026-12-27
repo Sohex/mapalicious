@@ -12,9 +12,10 @@ use std::fmt;
 use rayon::prelude::*;
 
 use lookup::Lookup;
-pub use samples::{BadSamples, Samples};
+pub use samples::{BadSamples, PackedSamples, Samples};
 pub use search::{Search, SearchOptions, Solution, Tier};
 
+use crate::report::fixed;
 use crate::{LandMask, Orientation, lonlat_from_vector};
 
 /// The least of the globe that must be land, and that must be sea, for there to
@@ -49,13 +50,13 @@ impl fmt::Display for SolveError {
         match self {
             Self::NoLand(land) => write!(
                 f,
-                "there is nothing to solve for: hardly any of the globe is land ({:.3}%)",
-                land * 100.0
+                "there is nothing to solve for: hardly any of the globe is land ({}%)",
+                fixed(land * 100.0, 3)
             ),
             Self::NoSea(land) => write!(
                 f,
-                "there is nothing to solve for: hardly any of the globe is sea ({:.3}% is land)",
-                land * 100.0
+                "there is nothing to solve for: hardly any of the globe is sea ({}% is land)",
+                fixed(land * 100.0, 3)
             ),
             Self::Options => f.write_str("the search options leave nothing to do"),
         }

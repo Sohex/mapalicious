@@ -29,7 +29,7 @@ exclude_re = [
   # degrees, which is the image's whole width in columns, and the column is then
   # taken modulo that width.
   # guard: op=+ fn=Image<'a>::sample rows=1
-  'crates/mapalicious/src/image\.rs:74:25: replace \+ with - in ',
+  'crates/mapalicious/src/image\.rs:83:25: replace \+ with - in ',
   # NetCDF's `Dataset::grid`: `lat_at < lon_at` to `<=`. The two are the places
   # of different dimensions, so never equal.
   # guard: op=< fn=Dataset::grid rows=1
@@ -41,7 +41,7 @@ exclude_re = [
   # `preview`: `- 180.0` to `+ 180.0` in a pixel's longitude. The two differ by
   # a whole turn, and `LandMask::at` takes longitudes modulo one.
   # guard: op=- fn=preview rows=1
-  'crates/mapalicious-cli/src/preview\.rs:53:65: replace - with \+ in ',
+  'crates/mapalicious-cli/src/preview\.rs:48:65: replace - with \+ in ',
   # Detection's `verdict`: `< CLOSE_STEP` to `<=`. `step / far` less 0.65 is a
   # multiple of 2^-54 wherever it comes near 0.15, and 0.15 is not one, so the
   # two are never equal.

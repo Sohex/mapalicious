@@ -3,7 +3,7 @@
 use std::io::Write;
 use std::time::Instant;
 
-use mapalicious::{Samples, Score, SearchOptions, Solution, SolveError, Solver, TetraRect, Tier};
+use mapalicious::{Samples, Score, SearchOptions, SolveError, Solver, TetraRect, verdict};
 use serde_json::{Map, Value};
 
 use crate::Failure;
@@ -95,46 +95,9 @@ fn recorded(score: Score) -> Map<String, Value> {
     .collect()
 }
 
-/// How good the answer is, in words.
-fn verdict(found: &Solution) -> Vec<String> {
-    let Score {
-        cut,
-        shape_excess,
-        misscaled,
-    } = found.score;
-    let percent = |share: f64| (share * 1000.0).round() / 10.0;
-    let (most_cut, most_wrong) = Tier::Usual.limits();
-    let usual = format!(
-        "{}% of the cut on land and {}% of the land badly mis-sized",
-        percent(most_cut),
-        percent(most_wrong)
-    );
-    let (cut_now, wrong_now) = found.tier.limits();
-    let how = match found.tier {
-        Tier::Usual => format!("within the usual limits: at most {usual}"),
-        Tier::Wider => format!(
-            "nothing was found within the usual limits, at most {usual}, so they were loosened \
-             to {}% and {}%",
-            percent(cut_now),
-            percent(wrong_now)
-        ),
-        Tier::Any => format!(
-            "nothing was found within the usual limits, at most {usual}, nor within loosened \
-             ones, so this is the best shape whatever the cut and the sizes"
-        ),
-    };
-    vec![
-        format!("{:.1}% of the map's cut is land", cut * 100.0),
-        format!("shapes on land are stretched by {shape_excess:.3} on average, 0 being true"),
-        format!("{:.1}% of the land is badly mis-sized", misscaled * 100.0),
-        how,
-    ]
-}
-
 #[cfg(test)]
 mod tests {
     use clap::Parser;
-    use mapalicious::Orientation;
 
     use super::*;
     use crate::args::{Cli, Command};
@@ -156,33 +119,5 @@ mod tests {
             ..SearchOptions::default()
         };
         assert_eq!(parsed(&["--seed", "7", "--trials", "9"]), want);
-    }
-
-    fn said(tier: Tier) -> String {
-        verdict(&Solution {
-            orientation: Orientation::IDENTITY,
-            score: Score {
-                cut: 0.125,
-                shape_excess: 0.25,
-                misscaled: 0.0625,
-            },
-            tier,
-        })
-        .join("\n")
-    }
-
-    #[test]
-    fn the_verdict_gives_the_scores_and_the_limits() {
-        let usual = said(Tier::Usual);
-        for part in [
-            "12.5% of the map's cut",
-            "stretched by 0.250",
-            "6.2% of the land",
-            "within the usual limits: at most 11% of the cut on land and 3% of the land",
-        ] {
-            assert!(usual.contains(part), "{part}: {usual}");
-        }
-        assert!(said(Tier::Wider).contains("loosened to 14.3% and 6%"));
-        assert!(said(Tier::Any).contains("whatever the cut and the sizes"));
     }
 }

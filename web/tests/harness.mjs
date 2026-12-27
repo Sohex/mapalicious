@@ -20,6 +20,7 @@ export const required = process.env.MAPALICIOUS_REQUIRE_GPU === '1';
 const TYPES = {
   '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript',
   '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg',
+  '.wasm': 'application/wasm',
 };
 
 export const scratch = () =>

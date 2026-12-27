@@ -31,6 +31,17 @@ pub struct Samples {
     misscaled: Vec<bool>,
 }
 
+/// Samples laid out as a shader takes them, in 32-bit floats.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PackedSamples {
+    /// Each border point's vector, and a zero.
+    pub border: Vec<f32>,
+    /// Each interior point's vector, and the area it stands for.
+    pub interior: Vec<f32>,
+    /// For each interior point its excess, and 1 if it is mis-scaled.
+    pub marks: Vec<f32>,
+}
+
 /// Samples that cannot be used: none on the border or inside, lists of
 /// different lengths, or a weight that is not a positive number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -239,6 +250,28 @@ impl Samples {
         })
     }
 
+    /// These samples for a shader.
+    #[must_use]
+    #[allow(clippy::cast_possible_truncation, reason = "to the shader's precision")]
+    pub fn packed(&self) -> PackedSamples {
+        let with = |v: [f64; 3], w: f64| [v[0], v[1], v[2], w].map(|c| c as f32);
+        PackedSamples {
+            border: self.border.iter().flat_map(|&v| with(v, 0.0)).collect(),
+            interior: self
+                .interior
+                .iter()
+                .zip(&self.globe)
+                .flat_map(|(&v, &globe)| with(v, globe))
+                .collect(),
+            marks: self
+                .excess
+                .iter()
+                .zip(&self.misscaled)
+                .flat_map(|(&e, &m)| [e as f32, f32::from(u8::from(m))])
+                .collect(),
+        }
+    }
+
     /// The points just inside the border.
     #[must_use]
     pub fn border(&self) -> &[[f64; 3]] {
@@ -289,6 +322,24 @@ mod tests {
                 assert!((g[axis] - w[axis]).abs() < tolerance, "{i}: {g:?} {w:?}");
             }
         }
+    }
+
+    #[test]
+    fn packing_keeps_each_sample_with_its_own() {
+        let samples = Samples::from_parts(
+            vec![[1.0, 2.0, 3.0]],
+            vec![[4.0, 5.0, 6.0], [7.0, 8.0, 9.0]],
+            vec![10.0, 11.0],
+            vec![0.5, 0.25],
+            vec![true, false],
+        )
+        .unwrap();
+        let want = PackedSamples {
+            border: vec![1.0, 2.0, 3.0, 0.0],
+            interior: vec![4.0, 5.0, 6.0, 10.0, 7.0, 8.0, 9.0, 11.0],
+            marks: vec![0.5, 1.0, 0.25, 0.0],
+        };
+        assert_eq!(samples.packed(), want);
     }
 
     #[test]

@@ -8,6 +8,10 @@ import { parseOrientation } from '../orientation.js';
 import { GRID, IDENTITY, gridPoints, lookup, matrix } from '../geometry.js';
 import { WIDTH } from '../generated.js';
 import { parseNpy } from './npy.js';
+import { connect } from '../ondemand/calls.js';
+import { createScorer } from '../ondemand/scorer.js';
+import { drawTiles } from '../ondemand/export.js';
+import { BATCH, drive } from '../ondemand/search.js';
 
 const fixture = async name =>
   parseNpy(await (await fetch(`/fixtures/points/tetra-rect_${name}.npy`)).arrayBuffer());
@@ -226,4 +230,178 @@ export async function sharper({ picture, width, height }) {
     }
   }
   return compare(halved, once, width);
+}
+
+// --- The scorer ------------------------------------------------------------
+
+const array = async name => parseNpy(await (await fetch(`/fixtures/${name}.npy`)).arrayBuffer());
+
+// The Python's samples, laid out as Samples::packed lays them.
+async function pythonsSamples() {
+  const [border, interior, globe, excess, misscaled] = await Promise.all(
+    ['border_vectors', 'interior_vectors', 'interior_globe', 'interior_excess',
+      'interior_misscaled'].map(name => array(`solver/samples/${name}`)));
+  const vectors = (from, w) => Float32Array.from({ length: from.shape[0] * 4 },
+    (_, i) => (i % 4 < 3 ? from.data[3 * (i >> 2) + i % 4] : w(i >> 2)));
+  return {
+    border: vectors(border, () => 0),
+    interior: vectors(interior, i => globe.data[i]),
+    marks: Float32Array.from({ length: 2 * excess.shape[0] },
+      (_, i) => (i % 2 ? misscaled.data[i >> 1] : excess.data[i >> 1])),
+  };
+}
+
+const pixelsOf = async url => {
+  const gpu = await renderer();
+  const { canvas } = await readPicture(await (await fetch(url)).blob(), gpu.maxSide, null);
+  const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+  return [data, canvas.width, canvas.height];
+};
+
+const WORLDS = ['vesper', 'earth-blue-marble', 'earth-natural-earth', 'synth-height',
+  'synth-labelled', 'synth-parchment', 'synth-political'];
+
+// The largest of the differences in each of the three scores: of `got`, four
+// numbers to an orientation, from `want`, three.
+function worst(got, want) {
+  const most = [0, 0, 0];
+  for (let i = 0; i < want.length; i++) {
+    const off = Math.abs(got[4 * Math.floor(i / 3) + i % 3] - want[i]);
+    most[i % 3] = Math.max(most[i % 3], Number.isNaN(off) ? 1e9 : off);
+  }
+  return most;
+}
+
+// The shader's scores against the fixtures' on the Python's samples, and
+// against the Rust's own on the samples the page solves with.
+export async function scores() {
+  const gpu = await renderer();
+  const code = await (await fetch(new URL('../ondemand/score.wgsl', import.meta.url))).text();
+  const worker = connect(new Worker(new URL('../ondemand/worker.js', import.meta.url),
+    { type: 'module' }));
+  try {
+    await worker.call('init', new URL('../pkg/mapalicious_wasm.js', import.meta.url).href);
+    await worker.call('detect', new Uint8ClampedArray([0, 0, 0, 255, 0, 0, 0, 255]), 2, 1);
+    const samples = await pythonsSamples();
+    const worlds = [...WORLDS.map(name => [name, `testworlds/${name}_land`, `solver-worlds/${name}`]),
+      ['synthetic', 'worlds/synthetic_land', 'solver/synthetic']];
+    const fixtures = {};
+    for (const [name, mask, directory] of worlds) {
+      await worker.call('upload', ...await pixelsOf(`/fixtures/${mask}.png`));
+      const world = await worker.call('start', 0, 1);
+      const [turns, want] = await Promise.all(
+        ['metric_quaternions', 'metrics'].map(n => array(`${directory}/${n}`)));
+      // Two jobs, the second not full.
+      const scorer = await createScorer(gpu.device, code, { ...world, ...samples }, 64);
+      fixtures[name] = worst(await scorer.score(Float32Array.from(turns.data)), want.data);
+      scorer.destroy();
+    }
+
+    // The last world's mask, scored in the jobs the page makes, against the Rust.
+    const world = await worker.call('start', 0, 1);
+    const turns = Float32Array.from({ length: 4 * 1100 }, (_, i) => Math.sin(1.3 * i * i + i));
+    for (let i = 0; i < turns.length; i += 4) {
+      const length = Math.hypot(...turns.subarray(i, i + 4));
+      for (let c = 0; c < 4; c++) turns[i + c] /= length;
+    }
+    const scorer = await createScorer(gpu.device, code, world);
+    const rust = worst(await scorer.score(turns), await worker.call('check', turns));
+    scorer.destroy();
+
+    // Nothing is land: nothing is cut, or distorted.
+    const sea = await createScorer(gpu.device, code,
+      { ...world, bits: new Uint32Array(world.bits.length) });
+    const none = Array.from(await sea.score(turns.slice(0, 16)));
+    sea.destroy();
+    return { fixtures, rust, none: Math.max(...none.map(v => (Number.isNaN(v) ? 1e9 : Math.abs(v)))) };
+  } finally {
+    worker.close();
+  }
+}
+
+// How two pictures of one size differ.
+export async function differ({ got, want }) {
+  const [a, b] = [await decoded(got), await decoded(want)];
+  if (a.width !== b.width || a.height !== b.height) {
+    return { size: [a.width, a.height, b.width, b.height] };
+  }
+  return compare(a.data, b.data, b.width);
+}
+
+// --- Saving a picture ------------------------------------------------------
+
+// Draws `picture` in tiles, as it is saved, and says how that differs from
+// `cli`, the command line's map of it, and from the same drawn all at once.
+export async function exported({ picture, cli, orientation, graticule, side }) {
+  const format = navigator.gpu.getPreferredCanvasFormat();
+  const gpu = await createRenderer(format, () => {});
+  const { canvas } = await readPicture(await (await fetch(picture)).blob(), gpu.maxSide);
+  await gpu.setPicture(canvas);
+  const want = await decoded(cli);
+  const { width, height } = want;
+  const rotation = matrix(parseOrientation(orientation).quaternion);
+  const drawn = async side => {
+    const pixels = new Uint8ClampedArray(4 * width * height);
+    await drawTiles({
+      renderer: gpu, format, width, height, across: WIDTH, side,
+      view: { rotation, graticule, dpr: 1, dim: 0.6 },
+      put: (from, tile) => {
+        for (let y = 0; y < tile.height; y++) {
+          pixels.set(from.subarray(4 * y * tile.width, 4 * (y + 1) * tile.width),
+            4 * ((tile.y + y) * width + tile.x));
+        }
+      },
+    });
+    return pixels;
+  };
+  const tiled = await drawn(side);
+  const whole = await drawn(Math.max(width, height) + 1);
+  gpu.device.destroy();
+  return { against: compare(tiled, want.data, width), seams: compare(tiled, whole, width) };
+}
+
+// --- Quality ---------------------------------------------------------------
+
+// Solves the mask in the picture at `mask` once for each seed, as the page does,
+// and gives each answer's score on Samples::dense and how long it took.
+export async function solves({ mask, seeds }) {
+  const gpu = await renderer();
+  const code = await (await fetch(new URL('../ondemand/score.wgsl', import.meta.url))).text();
+  const worker = connect(new Worker(new URL('../ondemand/worker.js', import.meta.url),
+    { type: 'module' }));
+  try {
+    await worker.call('init', new URL('../pkg/mapalicious_wasm.js', import.meta.url).href);
+    await worker.call('detect', new Uint8ClampedArray([0, 0, 0, 255, 0, 0, 0, 255]), 2, 1);
+    await worker.call('upload', ...await pixelsOf(mask));
+    const found = [];
+    for (const seed of seeds) {
+      const times = { score: 0, waits: 0 };
+      const start = performance.now();
+      const world = await worker.call('start', seed, BATCH);
+      const scorer = await createScorer(gpu.device, code, world);
+      times.start = performance.now() - start;
+      let searched = 0;
+      const answer = await drive({
+        call: async (op, ...args) => {
+          if (op === 'finish') searched = performance.now();
+          return worker.call(op, ...args);
+        },
+        score: async turns => {
+          const began = performance.now();
+          const scores = await scorer.score(turns);
+          times.score += performance.now() - began;
+          times.waits++;
+          return scores;
+        },
+        batch: world.batch, progress: () => {}, cancelled: () => false,
+      });
+      scorer.destroy();
+      times.finish = performance.now() - searched;
+      times.all = performance.now() - start;
+      found.push({ ...answer.score, times });
+    }
+    return found;
+  } finally {
+    worker.close();
+  }
 }

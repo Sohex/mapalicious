@@ -2,6 +2,15 @@
 
 use crate::RenderError;
 
+/// What shows where a picture can be seen through: a level of red, green or blue
+/// of a pixel that is `alpha` solid, on white paper.
+#[must_use]
+#[allow(clippy::cast_possible_truncation, reason = "a weighted mean of bytes")]
+pub fn on_white(level: u8, alpha: u8) -> u8 {
+    let (c, a) = (u32::from(level), u32::from(alpha));
+    ((c * a + 255 * (255 - a) + 127) / 255) as u8
+}
+
 /// A borrowed equirectangular picture of the globe: 8-bit RGB, three bytes to a
 /// pixel, row-major. North is at the top and the columns run from longitude
 /// -180 to 180, so the pixel at `(row, col)` is centred on longitude
@@ -105,6 +114,16 @@ impl<'a> Image<'a> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn what_is_seen_through_shows_white() {
+        use super::on_white;
+        assert_eq!((on_white(0, 0), on_white(10, 255)), (255, 10));
+        // 100 * 0.2 + 255 * 0.8, and a half rounding up.
+        assert_eq!(on_white(100, 51), 224);
+        assert_eq!(on_white(0, 128), 127);
+        assert_eq!(on_white(1, 127), 128);
+    }
+
     use super::*;
 
     /// A 4 x 2 image whose red is `10 * (4 * row + col)`, green that plus 1 and

@@ -6,7 +6,7 @@
 
 mod colour;
 mod confidence;
-mod grid;
+pub(super) mod grid;
 mod shrink;
 mod steps;
 
@@ -58,7 +58,7 @@ pub struct Detection {
     /// The mask's pixels sorted by colour.
     pub groups: Vec<ColourGroup>,
     /// The group of each pixel of the mask.
-    group_of: Vec<u8>,
+    pub(in crate::mask) group_of: Vec<u8>,
 }
 
 impl Detection {

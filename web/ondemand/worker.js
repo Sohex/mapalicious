@@ -1,0 +1,97 @@
+// Runs the wasm, off the page's thread. It only carries calls across.
+
+let wasm, land, solve;
+
+// What the page shows of the land.
+function describe() {
+  return {
+    width: land.width(),
+    height: land.height(),
+    grey: land.grey(),
+    fraction: land.land_fraction(),
+    source: land.source(),
+    confident: land.confident(),
+    report: land.report().split('\n').filter(Boolean),
+    groups: Array.from(land.groups()),
+    canUndo: land.can_undo(),
+  };
+}
+
+const OPS = {
+  async init(url) {
+    wasm = await import(url);
+    await wasm.default();
+  },
+  detect(rgba, width, height) {
+    land?.free();
+    land = null;
+    land = wasm.Land.detect(rgba, width, height);
+    return describe();
+  },
+  upload(rgba, width, height) {
+    land.upload(rgba, width, height);
+    return describe();
+  },
+  flipGroup(group) {
+    land.flip_group(group);
+    return describe();
+  },
+  flipRegion([x, y, z]) {
+    land.flip_region(x, y, z);
+    return describe();
+  },
+  invert() {
+    land.invert();
+    return describe();
+  },
+  undo() {
+    land.undo();
+    return describe();
+  },
+  start(seed, batch) {
+    solve?.free();
+    solve = null;
+    solve = new wasm.Solve(land, seed, batch);
+    return {
+      bits: land.bits(),
+      width: land.width(),
+      height: land.height(),
+      border: solve.border(),
+      interior: solve.interior(),
+      marks: solve.marks(),
+      batch: solve.next_batch(),
+    };
+  },
+  step(scores) {
+    solve.supply(scores);
+    return { batch: solve.next_batch(), progress: solve.progress() };
+  },
+  finish() {
+    // It gives up its memory.
+    const found = solve.finish();
+    solve = null;
+    const answer = {
+      quaternion: Array.from(found.quaternion),
+      score: { cut: found.cut, shape_excess: found.shape_excess, misscaled: found.misscaled },
+      verdict: found.verdict.split('\n'),
+    };
+    found.free();
+    return answer;
+  },
+  // Scores on the CPU, to test the shader against.
+  check: quaternions => solve.score_exactly(quaternions),
+};
+
+// One call at a time, so that none meets a half-made world.
+let queue = Promise.resolve();
+onmessage = ({ data: { id, op, args } }) => {
+  queue = queue.then(async () => {
+    try {
+      postMessage({ id, value: await OPS[op](...args) });
+      // While the card scores the first batch, work out what the end is judged by.
+      if (op === 'start') solve.prepare();
+    } catch (e) {
+      postMessage({ id, error: e?.message ?? String(e) });
+    }
+  });
+};

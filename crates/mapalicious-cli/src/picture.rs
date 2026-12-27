@@ -5,6 +5,7 @@ use std::io::{Cursor, Read};
 use std::path::Path;
 
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
+use mapalicious::on_white;
 
 use crate::Failure;
 use crate::kind::{SIGNATURE, is_netcdf};
@@ -20,8 +21,6 @@ const MAX_PIXELS: u64 = 1 << 28;
 /// The most the decoder may hold, and the biggest file read: enough for that
 /// world in 16-bit colour with alpha, uncompressed.
 const MAX_BYTES: u64 = 1 << 31;
-/// What shows through transparent parts.
-const PAPER: u32 = 255;
 /// 8-bit RGB, three bytes to a pixel, row-major, north at the top.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Picture {
@@ -213,7 +212,7 @@ pub(crate) fn to_rgb(image: DynamicImage) -> Picture {
             let [r, g, b, a] = [0, 1, 2, 3].map(|k| data[4 * i + k]);
             was_transparent |= a < u8::MAX;
             for (k, c) in [r, g, b].into_iter().enumerate() {
-                data[3 * i + k] = over_paper(c, a);
+                data[3 * i + k] = on_white(c, a);
             }
         }
         data.truncate(3 * width * height);
@@ -228,12 +227,6 @@ pub(crate) fn to_rgb(image: DynamicImage) -> Picture {
         rgb,
         was_transparent,
     }
-}
-
-#[allow(clippy::cast_possible_truncation, reason = "a weighted mean of bytes")]
-fn over_paper(colour: u8, alpha: u8) -> u8 {
-    let (c, a) = (u32::from(colour), u32::from(alpha));
-    ((c * a + PAPER * (255 - a) + 127) / 255) as u8
 }
 
 impl Picture {
