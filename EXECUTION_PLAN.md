@@ -904,3 +904,30 @@ coastlines after brotli, plus about 0.8 KB for the graticule.
 ### Face-mesh optimiser in Rust
 
 Until then, `tools/reference/` can generate meshes for other `area_weight` values.
+
+### Finding a sea that isn't blue
+
+Detection leans on blue hues, so it misreads painted and fantasy maps. Five of these are in
+`refs/fantasy-maps/` (git-ignored, licence unknown, so never commit them or anything made
+from them). All five are refused with a confidence of 0.00, which is right, but only one
+mask is close:
+
+| Map | Sea | What detection makes of it |
+|---|---|---|
+| ocean-world | dark blue | nearly right, but polar ice and snowy peaks are sea |
+| great-lagoon | teal | outer ocean right, the lagoon is land |
+| twin-lakes | teal | coastal shallows are land |
+| red-rock-isles | purple, with green inland seas | 85% land; bluish snow and rivers are sea |
+| shattered-ring | grey-green ink and paper | all land |
+
+In each of them the sea is easy to see as the **smooth** part, and the land as the rough one.
+Smoothness is used now only to settle small unsure areas.
+
+- [ ] Draw true masks for the five by hand, kept beside them.
+- [ ] Try "large, smooth and connected" as evidence for which colours are sea, along with
+      hue and not in place of it. It should help with grey, black, green and red seas too.
+- [ ] Try the simpler change on its own as well: more of teal counted as blue.
+- [ ] Watch for smooth deserts and ice, flat political maps, paper texture over everything,
+      and sea drawn with waves or hatching.
+- [ ] Hold some of the five back from tuning, and keep it only if no picture that is refused
+      now becomes confidently wrong, and none of the test worlds gets worse.
