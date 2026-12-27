@@ -907,27 +907,36 @@ Until then, `tools/reference/` can generate meshes for other `area_weight` value
 
 ### Finding a sea that isn't blue
 
-Detection leans on blue hues, so it misreads painted and fantasy maps. Five of these are in
+Detection leans on blue hues, so it misreads painted and fantasy maps. There are 21 in
 `refs/fantasy-maps/` (git-ignored, licence unknown, so never commit them or anything made
-from them). All five are refused with a confidence of 0.00, which is right, but only one
-mask is close:
+from them). It uses one, which looks right, and refuses the other 20 with a confidence of
+0.00. That is safe, but no help:
 
-| Map | Sea | What detection makes of it |
+| Style | Maps | What detection makes of it |
 |---|---|---|
-| ocean-world | dark blue | nearly right, but polar ice and snowy peaks are sea |
-| great-lagoon | teal | outer ocean right, the lagoon is land |
-| twin-lakes | teal | coastal shallows are land |
-| red-rock-isles | purple, with green inland seas | 85% land; bluish snow and rivers are sea |
-| shattered-ring | grey-green ink and paper | all land |
+| Dark blue sea | lake-country, ocean-world | first used at 0.85; second nearly right, but polar ice and snowy peaks are sea |
+| Teal watercolour | fjord-coast, great-lagoon, spice-isles, storybook-hills, twin-lakes | deep water right, shallows and lagoons are land |
+| Ink on parchment, grey-green sea | desert-heart, frostmarch, old-empire, shattered-ring, three-sisters | all land |
+| Alien colours: purple or dark green sea | crater-seas, red-rock-isles | sea is land; bluish snow is sea |
+| Political, cream sea, blue rivers | dozen-realms, river-leagues | all land but the rivers |
+| Black and white ink | broken-coast, circle-of-five, five-regions, lands-end, serpent-coast | patches of both |
 
-In each of them the sea is easy to see as the **smooth** part, and the land as the rough one.
-Smoothness is used now only to settle small unsure areas.
+In the first four styles the sea is easy to see as the **smooth** part, and the land as the
+rough one. Smoothness is used now only to settle small unsure areas.
 
-- [ ] Draw true masks for the five by hand, kept beside them.
+- [ ] Draw true masks by hand, kept beside them. Decide first whether polar ice counts as
+      land.
+- [ ] Try the simplest change on its own: more of teal counted as blue.
 - [ ] Try "large, smooth and connected" as evidence for which colours are sea, along with
       hue and not in place of it. It should help with grey, black, green and red seas too.
-- [ ] Try the simpler change on its own as well: more of teal counted as blue.
-- [ ] Watch for smooth deserts and ice, flat political maps, paper texture over everything,
-      and sea drawn with waves or hatching.
-- [ ] Hold some of the five back from tuning, and keep it only if no picture that is refused
-      now becomes confidently wrong, and none of the test worlds gets worse.
+- [ ] Political maps need another clue, if any: the sea is one flat colour, but so is each
+      country, and here the sea is cream.
+- [ ] The black and white ones have their sea hatched and much of their land blank, so
+      smoothness points the wrong way. Refusing them is a fine result; being confident and
+      wrong is not. Use them as traps.
+- [ ] Watch for smooth deserts and ice, paper texture over everything, and lettering.
+- [ ] Don't learn from the layout. All 21 have open sea at the left and right edges and ice
+      along the top and bottom, because they come from one source. Real worlds don't.
+- [ ] Hold back whole styles from tuning, not single maps, since maps of one style are nearly
+      alike. Keep a change only if no picture that is refused now becomes confidently wrong
+      and none of the test worlds gets worse.
