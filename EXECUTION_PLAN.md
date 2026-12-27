@@ -694,8 +694,13 @@ No WebAssembly yet.
       Automatic derivatives of longitude blow up at the antimeridian and draw a
       visible seam. The levels are averaged along each row by latitude, for the poles.
 - [x] Redraw only when something changes, so an idle page uses no power.
-- [ ] Meet the download target, or change it: 18.2 KB as written against 14.5 KB. Without
-      comments it is about 14.9 KB, and without indentation about 14.5 KB.
+- [ ] Meet the download target. It is the first TCP window: 10 segments, 14,600 bytes, so
+      that the whole viewer arrives in the server's first burst. That means one
+      self-contained page, compressed as a whole, of at most 13,200 bytes to leave room
+      for headers. The 18.2 KB measured now is separate files added up, which also take
+      several round trips. Joined into one page by a rough script it is 16.4 KB, or
+      13.2 to 13.3 KB without comments and indentation, so within reach of a small build
+      script. What is loaded on demand does not count towards it.
 - [ ] Try it in Chrome and Safari, on a real phone, and with a screen reader. Only
       Firefox on Linux has been tried. The CI jobs have not run on GitHub yet.
 
@@ -793,7 +798,7 @@ column is a goal, not a prediction.
 | Solve, native | 28 s (machine was busy) | under 3 s |
 | Solve, browser, on integrated graphics | n/a | under 3 s |
 | Detect land, browser | n/a | under 1 s |
-| Viewer with one projection (HTML, JS, WGSL; brotli) | n/a | 14.5 KB |
+| Viewer with one projection, as one page (brotli) | n/a | 13,200 bytes, 14.5 KB with headers |
 | Detection and search wasm (brotli), on demand | n/a | 60 KB |
 
 CI should fail if either download size is exceeded. Before optimising, re-time
