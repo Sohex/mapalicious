@@ -745,6 +745,35 @@ projection has none; Phase 7 will need them.
 - someone can drop in an Earth map, check the detected land, solve, and export a map
   without reading instructions.
 
+### Phase 6b: Goldberg and Gott's six measures
+
+A library module for judging maps, not a control in the page. The solver scores shape,
+area and cuts in its own way; Goldberg and Gott (2007) also measure **flexion** (how much
+great circles bend), **skewness** (how unevenly they are spaced along their length) and
+**distance** error.
+
+- [ ] All six for any `Projection`, by their definitions, needing only the inverse. Along a
+      great circle the globe's vector satisfies `V'' = -V`, which gives the plane curve's
+      second derivative from those of `V`.
+- [ ] Two versions: over the whole globe, which does not depend on orientation and compares
+      projections with one another; and over land only, with distances between pairs of
+      points on land, which does and compares orientations.
+- [ ] Report them beside the solver's scores. **Change what the solver aims for only as a
+      separate step**, if land-only values show that today's choice is poor on an axis it
+      ignores. A new term would also have to be written in WGSL.
+
+A rough trial over 300,000 points. The first row's published values are 0.51, 0.41, 0.64,
+0.60, 0.449 and 0.25:
+
+| | Isotropy | Area | Flexion | Skewness | Distance | Cuts |
+|---|---|---|---|---|---|---|
+| Equirectangular | 0.52 | 0.42 | 0.64 | 0.63 | 0.45 | 0.25 |
+| Tetrahedral rectangle | 0.25 | 0.26 | 0.53 | 0.28 | 0.40 | 0.50 |
+
+**Done when** the values match closed formulas where there are any (the tetrahedral cut is
+exactly 0.5) and the published ones to their stated precision, or the difference is
+explained (skewness above).
+
 ### Phase 7: The other six projections
 
 All of these go through the library, CLI and web app.
