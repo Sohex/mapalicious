@@ -12,7 +12,7 @@
 use super::{Table, to_vertex};
 
 /// Table points along each side of a face.
-pub(super) const FINE: u8 = 128;
+pub(crate) const FINE: u8 = 128;
 
 /// The disc's radius far from the vertices, in face sides.
 const RADIUS: f64 = 0.08;

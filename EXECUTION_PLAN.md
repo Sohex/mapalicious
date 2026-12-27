@@ -678,28 +678,41 @@ Vesper solves in 0.5 s on 16 threads and 7.6 s on one, on a busy machine; the Py
 
 No WebAssembly yet.
 
-- [ ] WGSL inverse: the 256x256 table of control points in a repeating texture,
-      orientation as a `mat3` uniform. It takes 12 texel fetches, and a second spline
-      close to the four vertices. The table must
-      come from the Rust, as a file written at build time that holds one copy of what
-      symmetry repeats: working it out in the page would be a second copy of the
-      smoothing. Measure what it adds to the download.
-- [ ] Load an image by drop or file picker, decoded by the browser. Downscale if
-      it exceeds the GPU's texture limit, and say so.
-- [ ] Drag to rotate so the grabbed point follows the cursor; wheel or pinch to
-      zoom; touch and keyboard support.
-- [ ] Graticule in the shader, using the same distance-over-gradient method.
-- [ ] Choose the texture detail level from the change in the **unit vector**.
+- [x] WGSL inverse: the 256x256 table of control points in a texture. The table and every
+      number the shader shares with the Rust are written by a Rust test
+      (`crates/mapalicious/src/web.rs`) into `web/table.bin` and `web/generated.*`, which
+      are committed; `cargo test` fails if they are stale. The table holds one copy of
+      what symmetry repeats and is 2.3 KB compressed.
+- [x] Load an image by drop or file picker, decoded by the browser. Downscale if
+      it exceeds the GPU's texture limit, and say so. Open and save orientation files.
+- [x] Drag to rotate so the grabbed point follows the cursor; wheel or pinch to
+      zoom; touch and keyboard support. Dragging looks points up in a grid that the same
+      WGSL works out once at the start, so there is no third inverse.
+- [x] Past the map's edge, its repeats are shown faded.
+- [x] Graticule in the shader, using the same distance-over-gradient method.
+- [x] Choose the texture detail level from the change in the **unit vector**.
       Automatic derivatives of longitude blow up at the antimeridian and draw a
-      visible seam.
-- [ ] Redraw only when something changes, so an idle page uses no power.
+      visible seam. The levels are averaged along each row by latitude, for the poles.
+- [x] Redraw only when something changes, so an idle page uses no power.
+- [ ] Meet the download target, or change it: 18.2 KB as written against 14.5 KB. Without
+      comments it is about 14.9 KB, and without indentation about 14.5 KB.
+- [ ] Try it in Chrome and Safari, on a real phone, and with a screen reader. Only
+      Firefox on Linux has been tried. The CI jobs have not run on GitHub yet.
+
+Measured: vectors within 4.5e-6 of the fixtures, on an AMD GPU and on lavapipe; a frame at
+1920x1080 with the graticule takes 8.9 ms on a Radeon 610M, 9.4 ms zoomed in on a vertex.
+Still written twice, each with a test holding the two together: the inverse, the graticule
+and sampling, the orientation file parser, and unpacking the table (whose Rust side is only
+a test). The Rust's rules for lines beside a cut are not in the shader, since this
+projection has none; Phase 7 will need them.
 
 **Done when**
 
 - a headless browser test computes the tetrahedral fixture points' vectors in a compute
-  shader and they match the Rust to 1e-5. CI has no GPU, so it needs a software Vulkan
+  shader and they match the Rust to 1e-5. CI has no GPU, so it uses a software Vulkan
   driver;
-- the parity test catches every breakage on the shader list;
+- pictures drawn by the page match those of `mapalicious render`;
+- the parity test catches every breakage on the shader list (`web/tests/breakages.mjs`, 45);
 - dragging holds 60 fps at 1920x1080 on integrated graphics.
 
 ### Phase 6: Detection and solver in the browser

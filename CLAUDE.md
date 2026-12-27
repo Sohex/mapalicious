@@ -1,6 +1,6 @@
 ## Status
 
-`EXECUTION_PLAN.md` is the source of truth for scope, design, phases and acceptance criteria. Read the relevant phase before starting work on it. Phase 0 (reference data, workspace, tooling) and Phase 1 (tetrahedral geometry) are done; Phase 2 (renderer and CLI) is done; Phase 3 (land and sea detection) is done; Phase 4 (solver) is done.
+`EXECUTION_PLAN.md` is the source of truth for scope, design, phases and acceptance criteria. Read the relevant phase before starting work on it. Phase 0 (reference data, workspace, tooling) and Phase 1 (tetrahedral geometry) are done; Phase 2 (renderer and CLI) is done; Phase 3 (land and sea detection) is done; Phase 4 (solver) is done; Phase 5 (web viewer) is done but for its download size and trying other browsers.
 
 Update this file as the workspace appears, particularly the Commands section.
 
@@ -33,6 +33,19 @@ cargo test --release -p mapalicious --features rayon --test large -- --ignored  
 cargo test --release -p mapalicious --features rayon --test solve -- --ignored --nocapture    # solver quality over seeds, about 70 s
 cargo build --release --target wasm32-unknown-unknown -p mapalicious -p mapalicious-wasm
 ```
+
+Web viewer (`web/`, no build step and no packages; tests need Node 22 or later and Firefox):
+
+```sh
+python3 -m http.server -d web 8000            # then open http://localhost:8000
+node --test 'web/tests/unit/*.test.mjs'
+node --test web/tests/gpu.test.mjs            # shader and page against the fixtures and the CLI
+node web/tests/breakages.mjs                  # the tests catch every listed shader breakage
+node web/tests/size.mjs                       # download size
+MAPALICIOUS_WRITE_WEB=1 cargo test --workspace web   # rewrite web/table.bin, generated.* and format.js
+```
+
+`MAPALICIOUS_VK_DRIVER=FILE.json` picks the Vulkan driver, and `MAPALICIOUS_REQUIRE_GPU=1` makes a missing WebGPU browser an error instead of a skip. Don't edit the generated files by hand.
 
 Mutation testing and scripts:
 

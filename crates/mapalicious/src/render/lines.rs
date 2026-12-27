@@ -1,7 +1,7 @@
 //! What is drawn over the picture: the graticule and the outline, and what they
 //! need to know about a sample's neighbours.
 
-const BACKGROUND_HALO: [f64; 3] = [6.0, 10.0, 16.0];
+pub(crate) const BACKGROUND_HALO: [f64; 3] = [6.0, 10.0, 16.0];
 const WHITE: [f64; 3] = [255.0, 255.0, 255.0];
 const OUTLINE: [f64; 3] = [196.0, 204.0, 214.0];
 
@@ -14,7 +14,47 @@ const CUT_RATIO: f64 = 4.0;
 const CUT_FLOOR: f64 = 1.0 / 1_048_576.0;
 
 /// Maps from this many pixels wide up have lines of full width.
-const FULL_LINES: f64 = 1000.0;
+pub(crate) const FULL_LINES: f64 = 1000.0;
+
+/// One stroke of the graticule, over every line of latitude or of longitude.
+#[derive(Clone, Copy)]
+pub(crate) struct Layer {
+    /// Meridians rather than parallels.
+    pub meridians: bool,
+    /// Degrees between its lines, or `None` for the graticule's spacing.
+    pub spacing: Option<f64>,
+    /// In output pixels, on a map of full width.
+    pub half_width: f64,
+    pub colour: [f64; 3],
+    pub alpha: f64,
+}
+
+const fn layer(
+    meridians: bool,
+    spacing: Option<f64>,
+    half_width: f64,
+    colour: [f64; 3],
+    alpha: f64,
+) -> Layer {
+    Layer {
+        meridians,
+        spacing,
+        half_width,
+        colour,
+        alpha,
+    }
+}
+
+/// The strokes in the order they are drawn: a dark halo under a light line, then
+/// the equator, prime meridian and antimeridian heavier.
+pub(crate) const LINES: [Layer; 6] = [
+    layer(false, None, 1.7, BACKGROUND_HALO, 0.32),
+    layer(true, None, 1.7, BACKGROUND_HALO, 0.32),
+    layer(false, None, 0.65, WHITE, 0.60),
+    layer(true, None, 0.65, WHITE, 0.60),
+    layer(false, Some(180.0), 0.95, WHITE, 0.80),
+    layer(true, Some(180.0), 0.95, WHITE, 0.80),
+];
 
 /// How much narrower the lines of a map `width` pixels wide are. They thin as
 /// the square root of the width, so that a small map is not all graticule and
@@ -131,8 +171,7 @@ pub(super) struct Field {
     pub gradient: f64,
 }
 
-/// Draws the graticule over one sample: a dark halo under a light line, then
-/// the equator, prime meridian and antimeridian heavier. Line widths are in
+/// Draws the graticule over one sample, [`LINES`] in turn. Line widths are in
 /// output pixels, and `scale` turns them into samples: the supersampling factor
 /// times [`line_scale`].
 pub(super) fn graticule(
@@ -142,16 +181,15 @@ pub(super) fn graticule(
     spacing: f64,
     scale: f64,
 ) -> [f64; 3] {
-    for (field, spacing, half_width, line, alpha) in [
-        (lat, spacing, 1.7, BACKGROUND_HALO, 0.32),
-        (lon, spacing, 1.7, BACKGROUND_HALO, 0.32),
-        (lat, spacing, 0.65, WHITE, 0.60),
-        (lon, spacing, 0.65, WHITE, 0.60),
-        (lat, 180.0, 0.95, WHITE, 0.80),
-        (lon, 180.0, 0.95, WHITE, 0.80),
-    ] {
-        let covered = coverage(field.degrees, spacing, field.gradient, half_width * scale);
-        colour = blend(colour, line, covered * alpha);
+    for line in LINES {
+        let field = if line.meridians { lon } else { lat };
+        let covered = coverage(
+            field.degrees,
+            line.spacing.unwrap_or(spacing),
+            field.gradient,
+            line.half_width * scale,
+        );
+        colour = blend(colour, line.colour, covered * line.alpha);
     }
     colour
 }

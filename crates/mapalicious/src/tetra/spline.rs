@@ -5,7 +5,7 @@
 /// The twelve nodes a triangle's patch depends on, as lattice offsets from the
 /// first of its corners `(0, 0)`, `(1, 0)` and `(0, 1)`: the corners, the node
 /// across each side, and two beyond each corner.
-pub(super) const STENCIL: [(i32, i32); 12] = [
+pub(crate) const STENCIL: [(i32, i32); 12] = [
     (0, 0),
     (1, 0),
     (0, 1),

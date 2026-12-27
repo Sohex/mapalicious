@@ -1,7 +1,7 @@
 //! Drawing a map: one inverse projection per sample, a small tile at a time.
 
-mod lines;
-mod sampling;
+pub(crate) mod lines;
+pub(crate) mod sampling;
 
 use std::error::Error;
 use std::fmt;

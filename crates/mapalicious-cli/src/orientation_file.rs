@@ -208,6 +208,53 @@ mod tests {
         }
     }
 
+    /// The web viewer reads the same files with its own parser. Both are held to
+    /// one list of what to take and what to refuse.
+    #[test]
+    fn the_web_viewers_cases_are_read_the_same_way() {
+        let cases = include_str!("../../../web/tests/orientation-cases.json");
+        let cases: Vec<Value> = serde_json::from_str(cases).unwrap();
+        assert!(cases.len() >= 20);
+        for case in cases {
+            let name = case["name"].as_str().unwrap();
+            let got = OrientationFile::parse(case["text"].as_str().unwrap().as_bytes());
+            match (got, case["error"].as_str()) {
+                (Ok(file), None) => {
+                    let want = case["quaternion"].as_array().unwrap();
+                    for (got, want) in file.orientation.quaternion().into_iter().zip(want) {
+                        let off = got - want.as_f64().unwrap();
+                        assert!(off.abs() < 1e-15, "{name}: {off}");
+                    }
+                }
+                (Err(got), Some(want)) => assert!(got.contains(want), "{name}: {got}"),
+                (got, _) => panic!("{name}: {got:?}"),
+            }
+        }
+    }
+
+    /// The names the viewer checks a file against come from here. To write them:
+    /// `MAPALICIOUS_WRITE_WEB=1 cargo test -p mapalicious-cli web`.
+    #[test]
+    fn the_web_viewers_format_is_up_to_date() {
+        let want = format!(
+            "// Written by crates/mapalicious-cli/src/orientation_file.rs. Do not edit.\n\
+             export const VERSION = {VERSION};\n\
+             export const PROJECTION = {PROJECTION:?};\n\
+             export const MESH = {MESH:?};\n\
+             export const UNSMOOTHED_MESH = {UNSMOOTHED_MESH:?};\n"
+        );
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/format.js");
+        if std::env::var_os("MAPALICIOUS_WRITE_WEB").is_some() {
+            std::fs::write(&path, &want).unwrap();
+        }
+        let got = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            got.replace("\r\n", "\n"),
+            want,
+            "web/format.js is out of date: run MAPALICIOUS_WRITE_WEB=1 cargo test -p mapalicious-cli web"
+        );
+    }
+
     #[test]
     fn what_is_written_is_the_documented_layout() {
         let file = OrientationFile {

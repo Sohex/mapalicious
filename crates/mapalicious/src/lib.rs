@@ -10,6 +10,8 @@ mod render;
 mod solve;
 mod sphere;
 mod tetra;
+#[cfg(test)]
+mod web;
 
 pub use image::Image;
 pub use mask::{

@@ -16,7 +16,7 @@ use crate::{Image, Projection};
 
 /// The samples along each side of a pixel when the source is not much finer
 /// than the map.
-const USUAL: usize = 2;
+pub(crate) const USUAL: usize = 2;
 /// Points along each side of the grid that measures the map's scale.
 const PROBES: usize = 64;
 

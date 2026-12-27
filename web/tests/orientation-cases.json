@@ -1,0 +1,22 @@
+[
+  { "name": "plain", "text": "{\"version\":1,\"projection\":\"tetra-rect\",\"mesh\":\"n16-w0.5-smooth\",\"quaternion\":[0.5,-0.5,0.5,-0.5]}", "quaternion": [0.5, -0.5, 0.5, -0.5] },
+  { "name": "off unit length", "text": "{\"version\":1,\"projection\":\"tetra-rect\",\"mesh\":\"n16-w0.5-smooth\",\"quaternion\":[2,-2,2,-2]}", "quaternion": [0.5, -0.5, 0.5, -0.5] },
+  { "name": "huge", "text": "{\"version\":1,\"projection\":\"tetra-rect\",\"mesh\":\"n16-w0.5-smooth\",\"quaternion\":[0,3e300,0,4e300]}", "quaternion": [0, 0.6, 0, 0.8] },
+  { "name": "extras, score and byte order mark", "text": "\ufeff{\"version\":1,\"projection\":\"tetra-rect\",\"mesh\":\"n16-w0.5-smooth\",\"quaternion\":[1,0,0,0],\"note\":[1],\"score\":{\"cut\":0.25}}", "quaternion": [1, 0, 0, 0] },
+  { "name": "null score", "text": "{\"version\":1,\"projection\":\"tetra-rect\",\"mesh\":\"n16-w0.5-smooth\",\"quaternion\":[1,0,0,0],\"score\":null}", "quaternion": [1, 0, 0, 0] },
+  { "name": "another version", "text": "{\"version\":2}", "error": "version 2 is not supported" },
+  { "name": "version as text", "text": "{\"version\":\"1\"}", "error": "version \"1\"" },
+  { "name": "no version", "text": "{\"projection\":\"tetra-rect\"}", "error": "no \"version\"" },
+  { "name": "not an object", "text": "[1]", "error": "no \"version\"" },
+  { "name": "another projection", "text": "{\"version\":1,\"projection\":\"dymaxion\",\"mesh\":\"n16-w0.5-smooth\",\"quaternion\":[1,0,0,0]}", "error": "projection \"dymaxion\"" },
+  { "name": "another mesh", "text": "{\"version\":1,\"projection\":\"tetra-rect\",\"mesh\":\"n8-w0.5\",\"quaternion\":[1,0,0,0]}", "error": "mesh \"n8-w0.5\" is not supported" },
+  { "name": "the unsmoothed mesh", "text": "{\"version\":1,\"projection\":\"tetra-rect\",\"mesh\":\"n16-w0.5\",\"quaternion\":[1,0,0,0]}", "error": "solve again" },
+  { "name": "no mesh", "text": "{\"version\":1,\"projection\":\"tetra-rect\",\"quaternion\":[1,0,0,0]}", "error": "missing field `mesh`" },
+  { "name": "three numbers", "text": "{\"version\":1,\"projection\":\"tetra-rect\",\"mesh\":\"n16-w0.5-smooth\",\"quaternion\":[1,0,0]}", "error": "not 3" },
+  { "name": "five numbers", "text": "{\"version\":1,\"projection\":\"tetra-rect\",\"mesh\":\"n16-w0.5-smooth\",\"quaternion\":[1,0,0,0,0]}", "error": "not 5" },
+  { "name": "text in the quaternion", "text": "{\"version\":1,\"projection\":\"tetra-rect\",\"mesh\":\"n16-w0.5-smooth\",\"quaternion\":[1,0,0,\"0\"]}", "error": "not an orientation file" },
+  { "name": "all zeros", "text": "{\"version\":1,\"projection\":\"tetra-rect\",\"mesh\":\"n16-w0.5-smooth\",\"quaternion\":[0,0,0,0]}", "error": "all zeros" },
+  { "name": "out of range", "text": "{\"version\":1,\"projection\":\"tetra-rect\",\"mesh\":\"n16-w0.5-smooth\",\"quaternion\":[1e999,0,0,0]}", "error": "not JSON" },
+  { "name": "score as a number", "text": "{\"version\":1,\"projection\":\"tetra-rect\",\"mesh\":\"n16-w0.5-smooth\",\"quaternion\":[1,0,0,0],\"score\":3}", "error": "not an orientation file" },
+  { "name": "cut short", "text": "{\"version\":1,", "error": "not JSON" }
+]

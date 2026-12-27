@@ -19,15 +19,15 @@
 mod mesh;
 #[cfg(test)]
 pub(crate) use mesh::support as mesh_support;
-mod smooth;
-mod spline;
+pub(crate) mod smooth;
+pub(crate) mod spline;
 
 use crate::{Extent, Projection};
 
-const SQRT_3: f64 = 1.732_050_807_568_877_2;
+pub(crate) const SQRT_3: f64 = 1.732_050_807_568_877_2;
 
 /// The rest tetrahedron, four corners of a cube.
-const CORNERS: [[f64; 3]; 4] = [
+pub(crate) const CORNERS: [[f64; 3]; 4] = [
     [1.0, 1.0, 1.0],
     [1.0, -1.0, -1.0],
     [-1.0, 1.0, -1.0],
@@ -35,11 +35,11 @@ const CORNERS: [[f64; 3]; 4] = [
 ];
 
 /// Which corner is at lattice point `(i, j)`, indexed by `[i mod 2][j mod 2]`.
-const VERTEX: [[usize; 2]; 2] = [[3, 0], [2, 1]];
+pub(crate) const VERTEX: [[usize; 2]; 2] = [[3, 0], [2, 1]];
 
 /// Within this distance of a vertex, in face sides, the spline gives way to a
 /// cone. A spline is smooth, and a smooth map has no slope at a cone point.
-const BLEND: f64 = 0.02;
+pub(crate) const BLEND: f64 = 0.02;
 
 /// A tabulation of the sphere points at the points of a refined lattice.
 #[derive(Clone, Debug)]
@@ -203,7 +203,7 @@ impl Table {
 /// The corner weights of each smoothed table point of a face, for barycentric
 /// integers in descending order, at `[first][second]`. The rest follow by
 /// symmetry.
-fn smoothed_weights() -> Vec<Vec<[f64; 3]>> {
+pub(crate) fn smoothed_weights() -> Vec<Vec<[f64; 3]>> {
     let mesh = Table::develop(mesh::N, mesh::weights);
     let disc = smooth::disc();
     let corners = CORNERS.map(normalise);
