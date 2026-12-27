@@ -924,8 +924,14 @@ from them). It uses one, which looks right, and refuses the other 20 with a conf
 In the first four styles the sea is easy to see as the **smooth** part, and the land as the
 rough one. Smoothness is used now only to settle small unsure areas.
 
-- [ ] Draw true masks by hand, kept beside them. Decide first whether polar ice counts as
-      land.
+- [ ] Draw true masks by hand, kept beside them, with polar ice as land.
+- [ ] **Ice counts as land** unless it fades into the water, as Vesper's sea ice does. This
+      should also bring back Greenland on Natural Earth. Calling everything pale land is too
+      blunt: it took Natural Earth from 97.9% to 99.2% right, but Vesper from 97.5% to
+      93.7%, and confident mistakes on 160 generated worlds from 1 to 18. The sharpness of
+      the ice's edge is the clue to improve; it is used today and still loses Greenland.
+- [ ] One choice for a person to make when that is wrong, "ice is land" or "ice is sea", in
+      the page and as a CLI option.
 - [ ] Try the simplest change on its own: more of teal counted as blue.
 - [ ] Try "large, smooth and connected" as evidence for which colours are sea, along with
       hue and not in place of it. It should help with grey, black, green and red seas too.
