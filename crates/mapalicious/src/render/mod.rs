@@ -18,7 +18,8 @@ pub const BACKGROUND: [u8; 3] = [13, 16, 21];
 
 /// The longest side of an output, in pixels.
 const MAX_SIDE: usize = 1 << 16;
-/// The most pixels in an output, which is 768 MiB of RGB.
+/// The most pixels in an output, which is 768 MiB of RGB, or 1 GiB with the
+/// outside left transparent.
 const MAX_PIXELS: u64 = 1 << 28;
 /// The most samples along each side of a pixel.
 const MAX_SUPERSAMPLE: usize = 8;
@@ -44,6 +45,9 @@ pub struct RenderOptions {
     pub graticule: Option<f64>,
     /// Whether to draw the edge of the area that has a map.
     pub outline: bool,
+    /// Leave what is off the map transparent, and give the picture an alpha
+    /// channel, instead of painting it [`BACKGROUND`].
+    pub transparent: bool,
 }
 
 impl Default for RenderOptions {
@@ -54,15 +58,20 @@ impl Default for RenderOptions {
             supersample: None,
             graticule: Some(30.0),
             outline: true,
+            transparent: false,
         }
     }
 }
 
-/// A drawn map: 8-bit RGB, three bytes to a pixel, row-major, top row first.
+/// A drawn map: 8-bit, row-major, top row first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Map {
     pub width: usize,
     pub height: usize,
+    /// Bytes to a pixel: 3, red, green and blue, or with
+    /// [`RenderOptions::transparent`] 4, those and then alpha, not
+    /// premultiplied.
+    pub channels: usize,
     pub data: Vec<u8>,
 }
 
@@ -259,10 +268,12 @@ fn draw(
         supersample,
         columns: width * supersample,
         rows: height * supersample,
+        fills: fills(projection),
     };
     let tile = tile.unwrap_or_else(|| tile_side(supersample));
-    let mut data = vec![0; width * height * 3];
-    let tiles = tiles(&mut data, width, tile);
+    let channels = if options.transparent { 4 } else { 3 };
+    let mut data = vec![0; width * height * channels];
+    let tiles = tiles(&mut data, width, channels, tile);
     #[cfg(feature = "rayon")]
     let tiles = tiles.into_par_iter();
     #[cfg(not(feature = "rayon"))]
@@ -271,6 +282,7 @@ fn draw(
     Map {
         width,
         height,
+        channels,
         data,
     }
 }
@@ -289,24 +301,37 @@ struct Tile<'a> {
     rows: Vec<&'a mut [u8]>,
 }
 
-/// Cuts a picture `width` pixels wide into tiles of `side` pixels a side, less
-/// at the right and bottom edges.
-fn tiles(data: &mut [u8], width: usize, side: usize) -> Vec<Tile<'_>> {
+/// Cuts a picture `width` pixels wide, `channels` bytes to each, into tiles of
+/// `side` pixels a side, less at the right and bottom edges.
+fn tiles(data: &mut [u8], width: usize, channels: usize, side: usize) -> Vec<Tile<'_>> {
     let mut tiles = Vec::new();
-    for (band, pixels) in data.chunks_mut(width * 3 * side).enumerate() {
+    for (band, pixels) in data.chunks_mut(width * channels * side).enumerate() {
         let first = tiles.len();
         tiles.extend((0..width).step_by(side).map(|left| Tile {
             left,
             top: band * side,
             rows: Vec::new(),
         }));
-        for row in pixels.chunks_mut(width * 3) {
-            for (tile, part) in tiles[first..].iter_mut().zip(row.chunks_mut(side * 3)) {
+        for row in pixels.chunks_mut(width * channels) {
+            for (tile, part) in tiles[first..]
+                .iter_mut()
+                .zip(row.chunks_mut(side * channels))
+            {
                 tile.rows.push(part);
             }
         }
     }
     tiles
+}
+
+/// Whether a map reaches the four corners of its extent.
+fn fills(projection: &dyn Projection) -> bool {
+    let e = projection.extent();
+    [e.x_min, e.x_max].into_iter().all(|x| {
+        [e.y_min, e.y_max]
+            .into_iter()
+            .all(|y| projection.inverse(x, y).is_some())
+    })
 }
 
 /// What every tile is drawn from. Sample rows and columns are those of the
@@ -320,6 +345,9 @@ struct Scene<'a> {
     supersample: usize,
     columns: usize,
     rows: usize,
+    /// Whether the map fills its extent, so that the picture's border is no
+    /// edge of the map.
+    fills: bool,
 }
 
 /// The samples of a tile and those around it, row-major.
@@ -384,17 +412,35 @@ impl Scene<'_> {
             }
         }
         lines::distance_to_zero(&mut samples.clear, samples.width);
+        if !self.fills {
+            self.end_at_border(&mut samples);
+        }
         samples
     }
 
-    /// The colour of one sample.
+    /// Makes what lies beyond the picture count as off the map, so that a map
+    /// which only touches its box is outlined there too, and no graticule line
+    /// runs out of it.
+    fn end_at_border(&self, samples: &mut Samples) {
+        let (top, left, width) = (samples.top, samples.left, samples.width);
+        for (at, clear) in samples.clear.iter_mut().enumerate() {
+            let (row, col) = (top + at / width, left + at % width);
+            let beyond = (row + 1)
+                .min(self.rows - row)
+                .min(col + 1)
+                .min(self.columns - col);
+            *clear = (*clear).min(u8::try_from(beyond).unwrap_or(u8::MAX));
+        }
+    }
+
+    /// The colour of one sample, or `None` off the map.
     #[allow(clippy::cast_precision_loss, reason = "at most MAX_SUPERSAMPLE")]
-    fn colour(&self, samples: &Samples, row: usize, col: usize) -> [f64; 3] {
+    fn colour(&self, samples: &Samples, row: usize, col: usize) -> Option<[f64; 3]> {
         let (row, col, width) = (row - samples.top, col - samples.left, samples.width);
         let at = row * width + col;
         let clear = usize::from(samples.clear[at]);
         if clear == 0 {
-            return BACKGROUND.map(f64::from);
+            return None;
         }
         let mut colour = self.source.sample(samples.lon[at], samples.lat[at]);
         if let Some(spacing) = self.options.graticule
@@ -417,7 +463,7 @@ impl Scene<'_> {
         if self.options.outline && clear <= self.supersample.div_ceil(2) {
             colour = lines::outline(colour);
         }
-        colour
+        Some(colour)
     }
 
     /// Fills a tile.
@@ -431,28 +477,39 @@ impl Scene<'_> {
         let n = self.supersample;
         let (top, left) = (tile.top * n, tile.left * n);
         let bottom = top + tile.rows.len() * n;
-        let right = left + tile.rows[0].len() / 3 * n;
+        let channels = if self.options.transparent { 4 } else { 3 };
+        let right = left + tile.rows[0].len() / channels * n;
         let samples = self.samples(
             self.widened(top..bottom, self.rows),
             self.widened(left..right, self.columns),
         );
         let pixels = tile.rows.iter_mut().enumerate().flat_map(|(j, part)| {
-            let pixels = part.as_chunks_mut::<3>().0.iter_mut().enumerate();
+            let pixels = part.chunks_exact_mut(channels).enumerate();
             pixels.map(move |(i, pixel)| (top + j * n, left + i * n, pixel))
         });
+        // What a sample off the map adds to its pixel: nothing where it is
+        // to be seen through, which then weighs on the alpha alone.
+        let outside = (!self.options.transparent).then(|| BACKGROUND.map(f64::from));
         for (row, col, pixel) in pixels {
-            let mut sum = [0.0; 3];
+            let (mut sum, mut covered) = ([0.0; 3], 0_u32);
             for r in row..row + n {
                 for c in col..col + n {
-                    let colour = self.colour(&samples, r, c);
+                    let Some(colour) = self.colour(&samples, r, c).or(outside) else {
+                        continue;
+                    };
+                    covered += 1;
                     for (total, value) in sum.iter_mut().zip(colour) {
                         *total += value;
                     }
                 }
             }
+            // To the nearest level, halves to even.
+            let level = |value: f64| value.round_ties_even().clamp(0.0, 255.0) as u8;
             for (byte, total) in pixel.iter_mut().zip(sum) {
-                // To the nearest level, halves to even.
-                *byte = (total / (n * n) as f64).round_ties_even().clamp(0.0, 255.0) as u8;
+                *byte = level(total / f64::from(covered.max(1)));
+            }
+            if let Some(alpha) = pixel.get_mut(3) {
+                *alpha = level(f64::from(covered) * 255.0 / (n * n) as f64);
             }
         }
     }

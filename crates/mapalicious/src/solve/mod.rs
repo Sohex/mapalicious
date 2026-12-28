@@ -65,6 +65,20 @@ impl fmt::Display for SolveError {
 
 impl std::error::Error for SolveError {}
 
+impl SolveError {
+    /// Refuses a world that leaves nothing to choose between.
+    pub(crate) fn check(mask: &LandMask) -> Result<(), Self> {
+        let land = mask.land_fraction();
+        if land < LEAST {
+            return Err(Self::NoLand(land));
+        }
+        if land > 1.0 - LEAST {
+            return Err(Self::NoSea(land));
+        }
+        Ok(())
+    }
+}
+
 /// Scores orientations of one world's mask.
 #[derive(Clone, Debug)]
 pub struct Solver<'a> {
@@ -79,13 +93,7 @@ impl<'a> Solver<'a> {
     /// [`SolveError::NoLand`] or [`SolveError::NoSea`] if less than 0.1% of the
     /// globe is one or the other.
     pub fn new(mask: &'a LandMask, samples: &'a Samples) -> Result<Self, SolveError> {
-        let land = mask.land_fraction();
-        if land < LEAST {
-            return Err(SolveError::NoLand(land));
-        }
-        if land > 1.0 - LEAST {
-            return Err(SolveError::NoSea(land));
-        }
+        SolveError::check(mask)?;
         Ok(Self {
             mask,
             samples,

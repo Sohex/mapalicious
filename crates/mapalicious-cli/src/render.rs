@@ -1,36 +1,93 @@
 //! `mapalicious render`.
 
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use mapalicious::{
-    Orientation, RenderError, RenderOptions, TetraRect, map_size, render_overwriting,
+    Cuts, Image, Map, Orientation, ProjectionKind, RenderError, RenderOptions, map_size, render,
+    render_overwriting,
 };
 
 use crate::args::RenderArgs;
 use crate::config::InputConfig;
 use crate::orientation_file::OrientationFile;
-use crate::output::{Format, Target};
+use crate::output::{self, Format, Target};
 use crate::picture::Picture;
 use crate::style::Style;
 use crate::{Failure, Selection, kind, picture};
 
+/// One map to be drawn.
+struct Job {
+    projection: Box<dyn Cuts>,
+    orientation: Option<Orientation>,
+    output: PathBuf,
+    target: Target,
+}
+
+/// The maps asked for, each with everything that can be checked of it.
+fn jobs(args: &RenderArgs, options: &RenderOptions) -> Result<Vec<Job>, Failure> {
+    let bad_options = |e: RenderError| Failure::Usage(e.to_string());
+    let kinds = if args.all {
+        ProjectionKind::ALL.map(Some).to_vec()
+    } else {
+        vec![args.projection]
+    };
+    let job = |asked: Option<ProjectionKind>| {
+        let (file, output) = match asked {
+            Some(kind) if args.all => (
+                args.orientation
+                    .as_deref()
+                    .map(|path| output::named(path, kind.name())),
+                output::named(&args.output, kind.name()),
+            ),
+            _ => (args.orientation.clone(), args.output.clone()),
+        };
+        let file = file
+            .map(|path| OrientationFile::read_for(&path, asked))
+            .transpose()?;
+        let kind = (file.as_ref().map(|file| file.projection))
+            .or(asked)
+            .unwrap_or(ProjectionKind::TetraRect);
+        let projection = kind.build();
+        map_size(projection.as_ref(), options).map_err(bad_options)?;
+        Ok((
+            projection,
+            file.map(|file| file.orientation).or(args.quaternion),
+            output,
+        ))
+    };
+    let checked = kinds
+        .into_iter()
+        .map(job)
+        .collect::<Result<Vec<_>, Failure>>()?;
+    checked
+        .into_iter()
+        .map(|(projection, orientation, output)| {
+            Ok(Job {
+                projection,
+                orientation,
+                target: Target::new(&output, &args.input)?,
+                output,
+            })
+        })
+        .collect()
+}
+
 pub(crate) fn run(args: &RenderArgs, log: &mut dyn Write) -> Result<(), Failure> {
     // Everything that can be wrong is checked before the slow parts.
-    let projection = TetraRect::new();
     let options = options(args);
-    let bad_options = |e: RenderError| Failure::Usage(e.to_string());
-    map_size(&projection, &options).map_err(bad_options)?;
     let format = Format::of(&args.output)?;
-    let orientation = match (&args.orientation, args.quaternion) {
-        (Some(path), _) => Some(OrientationFile::read(path)?.orientation),
-        (None, orientation) => orientation,
-    };
+    if args.transparent && format == Format::Jpeg {
+        return Err(Failure::Usage(format!(
+            "{}: a JPEG cannot be transparent; write a .png, or leave out --transparent",
+            args.output.display()
+        )));
+    }
     let (selection, style) = choices(args)?;
     let netcdf = kind::is_netcdf_file(&args.input);
     check_kind(args, netcdf)?;
-    let target = Target::new(&args.output, &args.input)?;
+    let jobs = jobs(args, &options)?;
 
     let start = Instant::now();
     let (mut picture, notes) = if netcdf {
@@ -40,13 +97,12 @@ pub(crate) fn run(args: &RenderArgs, log: &mut dyn Write) -> Result<(), Failure>
     };
     let name = args.input.display();
     // Said only once nothing is left that could stop the drawing.
-    let orientation = orientation.unwrap_or_else(|| {
+    if jobs.iter().any(|job| job.orientation.is_none()) {
         note(
             log,
             "no --orientation or --quaternion, so the globe is in its rest position",
         );
-        Orientation::IDENTITY
-    });
+    }
     if picture.was_transparent {
         note(
             log,
@@ -70,36 +126,43 @@ pub(crate) fn run(args: &RenderArgs, log: &mut dyn Write) -> Result<(), Failure>
     picture.recentre(args.center_lon.unwrap_or(0.0));
     let read = start.elapsed();
 
-    let start = Instant::now();
-    let map = render_overwriting(
-        (width, height),
-        &mut picture.rgb,
-        &projection,
-        orientation,
-        &options,
-    )
-    .map_err(|e| Failure::Failed(format!("{name}: {e}")))?;
-    drop(picture);
-    let drawn = start.elapsed();
+    let failed = |e: RenderError| Failure::Failed(format!("{name}: {e}"));
+    let mut jobs = jobs.into_iter().peekable();
+    while let Some(job) = jobs.next() {
+        let start = Instant::now();
+        let orientation = job.orientation.unwrap_or(Orientation::IDENTITY);
+        let projection = job.projection.as_ref();
+        // The last map may use the picture up, which saves memory.
+        let map: Map = if jobs.peek().is_some() {
+            Image::new(width, height, &picture.rgb)
+                .and_then(|image| render(&image, projection, orientation, &options))
+        } else {
+            let rgb = &mut picture.rgb;
+            render_overwriting((width, height), rgb, projection, orientation, &options)
+        }
+        .map_err(failed)?;
+        let drawn = start.elapsed();
 
-    let start = Instant::now();
-    // The sides of a map are limited well below `u32`.
-    let side = |n: usize| u32::try_from(n).expect("a map's side");
-    target.write(|to| format.encode(to, side(map.width), side(map.height), &map.data))?;
-    let saved = start.elapsed();
+        let start = Instant::now();
+        // The sides of a map are limited well below `u32`.
+        let side = |n: usize| u32::try_from(n).expect("a map's side");
+        job.target
+            .write(|to| format.encode(to, side(map.width), side(map.height), &map.data))?;
+        let saved = start.elapsed();
 
-    note(
-        log,
-        &format!(
-            "wrote {} ({} x {}): read {:.1} s, drawn {:.1} s, saved {:.1} s",
-            args.output.display(),
-            map.width,
-            map.height,
-            read.as_secs_f64(),
-            drawn.as_secs_f64(),
-            saved.as_secs_f64(),
-        ),
-    );
+        note(
+            log,
+            &format!(
+                "wrote {} ({} x {}): read {:.1} s, drawn {:.1} s, saved {:.1} s",
+                job.output.display(),
+                map.width,
+                map.height,
+                read.as_secs_f64(),
+                drawn.as_secs_f64(),
+                saved.as_secs_f64(),
+            ),
+        );
+    }
     Ok(())
 }
 
@@ -171,6 +234,7 @@ fn options(args: &RenderArgs) -> RenderOptions {
             args.graticule.or(defaults.graticule)
         },
         outline: !args.no_outline,
+        transparent: args.transparent,
     }
 }
 
@@ -207,12 +271,14 @@ mod tests {
             "--graticule",
             "15",
             "--no-outline",
+            "--transparent",
         ];
         let want = RenderOptions {
             width: 7,
             supersample: Some(3),
             graticule: Some(15.0),
             outline: false,
+            transparent: true,
         };
         assert_eq!(parsed(&flags), want);
         assert_eq!(parsed(&["--no-graticule"]).graticule, None);

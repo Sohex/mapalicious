@@ -831,21 +831,29 @@ America: that is where the mis-scaled land comes from. It is still within the 3%
 
 ### Phase 7: The other six projections
 
-All of these go through the library, CLI and web app.
+All of these go through the library, CLI and web app. The first four are done in the
+library and CLI (7a); the butterfly and Dymaxion (7b) and the web app (7c) are to do.
 
-- [ ] **Equal Earth and both Lambert plates.** Short formulas; port directly.
-- [ ] **Winkel tripel.** The Python solves it with 40 Newton steps and finite
-      differences of 1e-6, which is below what 32-bit floats can resolve. Use an
-      exact derivative in both Rust and WGSL.
+- [x] **Equal Earth and both Lambert plates.** Within 2e-15 of the forward formulas, but for
+      2.3e-8 at Equal Earth's poles, which finding a place from its height cannot better.
+- [x] **Winkel tripel.** The Python solves it with 40 Newton steps and finite
+      differences of 1e-6, which is below what 32-bit floats can resolve. The Rust uses the
+      exact derivative, at most 7 steps, and is within 2e-15. WGSL is to do the same.
+- [x] The border is exact, where the Python lets Winkel tripel and Equal Earth run a little
+      over. Pictures differ from its only within 2 pixels of the edge.
+- [x] One list of projections (`ProjectionKind`), which every command goes by.
 - [ ] **Butterfly and Dymaxion**, sharing one flat-net implementation
       (`PolyhedralNet`): at most 20 triangles, passed to the shader as uniforms.
 - [ ] Their orientation searches:
-  - central meridian and hemisphere meridian, one-degree sweeps;
+  - [x] central meridian and hemisphere meridian, one-degree sweeps, the same as the
+    Python's on all eight worlds. The polar plate is cut along the equator whatever its
+    meridian, so that is the cut it reports;
   - butterfly vertex longitude and join, scored on its cut meridians;
   - Dymaxion attitude (1,500 trials), then `choose_net`, which derives a net to
     suit the world, rejecting nets that overlap themselves.
-- [ ] Areas outside the map: background colour, or transparent for PNG.
-- [ ] `--projection NAME`, `--all`, and a picker in the web app. Dragging works in
+- [x] Areas outside the map: background colour, or `--transparent` for PNG.
+- [x] `--projection NAME` and `--all`. The orientation file says which projection it is for.
+- [ ] A picker in the web app. Dragging works in
       every projection. Load each projection's shader on demand to keep the first
       download small.
 
@@ -858,13 +866,26 @@ All of these go through the library, CLI and web app.
   scores equally well;
 - the Dymaxion scores at least as well as the Python's, as a median over 10 seeds.
 
+What 7a leaves:
+
+- Winkel tripel takes 3.5 s at 4000 wide on 4 busy cores, over the 2 s target; the others
+  take 0.8 to 1.7 s. Time it on a quiet machine, and start its steps nearer if it is slow;
+- by Goldberg and Gott's measures Winkel tripel and Lambert come out as published, but for
+  Winkel's skewness (0.377 for 0.34), where a separate sum from the forward formulas agrees
+  with ours. Equal Earth's isotropy and skewness come out 0.01 and 0.035 low, because the
+  survey is too coarse at its pole lines;
+- the web app refuses the new orientation files until 7c.
+
 ### Phase 8: Release v1
 
 - [ ] README leading with a picture and the web link. Move over the Python
       README's explanation of the projection and its limits; it is good and
       should not be lost.
 - [ ] Demo page with Vesper and Earth ready to load.
-- [ ] A full mutation run over everything in scope, with no survivors.
+- [ ] A full mutation run over everything in scope, with no survivors. It matters more than
+      it seems: until 7a a test failed by chance about once in 1,000 runs, and from then on a
+      mutation run took every later mutant for caught. The test is mended and the random
+      cases are now fixed, but earlier phases' results may have hidden survivors.
 - [ ] A short guide to using your own `.nc` files, with worked examples.
 - [ ] Rustdoc on the public API, `--help` with examples, a changelog.
 - [ ] Publish the library and CLI to crates.io, binaries for Linux, macOS and

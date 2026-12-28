@@ -288,6 +288,7 @@ fn error(
         supersample,
         graticule: None,
         outline: false,
+        ..RenderOptions::default()
     };
     let image = Image::new(source.width, source.height, &source.data).unwrap();
     let got = render(&image, &TetraRect::new(), orientation, &options).unwrap();

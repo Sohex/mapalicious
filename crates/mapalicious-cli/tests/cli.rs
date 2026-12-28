@@ -336,7 +336,8 @@ fn mistakes_on_the_command_line_are_usage_errors() {
             &["--quaternion", "1,0,0,0", "--orientation", "o.json"],
             "cannot be used with",
         ),
-        (&["--projection", "equal-earth"], "unexpected argument"),
+        (&["--projection", "dymaxion"], "invalid value"),
+        (&["--projection", "lambert", "--all"], "cannot be used with"),
     ] {
         // Told before the input is looked for, and nothing is written.
         let mut args = vec!["render", "missing.png", "-o", "map.png"];
@@ -501,10 +502,15 @@ fn help_and_version_go_to_stdout() {
         "--range",
         "--values",
         "Cynthia Brewer",
+        "--projection",
+        "--all",
+        "--transparent",
+        "winkel-tripel",
+        "Lambert equal-area",
     ] {
         assert!(help.contains(option), "{option}");
     }
-    assert!(!help.contains("--projection"));
+    assert!(!help.contains("AuthaGraph"));
 }
 
 /// Runs `mapalicious info` in `dir`: its status, stdout and stderr.

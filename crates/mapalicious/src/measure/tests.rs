@@ -601,3 +601,30 @@ fn a_place_must_be_clear_of_every_edge() {
         assert!(!clear_at(x, y), "{x} {y}");
     }
 }
+
+/// A line of a cut is measured in about the same number of pieces however many
+/// corners it is given by.
+#[test]
+fn a_cuts_pieces_are_shared_among_its_stretches() {
+    let detail = Detail {
+        rows: 4,
+        directions: 1,
+        pairs: 16,
+    };
+    for (cuts, want) in [
+        (
+            (|| vec![vec![(0.0, 0.0), (1.0, 0.0)]]) as fn() -> Vec<Vec<(f64, f64)>>,
+            2000,
+        ),
+        // Two thousand over three stretches, rounded up.
+        (|| vec![vec![(0.0, 0.0); 4]], 3 * 667),
+        (|| vec![vec![(0.0, 0.0); 2001]], 2000),
+        (|| vec![vec![(0.0, 0.0); 2]; 2], 4000),
+    ] {
+        let map = Plane {
+            cuts,
+            ..EQUIRECTANGULAR
+        };
+        assert_eq!(Survey::with(&map, detail).cuts.len(), want);
+    }
+}

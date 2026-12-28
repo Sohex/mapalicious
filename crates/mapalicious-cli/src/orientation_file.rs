@@ -6,19 +6,21 @@
 //!   "quaternion": [1.0, 0.0, 0.0, 0.0],
 //!   "score": { "cut": 0.0, "shape_excess": 0.0, "misscaled": 0.0 } }
 //! ```
+//!
+//! `mesh` belongs to the tetrahedral rectangle alone. The score of the other
+//! projections is `{ "cut": 0.0 }`, the share of their cut that is on land.
 
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
-use mapalicious::Orientation;
+use mapalicious::{Orientation, ProjectionKind};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::Failure;
 
 const VERSION: u64 = 1;
-const PROJECTION: &str = "tetra-rect";
 /// The tetrahedron's subdivision, area weight and smoothing, which the library
 /// has built in.
 const MESH: &str = "n16-w0.5-smooth";
@@ -32,6 +34,7 @@ const MAX_BYTES: u64 = 1 << 20;
 /// What an orientation file holds.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OrientationFile {
+    pub projection: ProjectionKind,
     pub orientation: Orientation,
     /// How good a solver found it. What is in it depends on the projection.
     pub score: Option<Map<String, Value>>,
@@ -42,7 +45,8 @@ pub struct OrientationFile {
 struct Fields {
     version: u64,
     projection: String,
-    mesh: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mesh: Option<String>,
     quaternion: Vec<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     score: Option<Map<String, Value>>,
@@ -70,23 +74,15 @@ impl OrientationFile {
         }
         let fields: Fields =
             serde_json::from_value(value).map_err(|e| format!("not an orientation file: {e}"))?;
-        if fields.projection != PROJECTION {
+        let Some(projection) = ProjectionKind::from_name(&fields.projection) else {
             return Err(format!(
-                "projection {:?} is not supported, only {PROJECTION:?}",
-                fields.projection
+                "projection {:?} is not supported, only {}",
+                fields.projection,
+                ProjectionKind::ALL.map(ProjectionKind::name).join(", ")
             ));
-        }
-        if fields.mesh == UNSMOOTHED_MESH {
-            return Err(format!(
-                "mesh {UNSMOOTHED_MESH:?} is the map as it was before it was smoothed: \
-                 solve again to get an orientation for {MESH:?}"
-            ));
-        }
-        if fields.mesh != MESH {
-            return Err(format!(
-                "mesh {:?} is not supported, only {MESH:?}",
-                fields.mesh
-            ));
+        };
+        if projection == ProjectionKind::TetraRect {
+            check_mesh(fields.mesh.as_deref())?;
         }
         let &[w, x, y, z] = fields.quaternion.as_slice() else {
             return Err(format!(
@@ -97,9 +93,30 @@ impl OrientationFile {
         let orientation = Orientation::new(w, x, y, z)
             .ok_or_else(|| "the quaternion is all zeros, which is no rotation".to_owned())?;
         Ok(Self {
+            projection,
             orientation,
             score: fields.score,
         })
+    }
+
+    /// Reads a file that has to agree with the projection asked for, if one
+    /// was.
+    ///
+    /// # Errors
+    ///
+    /// A [`Failure`] naming the file.
+    pub fn read_for(path: &Path, asked: Option<ProjectionKind>) -> Result<Self, Failure> {
+        let file = Self::read(path)?;
+        match asked {
+            Some(asked) if asked != file.projection => Err(Failure::Usage(format!(
+                "{}: the file is for {}, not {}; leave out --projection, or give the file \
+                 that goes with it",
+                path.display(),
+                file.projection.name(),
+                asked.name()
+            ))),
+            _ => Ok(file),
+        }
     }
 
     /// Reads a file.
@@ -128,14 +145,26 @@ impl OrientationFile {
     pub fn to_json(&self) -> String {
         let fields = Fields {
             version: VERSION,
-            projection: PROJECTION.to_owned(),
-            mesh: MESH.to_owned(),
+            projection: self.projection.name().to_owned(),
+            mesh: (self.projection == ProjectionKind::TetraRect).then(|| MESH.to_owned()),
             quaternion: self.orientation.quaternion().to_vec(),
             score: self.score.clone(),
         };
         let mut text = serde_json::to_string_pretty(&fields).expect("plain data");
         text.push('\n');
         text
+    }
+}
+
+fn check_mesh(mesh: Option<&str>) -> Result<(), String> {
+    match mesh {
+        None => Err("not an orientation file: missing field `mesh`".to_owned()),
+        Some(UNSMOOTHED_MESH) => Err(format!(
+            "mesh {UNSMOOTHED_MESH:?} is the map as it was before it was smoothed: \
+             solve again to get an orientation for {MESH:?}"
+        )),
+        Some(MESH) => Ok(()),
+        Some(mesh) => Err(format!("mesh {mesh:?} is not supported, only {MESH:?}")),
     }
 }
 
@@ -167,6 +196,31 @@ mod tests {
         );
         let file = OrientationFile::parse(text.as_bytes()).unwrap();
         assert_eq!(file.score.unwrap()["cut"], 0.25);
+    }
+
+    /// Only the tetrahedral rectangle has a mesh.
+    #[test]
+    fn the_other_projections_need_no_mesh() {
+        for kind in ProjectionKind::ALL {
+            let file = OrientationFile {
+                projection: kind,
+                orientation: Orientation::IDENTITY,
+                score: None,
+            };
+            let text = file.to_json();
+            let tetra = kind == ProjectionKind::TetraRect;
+            assert_eq!(text.contains("\"mesh\""), tetra, "{text}");
+            assert_eq!(OrientationFile::parse(text.as_bytes()), Ok(file));
+        }
+        let text = GOOD.replace("tetra-rect", "lambert");
+        let got = OrientationFile::parse(text.as_bytes()).unwrap();
+        assert_eq!(got.projection, ProjectionKind::Lambert);
+        let text = GOOD.replace("tetra-rect", "mollweide");
+        let got = OrientationFile::parse(text.as_bytes()).unwrap_err();
+        assert!(
+            got.contains("only tetra-rect, equal-earth, lambert,"),
+            "{got}"
+        );
     }
 
     #[test]
@@ -236,10 +290,12 @@ mod tests {
     /// `MAPALICIOUS_WRITE_WEB=1 cargo test -p mapalicious-cli web`.
     #[test]
     fn the_web_viewers_format_is_up_to_date() {
+        // The viewer draws this one projection.
+        let projection = ProjectionKind::TetraRect.name();
         let want = format!(
             "// Written by crates/mapalicious-cli/src/orientation_file.rs. Do not edit.\n\
              export const VERSION = {VERSION};\n\
-             export const PROJECTION = {PROJECTION:?};\n\
+             export const PROJECTION = {projection:?};\n\
              export const MESH = {MESH:?};\n\
              export const UNSMOOTHED_MESH = {UNSMOOTHED_MESH:?};\n"
         );
@@ -258,6 +314,7 @@ mod tests {
     #[test]
     fn what_is_written_is_the_documented_layout() {
         let file = OrientationFile {
+            projection: ProjectionKind::TetraRect,
             orientation: Orientation::IDENTITY,
             score: None,
         };
@@ -306,6 +363,7 @@ mod tests {
             let mut score = Map::new();
             score.insert("cut".to_owned(), q[0].into());
             let file = OrientationFile {
+                projection: ProjectionKind::TetraRect,
                 orientation: Orientation::new(q[0], q[1], q[2], q[3]).unwrap(),
                 score: Some(score),
             };

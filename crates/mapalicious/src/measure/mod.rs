@@ -411,13 +411,16 @@ fn pairs_of(map: &dyn Projection, count: u32, h: f64) -> Vec<Pair> {
     each.filter_map(pair).collect()
 }
 
-/// Pieces that each straight stretch of a cut is measured in.
+/// Pieces that a line of a cut is measured in, or a little over: shared out
+/// among the straight stretches between its corners.
 const PIECES: u32 = 2000;
 
-fn cuts_of<P: Cuts>(map: &P) -> Vec<([f64; 3], f64)> {
+fn cuts_of(map: &dyn Cuts) -> Vec<([f64; 3], f64)> {
     let on = |(x, y): (f64, f64)| map.inverse(x, y).expect("a cut on the map");
     let mut out = Vec::new();
     for line in map.cuts() {
+        let stretches = u32::try_from(line.len() - 1).expect("a line's corners");
+        let pieces = PIECES.div_ceil(stretches);
         for ends in line.windows(2) {
             let (from, to) = (ends[0], ends[1]);
             // Exact all along a side that lies at one x or one y, so that a cut
@@ -428,9 +431,9 @@ fn cuts_of<P: Cuts>(map: &P) -> Vec<([f64; 3], f64)> {
                     from.1 + (to.1 - from.1) * share,
                 )
             };
-            for piece in 0..PIECES {
-                let edge = |i: u32| on(at(f64::from(i) / f64::from(PIECES)));
-                let middle = on(at(centred(0.0, 1.0, piece, PIECES)));
+            for piece in 0..pieces {
+                let edge = |i: u32| on(at(f64::from(i) / f64::from(pieces)));
+                let middle = on(at(centred(0.0, 1.0, piece, pieces)));
                 out.push((middle, angle(edge(piece), edge(piece + 1))));
             }
         }
@@ -446,7 +449,7 @@ impl Survey {
     ///
     /// As [`with`](Self::with).
     #[must_use]
-    pub fn new<P: Cuts>(map: &P) -> Self {
+    pub fn new(map: &dyn Cuts) -> Self {
         Self::with(map, Detail::default())
     }
 
@@ -456,7 +459,7 @@ impl Survey {
     ///
     /// If a corner or a piece of one of its cuts is not on the map.
     #[must_use]
-    pub fn with<P: Cuts>(map: &P, detail: Detail) -> Self {
+    pub fn with(map: &dyn Cuts, detail: Detail) -> Self {
         let e = map.extent();
         let h = STEP * (e.y_max - e.y_min);
         Self {

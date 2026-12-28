@@ -19,6 +19,19 @@ impl Orientation {
         z: 0.0,
     };
 
+    /// The turn about the polar axis that carries longitude 0 to `degrees`
+    /// east, which makes that the central meridian of a map.
+    #[must_use]
+    pub fn about_poles(degrees: f64) -> Self {
+        let (sin, cos) = (degrees.to_radians() / 2.0).sin_cos();
+        Self {
+            w: cos,
+            x: 0.0,
+            y: sin,
+            z: 0.0,
+        }
+    }
+
     /// The rotation given by a quaternion `(w, x, y, z)` of any length.
     /// `None` if it is zero or has a component that is not finite.
     #[must_use]

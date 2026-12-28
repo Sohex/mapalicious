@@ -64,4 +64,21 @@ exclude_re = [
   # averaged colours, one scaled or a constant, equal only to the last bit.
   # guard: op=< fn=teal_is_water rows=1
   'crates/mapalicious/src/mask/detect/steps\.rs:228:30: replace < with <= in ',
+  # Sweeps' `wrap`: `degrees + 180.0` to `degrees - 180.0`. The two differ by a
+  # whole turn, the modulus taken next, and the degrees are whole numbers.
+  # guard: op=+ fn=wrap rows=1
+  'crates/mapalicious/src/sweep\.rs:38:14: replace \+ with - in ',
+  # `Sweep::costs`: `wrap(c + 180.0)` to `wrap(c - 180.0)`, likewise a whole
+  # turn apart.
+  # guard: op=+ fn=Sweep::costs rows=1
+  'crates/mapalicious/src/sweep\.rs:70:90: replace \+ with - in ',
+  # Winkel's `forward`: `a > 0.05` to `>=`. Only at exactly that angle does the
+  # other branch run, and there the two agree to 2e-7 of a slope that only the
+  # Newton steps use, so the place found is the same.
+  # guard: op=> fn=forward rows=1
+  'crates/mapalicious/src/projections/winkel\.rs:53:23: replace > with >= in ',
+  # Winkel's `solve`: the squared miss `< CLOSE` to `<=`. A miss of exactly the
+  # limit then ends the steps one sooner, at a place already right to rounding.
+  # guard: op=< fn=solve rows=1
+  'crates/mapalicious/src/projections/winkel\.rs:102:42: replace < with <= in ',
 ]

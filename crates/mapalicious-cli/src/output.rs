@@ -37,7 +37,8 @@ impl Format {
         }
     }
 
-    /// Writes 8-bit RGB pixels in this format.
+    /// Writes 8-bit pixels in this format: RGB, or RGBA if `pixels` is four
+    /// bytes to each, which only PNG can hold.
     ///
     /// # Errors
     ///
@@ -47,18 +48,37 @@ impl Format {
         to: &mut dyn Write,
         width: u32,
         height: u32,
-        rgb: &[u8],
+        pixels: &[u8],
     ) -> ImageResult<()> {
-        let colour = ExtendedColorType::Rgb8;
+        let solid = width as usize * height as usize * 4 != pixels.len();
+        let colour = if solid {
+            ExtendedColorType::Rgb8
+        } else {
+            ExtendedColorType::Rgba8
+        };
         match self {
             Self::Png => {
                 PngEncoder::new_with_quality(to, CompressionType::Fast, FilterType::Adaptive)
-                    .write_image(rgb, width, height, colour)
+                    .write_image(pixels, width, height, colour)
             }
             Self::Jpeg => JpegEncoder::new_with_quality(to, JPEG_QUALITY)
-                .write_image(rgb, width, height, colour),
+                .write_image(pixels, width, height, colour),
         }
     }
+}
+
+/// `path` with `-name` added before its extension: `map.png` and `lambert`
+/// give `map-lambert.png`.
+#[must_use]
+pub fn named(path: &Path, name: &str) -> PathBuf {
+    let mut file = path.file_stem().unwrap_or_default().to_owned();
+    file.push("-");
+    file.push(name);
+    if let Some(extension) = path.extension() {
+        file.push(".");
+        file.push(extension);
+    }
+    path.with_file_name(file)
 }
 
 /// Where a file is going, found to be writable.
@@ -225,6 +245,17 @@ mod tests {
 
     fn target(path: &Path) -> Target {
         Target::new(path, Path::new("no such input")).unwrap()
+    }
+
+    #[test]
+    fn a_name_goes_before_the_extension() {
+        for (path, want) in [
+            ("map.png", "map-lambert.png"),
+            ("to/a.b.json", "to/a.b-lambert.json"),
+            ("plain", "plain-lambert"),
+        ] {
+            assert_eq!(named(Path::new(path), "lambert"), Path::new(want));
+        }
     }
 
     #[test]

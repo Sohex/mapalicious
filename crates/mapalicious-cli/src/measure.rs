@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 use std::io::Write;
 
-use mapalicious::{Measures, Orientation, Survey, TetraRect};
+use mapalicious::{Measures, Orientation, ProjectionKind, Survey};
 use serde_json::{Map, Value};
 
 use crate::Failure;
@@ -31,10 +31,13 @@ pub(crate) fn run(
     out: &mut dyn Write,
     log: &mut dyn Write,
 ) -> Result<(), Failure> {
-    let orientation = match (&args.orientation, args.quaternion) {
-        (Some(path), _) => Some(OrientationFile::read(path)?.orientation),
-        (None, orientation) => orientation,
-    };
+    let file = (args.orientation.as_deref())
+        .map(|path| OrientationFile::read_for(path, args.projection))
+        .transpose()?;
+    let kind = (file.as_ref().map(|file| file.projection))
+        .or(args.projection)
+        .unwrap_or(ProjectionKind::TetraRect);
+    let orientation = file.map(|file| file.orientation).or(args.quaternion);
     let found = match &args.input {
         None => None,
         Some(input) => {
@@ -65,7 +68,7 @@ pub(crate) fn run(
         }
     };
 
-    let survey = Survey::new(&TetraRect::new());
+    let survey = Survey::new(kind.build().as_ref());
     let globe = survey.globe();
     let orientation = orientation.unwrap_or(Orientation::IDENTITY);
     let land = match (&found, &args.input) {
@@ -79,7 +82,7 @@ pub(crate) fn run(
     };
 
     let text = if args.json {
-        json(&globe, land.as_ref().map(|land| (land, orientation)))
+        json(kind, &globe, land.as_ref().map(|land| (land, orientation)))
     } else {
         table(&globe, land.as_ref())
     };
@@ -127,11 +130,11 @@ fn object(measures: &Measures) -> Map<String, Value> {
         .collect()
 }
 
-fn json(globe: &Measures, land: Option<(&Measures, Orientation)>) -> String {
+fn json(kind: ProjectionKind, globe: &Measures, land: Option<(&Measures, Orientation)>) -> String {
     let mut whole = object(globe);
     whole.insert("sum".to_owned(), globe.sum().into());
     let mut all = Map::new();
-    all.insert("projection".to_owned(), "tetra-rect".into());
+    all.insert("projection".to_owned(), kind.name().into());
     all.insert("globe".to_owned(), whole.into());
     if let Some((land, orientation)) = land {
         all.insert(

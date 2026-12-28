@@ -7,10 +7,12 @@ mod mask;
 mod measure;
 mod orientation;
 mod projection;
+mod projections;
 mod render;
 mod report;
 mod solve;
 mod sphere;
+mod sweep;
 mod tetra;
 #[cfg(test)]
 mod web;
@@ -23,6 +25,7 @@ pub use mask::{
 pub use measure::{Detail, Measures, Survey};
 pub use orientation::Orientation;
 pub use projection::{Cuts, Extent, Projection};
+pub use projections::{EqualEarth, Lambert, Method, ProjectionKind, WinkelTripel};
 pub use render::{
     BACKGROUND, Map, RenderError, RenderOptions, map_size, render, render_overwriting,
 };
@@ -32,4 +35,5 @@ pub use solve::{
     Tier,
 };
 pub use sphere::{lonlat_from_vector, vector_from_lonlat};
+pub use sweep::{Sweep, Swept};
 pub use tetra::TetraRect;

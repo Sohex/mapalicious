@@ -81,6 +81,8 @@ fn small(supersample: usize) -> RenderOptions {
     }
 }
 
+/// Away from the picture's border, where the Python leaves out the outline of
+/// a map that only touches its box and runs the graticule to the edge.
 #[test]
 fn areas_with_no_map_match_the_python() {
     let want = include_bytes!("../../tests/data/holes.rgb");
@@ -89,13 +91,17 @@ fn areas_with_no_map_match_the_python() {
     for (s, want) in (1..).zip(pictures) {
         let got = holes(&small(s), 16);
         assert_eq!((got.width, got.height), (60, 30));
-        let differing = got
-            .data
-            .iter()
-            .zip(want.iter())
-            .filter(|(a, b)| a != b)
-            .count();
-        assert_eq!(differing, 0, "supersample {s}");
+        let pairs = got.data.chunks(3).zip(want.chunks(3));
+        let mut by_border = 0;
+        for (i, (a, b)) in pairs.enumerate() {
+            if a != b {
+                let (col, row) = (i % 60, i / 60);
+                let inside = (2..58).contains(&col) && (2..28).contains(&row);
+                assert!(!inside, "supersample {s} at {col} {row}");
+                by_border += 1;
+            }
+        }
+        assert!(by_border > 0, "supersample {s}: the discs touch the border");
     }
 }
 
@@ -149,7 +155,8 @@ fn a_tile_computes_only_its_samples_and_their_margin() {
         let counted = Counted(AtomicUsize::new(0));
         let options = small(supersample);
         render_in_tiles(&source, &counted, Orientation::IDENTITY, &options, 25).unwrap();
-        assert_eq!(counted.0.into_inner(), across * down);
+        // And one corner of the extent, which is off this map.
+        assert_eq!(counted.0.into_inner(), across * down + 1);
     }
 }
 
@@ -181,7 +188,8 @@ fn a_map_is_drawn_tile_by_tile() {
     let counted = Counted(AtomicUsize::new(0));
     render(&source, &counted, Orientation::IDENTITY, &options).unwrap();
     let (across, down) = (132 + 136 + 136 + 20, 132 + 76);
-    assert_eq!(counted.0.into_inner(), across * down);
+    // And one corner of the extent, which is off this map.
+    assert_eq!(counted.0.into_inner(), across * down + 1);
 }
 
 #[test]
@@ -195,7 +203,7 @@ fn every_pixel_is_in_one_tile() {
         (3, 65_536, 16),
     ] {
         let mut data = vec![0_u8; width * height * 3];
-        for tile in &mut tiles(&mut data, width, side) {
+        for tile in &mut tiles(&mut data, width, 3, side) {
             assert!(tile.rows.len() <= side);
             for (j, row) in tile.rows.iter_mut().enumerate() {
                 assert!(row.len() <= side * 3);
@@ -570,6 +578,7 @@ fn the_defaults_are_the_published_map_s() {
             supersample: None,
             graticule: Some(30.0),
             outline: true,
+            transparent: false,
         }
     );
 }
@@ -743,6 +752,7 @@ fn colours_are_rounded_halves_to_even() {
         supersample: Some(2),
         graticule: None,
         outline: false,
+        transparent: false,
     };
     // 56.5 goes down to 56, 57.5 up to 58, and 57 stays.
     for (grey, want) in [(100, 56), (101, 57), (102, 58)] {
@@ -774,6 +784,7 @@ fn the_outline_keeps_its_width() {
             supersample: Some(supersample as usize),
             graticule: None,
             outline: true,
+            transparent: false,
         };
         let got = render(&source, &Right, Orientation::IDENTITY, &options).unwrap();
         let share = f64::from(supersample.div_ceil(2)) / f64::from(supersample);
@@ -797,6 +808,7 @@ fn small_tetra(data: &[u8], width: usize, supersample: Option<usize>) -> Map {
         supersample,
         graticule: None,
         outline: false,
+        transparent: false,
     };
     let turn = Orientation::new(0.9, 0.3, -0.2, 0.25).unwrap();
     render(&source, &TetraRect::new(), turn, &options).unwrap()
@@ -887,4 +899,108 @@ fn the_size_is_known_without_drawing() {
         map_size(&crate::TetraRect::new(), &options),
         Err(RenderError::Supersample(9))
     );
+}
+
+/// What is off the map is left clear, and a pixel partly on it is as solid as
+/// the share of its samples that are, in the colour of those.
+#[test]
+fn a_transparent_map_is_clear_where_there_is_no_map() {
+    for supersample in [1, 2, 3] {
+        let solid = holes(&small(supersample), 16);
+        let options = RenderOptions {
+            transparent: true,
+            ..small(supersample)
+        };
+        let clear = holes(&options, 16);
+        assert_eq!((solid.channels, clear.channels), (3, 4));
+        assert_eq!(clear.data.len(), 60 * 30 * 4);
+        assert_eq!(holes(&options, 7), clear, "supersample {supersample}");
+        let mut partly = 0;
+        for (got, over) in clear.data.chunks(4).zip(solid.data.chunks(3)) {
+            let alpha = f64::from(got[3]) / 255.0;
+            // Laid on the background, it is the map drawn without
+            // transparency, to the rounding of the two.
+            for k in 0..3 {
+                let shown = f64::from(got[k]) * alpha + f64::from(BACKGROUND[k]) * (1.0 - alpha);
+                assert!(
+                    (shown - f64::from(over[k])).abs() <= 1.5,
+                    "{got:?} {over:?}"
+                );
+            }
+            // Alpha takes the levels of whole samples.
+            let count = u32::try_from(supersample * supersample).unwrap();
+            let samples = alpha * f64::from(count);
+            assert!((samples - samples.round()).abs() < 0.02, "{alpha}");
+            if got[3] == 0 {
+                assert_eq!(got, [0; 4]);
+            }
+            partly += usize::from(got[3] > 0 && got[3] < 255);
+        }
+        assert_eq!(partly > 20, supersample > 1, "{partly}");
+    }
+}
+
+/// A disc that just touches the four sides of its picture, all one place.
+struct Disc;
+
+impl Projection for Disc {
+    fn extent(&self) -> Extent {
+        Extent {
+            x_min: -1.0,
+            x_max: 1.0,
+            y_min: -1.0,
+            y_max: 1.0,
+        }
+    }
+
+    fn inverse(&self, x: f64, y: f64) -> Option<[f64; 3]> {
+        (x.hypot(y) <= 1.0).then(|| vector_from_lonlat(15.0, 15.0))
+    }
+}
+
+/// Where a map only touches the picture's border it is outlined there as
+/// everywhere else, whereas one that fills the picture never is.
+#[test]
+fn a_map_touching_the_border_is_outlined_there() {
+    let data = [100; 6];
+    let source = Image::new(2, 1, &data).unwrap();
+    let options = RenderOptions {
+        width: 41,
+        supersample: Some(1),
+        graticule: None,
+        ..RenderOptions::default()
+    };
+    let map = render(&source, &Disc, Orientation::IDENTITY, &options).unwrap();
+    let at = |map: &Map, col: usize, row: usize| map.data[(row * 41 + col) * 3];
+    let edge = at(&map, 20, 0);
+    assert_ne!(edge, 100, "the top of the disc");
+    for (col, row) in [(0, 20), (40, 20), (20, 40)] {
+        assert_eq!(at(&map, col, row), edge, "{col} {row}");
+    }
+    assert_eq!(at(&map, 20, 1), 100);
+    assert_eq!(at(&map, 1, 20), 100);
+    assert_eq!(at(&map, 20, 39), 100);
+    assert_eq!(at(&map, 39, 20), 100);
+
+    let full = Degrees::new(-10.0, 10.0, -10.0, 10.0);
+    let map = render(&source, &full, Orientation::IDENTITY, &options).unwrap();
+    assert!(map.data.iter().all(|&v| v == 100));
+}
+
+/// A map fills its box only if it reaches all four corners.
+#[test]
+fn one_missing_corner_is_enough() {
+    struct Cut(f64, f64);
+    impl Projection for Cut {
+        fn extent(&self) -> Extent {
+            Disc.extent()
+        }
+        fn inverse(&self, x: f64, y: f64) -> Option<[f64; 3]> {
+            (x * self.0 + y * self.1 < 1.9).then_some([0.0, 0.0, 1.0])
+        }
+    }
+    for (a, b) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+        assert!(!fills(&Cut(a, b)), "{a} {b}");
+    }
+    assert!(fills(&Cut(0.0, 0.0)));
 }

@@ -2,8 +2,9 @@
 
 use std::path::PathBuf;
 
+use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser};
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use mapalicious::Orientation;
+use mapalicious::{Orientation, ProjectionKind};
 
 use crate::land_test::LandTest;
 use crate::selection::{self, Selection};
@@ -228,10 +229,15 @@ pub(crate) struct MaskArgs {
 /// says how. A mask found by the look of a picture that is not to be trusted
 /// stops the command, unless given --accept-low-confidence.
 ///
-/// The search tries 40,000 random orientations and refines the best of them. It
-/// looks for true shapes on land, with at most 11% of the map's border on land
-/// and at most 3% of the land badly mis-sized, and says when it had to allow
-/// more. The same seed gives the same answer.
+/// For the tetrahedral rectangle, the search tries 40,000 random orientations
+/// and refines the best of them. It looks for true shapes on land, with at most
+/// 11% of the map's border on land and at most 3% of the land badly mis-sized,
+/// and says when it had to allow more. The same seed gives the same answer.
+///
+/// The other projections only turn about the poles, and every whole degree is
+/// tried for the meridian in the middle: the one which cuts through least land.
+/// The polar Lambert plate is cut along the equator whatever that meridian is,
+/// and takes the one that winkel-tripel takes.
 #[derive(Debug, Args)]
 #[command(after_help = "Examples:\n  \
     mapalicious solve world.png -o orientation.json --preview check.png\n  \
@@ -271,6 +277,16 @@ pub(crate) struct SolveArgs {
     /// Random orientations to start from [default: 40000]
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=10_000_000))]
     pub(crate) trials: Option<u32>,
+
+    /// Which map to solve for [default: tetra-rect]
+    #[arg(long, value_name = "NAME", value_parser = projections())]
+    pub(crate) projection: Option<ProjectionKind>,
+
+    /// Solve for every projection, writing one file for each, named after the
+    /// output with the projection added: o.json gives o-tetra-rect.json,
+    /// o-equal-earth.json and so on
+    #[arg(long, conflicts_with = "projection")]
+    pub(crate) all: bool,
 
     #[command(flatten)]
     pub(crate) netcdf: NetcdfArgs,
@@ -322,6 +338,10 @@ pub(crate) struct MeasureArgs {
     #[arg(long)]
     pub(crate) json: bool,
 
+    /// Which map to judge [default: the orientation file's, or else tetra-rect]
+    #[arg(long, value_name = "NAME", value_parser = projections())]
+    pub(crate) projection: Option<ProjectionKind>,
+
     #[command(flatten)]
     pub(crate) land: LandArgs,
 
@@ -339,7 +359,7 @@ pub(crate) struct MeasureArgs {
     pub(crate) netcdf: NetcdfArgs,
 }
 
-/// Draw a map on the tetrahedral rectangle.
+/// Draw a map.
 ///
 /// The input is a grid in a NetCDF file, or a PNG or JPEG picture of the whole
 /// globe in the equirectangular layout: twice as wide as it is tall, north at the top, longitude -180 at the
@@ -354,6 +374,7 @@ pub(crate) struct MeasureArgs {
 ///
 /// The orientation says how the globe is turned under the map. Give it as a
 /// file or a quaternion; with neither, the globe is left in its rest position.
+/// An orientation file also says which projection it is for.
 #[derive(Debug, Args)]
 #[command(after_help = "Examples:\n  \
     mapalicious render world.png --orientation o.json --width 4000 -o map.png\n  \
@@ -362,6 +383,7 @@ pub(crate) struct MeasureArgs {
     Colour maps: viridis (CC0, by Smith, van der Walt and Firing); blue-red\n\
     includes color specifications and designs developed by Cynthia Brewer\n\
     (http://colorbrewer.org/); okabe-ito, by Okabe and Ito.")]
+#[allow(clippy::struct_excessive_bools, reason = "each is a switch of its own")]
 pub(crate) struct RenderArgs {
     /// The world: a NetCDF, PNG or JPEG file, told apart by content
     #[arg(value_name = "INPUT")]
@@ -378,6 +400,21 @@ pub(crate) struct RenderArgs {
     /// Orientation as a quaternion, such as 0.5,-0.5,0.5,0.5
     #[arg(long, value_name = "W,X,Y,Z", value_parser = quaternion, allow_hyphen_values = true)]
     pub(crate) quaternion: Option<Orientation>,
+
+    /// Which map to draw [default: the orientation file's, or else tetra-rect]
+    #[arg(long, value_name = "NAME", value_parser = projections())]
+    pub(crate) projection: Option<ProjectionKind>,
+
+    /// Draw every projection, writing one file for each, named after the output
+    /// with the projection added: map.png gives map-tetra-rect.png,
+    /// map-equal-earth.png and so on. --orientation o.json then reads
+    /// o-tetra-rect.json and so on, as solve --all writes them
+    #[arg(long, conflicts_with = "projection")]
+    pub(crate) all: bool,
+
+    /// Leave what is off the map transparent, in a .png output
+    #[arg(long)]
+    pub(crate) transparent: bool,
 
     /// Longitude at the middle of the picture, if it is not 0. A NetCDF file
     /// gives its own longitudes
@@ -412,7 +449,7 @@ pub(crate) struct RenderArgs {
     pub(crate) no_graticule: bool,
 
     /// Leave out the line around the edge of the map. The tetrahedral rectangle
-    /// fills the whole picture, so for now there is no such line
+    /// fills the whole picture, so it has no such line
     #[arg(long)]
     pub(crate) no_outline: bool,
 
@@ -442,6 +479,13 @@ impl RenderArgs {
             values: self.values,
         }
     }
+}
+
+/// The projections' names, each explained in --help.
+fn projections() -> impl TypedValueParser<Value = ProjectionKind> {
+    let values = ProjectionKind::ALL.map(|kind| PossibleValue::new(kind.name()).help(kind.title()));
+    PossibleValuesParser::new(values)
+        .map(|name| ProjectionKind::from_name(&name).expect("one of the values"))
 }
 
 fn degrees(text: &str) -> Result<f64, String> {

@@ -3,14 +3,17 @@
 use std::io::Write;
 use std::time::Instant;
 
-use mapalicious::{Samples, Score, SearchOptions, SolveError, Solver, TetraRect, verdict};
+use mapalicious::{
+    LandMask, Method, ProjectionKind, Samples, Score, SearchOptions, SolveError, Solver, TetraRect,
+    verdict,
+};
 use serde_json::{Map, Value};
 
 use crate::Failure;
 use crate::args::SolveArgs;
 use crate::mask::{Preview, Refused, account, refusal, say, spare_what_was_read};
 use crate::orientation_file::OrientationFile;
-use crate::output::Target;
+use crate::output::{self, Target};
 use crate::source::{self, Request};
 
 pub(crate) fn run(args: &SolveArgs, log: &mut dyn Write) -> Result<(), Failure> {
@@ -22,8 +25,33 @@ pub(crate) fn run(args: &SolveArgs, log: &mut dyn Write) -> Result<(), Failure> 
             args.output.display()
         )));
     }
-    let target = Target::new(&args.output, &args.input)?;
-    let preview = Preview::new(args.preview.as_deref(), &args.input, &target)?;
+    let kinds = if args.all {
+        ProjectionKind::ALL.to_vec()
+    } else {
+        vec![args.projection.unwrap_or(ProjectionKind::TetraRect)]
+    };
+    let searches = kinds.iter().any(|kind| kind.method() == Method::Search);
+    if !searches && (args.seed.is_some() || args.trials.is_some()) {
+        return Err(Failure::Usage(format!(
+            "--seed and --trials are for the search of the tetrahedral rectangle; {} tries \
+             every meridian",
+            kinds[0].name()
+        )));
+    }
+    let mut jobs = Vec::new();
+    for kind in kinds {
+        let path = if args.all {
+            output::named(&args.output, kind.name())
+        } else {
+            args.output.clone()
+        };
+        let target = Target::new(&path, &args.input)?;
+        jobs.push((kind, path, target));
+    }
+    let mut preview = None;
+    for (.., target) in &jobs {
+        preview = Preview::new(args.preview.as_deref(), &args.input, target)?;
+    }
 
     let start = Instant::now();
     let found = source::find(&Request {
@@ -33,7 +61,9 @@ pub(crate) fn run(args: &SolveArgs, log: &mut dyn Write) -> Result<(), Failure> 
         center_lon: args.center_lon,
         picture: preview.is_some(),
     })?;
-    spare_what_was_read(&found, &target, preview.as_ref())?;
+    for (.., target) in &jobs {
+        spare_what_was_read(&found, target, preview.as_ref())?;
+    }
     let (mut notes, refused) = account(&found, args.land.accept_low_confidence);
     if let (Some(preview), Some(picture)) = (&preview, &found.picture) {
         notes.push(preview.write(picture, &found.mask)?);
@@ -50,28 +80,61 @@ pub(crate) fn run(args: &SolveArgs, log: &mut dyn Write) -> Result<(), Failure> 
         )));
     }
 
+    // Everything is solved before anything is written.
     let start = Instant::now();
     let fail = |e: SolveError| Failure::Failed(format!("{}: {e}", args.input.display()));
-    let map = TetraRect::new();
-    let (samples, judge) = (Samples::new(&map), Samples::dense(&map));
-    let solver = Solver::new(&found.mask, &samples).map_err(fail)?;
-    let found = solver.solve(options(args), &judge, |_| {}).map_err(fail)?;
+    let mut solved = Vec::new();
+    for (kind, path, target) in jobs {
+        let (file, notes) = solve(kind, &found.mask, args).map_err(fail)?;
+        solved.push((path, target, file, notes));
+    }
     let taken = start.elapsed();
 
-    let file = OrientationFile {
-        orientation: found.orientation,
-        score: Some(recorded(found.score)),
-    };
-    target.write(|to| to.write_all(file.to_json().as_bytes()))?;
-    let mut notes = verdict(&found);
-    notes.push(format!(
-        "wrote {}: land {:.1} s, solved {:.1} s",
-        args.output.display(),
-        read.as_secs_f64(),
-        taken.as_secs_f64(),
-    ));
-    say(log, notes);
+    for (path, target, file, mut notes) in solved {
+        target.write(|to| to.write_all(file.to_json().as_bytes()))?;
+        notes.push(format!(
+            "wrote {}: land {:.1} s, solved {:.1} s",
+            path.display(),
+            read.as_secs_f64(),
+            taken.as_secs_f64(),
+        ));
+        say(log, notes);
+    }
     Ok(())
+}
+
+/// The orientation that suits a world in one projection, and what to say of it.
+fn solve(
+    kind: ProjectionKind,
+    mask: &LandMask,
+    args: &SolveArgs,
+) -> Result<(OrientationFile, Vec<String>), SolveError> {
+    let (orientation, score, notes) = match kind.method() {
+        Method::Search => {
+            let map = TetraRect::new();
+            let (samples, judge) = (Samples::new(&map), Samples::dense(&map));
+            let solver = Solver::new(mask, &samples)?;
+            let found = solver.solve(options(args), &judge, |_| {})?;
+            (found.orientation, recorded(found.score), verdict(&found))
+        }
+        Method::Sweep(sweep) => {
+            let found = sweep.best(mask)?;
+            let note = format!(
+                "{}: longitude {} in the middle, {:.1}% of the cut on land",
+                kind.name(),
+                found.meridian,
+                found.cut * 100.0
+            );
+            let score = [("cut".to_owned(), found.cut.into())].into_iter().collect();
+            (found.orientation, score, vec![note])
+        }
+    };
+    let file = OrientationFile {
+        projection: kind,
+        orientation,
+        score: Some(score),
+    };
+    Ok((file, notes))
 }
 
 fn options(args: &SolveArgs) -> SearchOptions {

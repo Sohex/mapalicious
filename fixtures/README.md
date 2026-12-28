@@ -70,7 +70,9 @@ to come.
 - Flat nets test faces in order and the **first hit wins**, with a barycentric
   tolerance of 1e-9.
 - Winkel tripel calls a point valid when the forward residual is under 1e-4, so
-  points slightly outside the oval are valid.
+  points slightly outside the oval are valid. The Rust does not match this, nor
+  Equal Earth's slack: its borders are exact, so pictures match only away from
+  the edge.
 - The Lambert extent is half a gap wider than the discs at each end.
 
 ### Drawing
