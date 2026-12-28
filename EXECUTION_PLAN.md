@@ -949,6 +949,15 @@ shapes true, sizes there grow without limit. So a better map is one that chooses
 the damage goes. Four ways, in this order. Each is measured on all the test worlds before
 the product changes, and is dropped if it gains too little.
 
+- [ ] **0. Score orientations rightly.** Found while measuring the frames. Each place inside
+      the map should count for the globe it stands for, its area scale; the Python, and so
+      the Rust, counts it for one over that. A cap of 30 degrees round a corner is 6.7% of
+      the globe and counts for 13.5%; the other way up it comes to 6.7%. So the solver has
+      judged shape and size on the wrong places: "3% of the land badly mis-sized" was
+      really about 1%. Right weights lower the true shape by up to 10%. The cut is also
+      counted in as many places on a short side as on a long one, so the short sides count
+      for 1.73 times their length. Put both right, then set the limits and the weight of
+      the cut again.
 - [ ] **1. Another frame for the same map.** The map tiles the plane, so where it is cut is a
       choice. The `sqrt(3)` by 1 frame is fixed: slid sideways it shows some places twice. A 2
       by `sqrt(3)/2` frame (2.31 to 1), its long sides along a tetrahedron's edges, holds
@@ -956,6 +965,11 @@ the product changes, and is dropped if it gains too little.
       choose, and no shape changes. Its cuts are 5% longer in all (2.87 for 2.73 in face
       sides), so compare lengths of cut land and not only shares. Solve with each frame and
       with the better of the two.
+      Measured on the seven worlds over seven seeds, before 0 was put right: cut land falls
+      from 0.40 sides to 0.16 on Vesper and 0.30 to 0.16 on synth-height, and from 0.14 to
+      0.32 to nothing on the other three made worlds. On Earth it is 0.04 for 0.03, and
+      splits Indonesia. Shapes are as good. The slide has to be part of the search: A's
+      answer put in the new frame is far worse on Earth.
       Decided by the user: the solver may pick the frame for each world, and there is an
       option, in the CLI and the page, to hold it to one or the other.
 - [ ] **2 and 3. A new fit.** One build-time tool, which ships in nothing and replaces the
