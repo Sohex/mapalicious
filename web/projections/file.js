@@ -50,6 +50,23 @@ function readNet(net, faces) {
   return { tree_parent: tree, angle };
 }
 
+// Whether `frame` and `slide` name the wide frame: as `read_frame` in the
+// command line's reader.
+function isWide(frame, slide) {
+  if (frame === null || frame === 'classic') {
+    if (slide !== null) throw new Error('a slide is for the wide frame, not the classic one');
+    return false;
+  }
+  if (frame !== 'wide') {
+    throw new Error(`frame "${frame}" is not supported, only "classic" and "wide"`);
+  }
+  if (slide === null) throw new Error('not an orientation file: missing field `slide`');
+  if (!(slide >= 0 && slide < 2)) {
+    throw new Error(`the slide must be at least 0 and less than 2, not ${slide}`);
+  }
+  return true;
+}
+
 // `rotationOf` normalises four numbers, or gives null for zeros.
 export function parseOrientation(text, faces, rotationOf) {
   let file;
@@ -70,8 +87,12 @@ export function parseOrientation(text, faces, rotationOf) {
   for (const field of ['projection', 'quaternion']) {
     if (!(field in file)) throw new Error(`not an orientation file: missing field \`${field}\``);
   }
-  const { projection, mesh = null, quaternion, net = null, score = null } = file;
+  const {
+    projection, mesh = null, frame = null, slide = null, quaternion, net = null, score = null,
+  } = file;
   if (typeof projection !== 'string' || !(mesh === null || typeof mesh === 'string')
+      || !(frame === null || typeof frame === 'string')
+      || !(slide === null || typeof slide === 'number')
       || !Array.isArray(quaternion) || !quaternion.every(c => typeof c === 'number')
       || !(score === null || isObject(score))) {
     throw new Error('not an orientation file: a field is of the wrong kind');
@@ -88,11 +109,17 @@ export function parseOrientation(text, faces, rotationOf) {
     }
     throw new Error(`mesh "${mesh}" is not supported, only "${MESH}"`);
   }
+  const wide = projection === TETRA && isWide(frame, slide);
   if (quaternion.length !== 4) {
     throw new Error(`the quaternion must be four numbers, w x y z, not ${quaternion.length}`);
   }
   const q = rotationOf(quaternion);
   if (!q) throw new Error('the quaternion is all zeros, which is no rotation');
+  // Read through and found good, so that this is all that is wrong with it.
+  if (wide) {
+    throw new Error('it is for the wide frame of the tetrahedral rectangle, which this page '
+      + 'cannot draw yet: draw it with `mapalicious render`');
+  }
   return {
     projection,
     quaternion: q,

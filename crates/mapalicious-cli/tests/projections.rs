@@ -150,7 +150,15 @@ fn all_is_each_projection_alone() {
             .quaternion()
             .map(|c| c.to_string());
         let q = format!("--quaternion={}", q.join(","));
-        dir.succeed(&[
+        // A file that names the wide frame needs the same said by hand.
+        let slide = json(&dir, &file)["slide"]
+            .as_f64()
+            .map(|s| format!("--slide={s}"));
+        let frame: Vec<&str> = match &slide {
+            Some(slide) => vec!["--frame=wide", slide],
+            None => Vec::new(),
+        };
+        let args = [
             "render",
             &world,
             "--projection",
@@ -160,7 +168,8 @@ fn all_is_each_projection_alone() {
             "120",
             "-o",
             "named.png",
-        ]);
+        ];
+        dir.succeed(&[&args[..], &frame].concat());
         assert!(dir.picture("named.png") == one, "{name}");
     }
 }

@@ -9,8 +9,8 @@ use std::fmt::Write;
 use std::time::Instant;
 
 use mapalicious::{
-    DetectOptions, Image, LandMask, Orientation, Projection, Samples, Score, Search, SearchOptions,
-    Solution, Solver, TetraRect, Tier, detect_land,
+    DetectOptions, Frame, FrameChoice, Image, LandMask, Orientation, Projection, Samples, Score,
+    Search, SearchOptions, Solution, Solver, TetraRect, Tier, detect_land,
 };
 
 mod support;
@@ -110,12 +110,47 @@ fn median(values: &[f64]) -> f64 {
     f64::midpoint(values[(n - 1) / 2], values[n / 2])
 }
 
+/// 16,000 places along a map's border, walked round at one pace.
+fn walk(map: &TetraRect) -> Vec<[f64; 3]> {
+    const ROUND: u32 = 16_000;
+    let extent = map.extent();
+    let at = |x: f64, y: f64| map.inverse(x, y).unwrap();
+    let (width, height) = (extent.x_max - extent.x_min, extent.y_max - extent.y_min);
+    (0..ROUND)
+        .map(|i| {
+            let gone = (f64::from(i) + 0.5) / f64::from(ROUND) * 2.0 * (width + height);
+            let (low, high) = (extent.y_min + 1e-4, extent.y_max - 1e-4);
+            let (left, right) = (extent.x_min + 1e-4, extent.x_max - 1e-4);
+            if gone < width {
+                at(extent.x_min + gone, low)
+            } else if gone < width + height {
+                at(right, extent.y_min + (gone - width))
+            } else if gone < 2.0 * width + height {
+                at(extent.x_max - (gone - width - height), high)
+            } else {
+                at(left, extent.y_max - (gone - 2.0 * width - height))
+            }
+        })
+        .collect()
+}
+
+/// The samples of `inside`, with the border of `map`.
+fn bordered(map: &TetraRect, inside: &Samples) -> Samples {
+    Samples::from_parts(
+        walk(map),
+        inside.interior().to_vec(),
+        inside.globe().to_vec(),
+        inside.excess().to_vec(),
+        inside.misscaled().to_vec(),
+    )
+    .unwrap()
+}
+
 /// Every point of the grid that the Python takes its samples from, and 16,000
 /// places along the border, walked round at one pace: what both searches'
 /// samples are estimates of. Each place counts for its area scale.
 fn every_point(map: &TetraRect) -> Samples {
     const STEP: f64 = 2e-5;
-    const ROUND: u32 = 16_000;
     let extent = map.extent();
     let at = |x: f64, y: f64| map.inverse(x, y).unwrap();
     let spread =
@@ -147,25 +182,8 @@ fn every_point(map: &TetraRect) -> Samples {
         .collect();
     let areas: Vec<f64> = stretch.iter().map(|s| s.1).collect();
     let middle = median(&areas);
-    let (width, height) = (extent.x_max - extent.x_min, extent.y_max - extent.y_min);
-    let border = (0..ROUND)
-        .map(|i| {
-            let gone = (f64::from(i) + 0.5) / f64::from(ROUND) * 2.0 * (width + height);
-            let (low, high) = (extent.y_min + 1e-4, extent.y_max - 1e-4);
-            let (left, right) = (extent.x_min + 1e-4, extent.x_max - 1e-4);
-            if gone < width {
-                at(extent.x_min + gone, low)
-            } else if gone < width + height {
-                at(right, extent.y_min + (gone - width))
-            } else if gone < 2.0 * width + height {
-                at(extent.x_max - (gone - width - height), high)
-            } else {
-                at(left, extent.y_max - (gone - 2.0 * width - height))
-            }
-        })
-        .collect();
     Samples::from_parts(
-        border,
+        walk(map),
         points.iter().map(|&(x, y)| at(x, y)).collect(),
         stretch.iter().map(|s| s.1 / middle).collect(),
         stretch.iter().map(|s| (s.0 - 1.0).max(0.0)).collect(),
@@ -211,6 +229,17 @@ const SHAPE_MARGIN: f64 = 0.015;
 const CUTS_TO_BE_HAD: [&str; 3] = ["earth-blue-marble", "synth-labelled", "synth-political"];
 const FEWER: f64 = 2.0 / 3.0;
 
+/// The most of each frame's cut that may be land, in the middle of ten seeds:
+/// a little above what there was when these were written. Classic, wide, auto.
+const MOST_CUT: [(&str, [f64; 3]); 6] = [
+    ("vesper", [0.135, 0.025, 0.025]),
+    ("earth-blue-marble", [0.008, 0.001, 0.001]),
+    ("synth-height", [0.065, 0.001, 0.001]),
+    ("synth-labelled", [0.001, 0.002, 0.002]),
+    ("synth-parchment", [0.115, 0.001, 0.001]),
+    ("synth-political", [0.08, 0.002, 0.002]),
+];
+
 /// Over ten seeds on every world, the answers do as well as the Python's, which
 /// seeks the best shape within its limits and counts no cut there. Both are
 /// scored on [`every_point`], which weighs as the globe has it. The Python does
@@ -221,8 +250,12 @@ const FEWER: f64 = 2.0 / 3.0;
 /// and cut taken together, the last two within 0.0005. A tier better than the
 /// Python's excuses the shape, alone and with the cut, since the limits come
 /// first.
+///
+/// The Python has one frame, so it is the classic one that is held to it. The
+/// wide frame is solved too: each frame and the better of the two keep within
+/// [`MOST_CUT`], and `auto` gives seed for seed what the better gives alone.
 #[test]
-#[ignore = "sixty searches: run in release"]
+#[ignore = "two hundred searches: run in release"]
 fn ten_seeds_do_as_well_as_the_python() {
     let map = TetraRect::new();
     let ours = Samples::new(&map);
@@ -246,7 +279,12 @@ fn ten_seeds_do_as_well_as_the_python() {
         let judged = Solver::new(&mask, &judge).unwrap();
         let truth = Solver::new(&mask, &dense).unwrap();
         let start = Instant::now();
-        let found: Vec<Solution> = (0..10).map(|seed| solve(&solver, &judge, seed)).collect();
+        let held = |frame| -> Vec<Solution> {
+            (0..10)
+                .map(|seed| solve_in(frame, &solver, &judge, seed))
+                .collect()
+        };
+        let found = held(FrameChoice::Classic);
         // What is reported holds on points that neither the search nor the
         // judge used.
         for f in &found {
@@ -265,6 +303,21 @@ fn ten_seeds_do_as_well_as_the_python() {
             }
         }
         let seconds = start.elapsed().as_secs_f64() / 10.0;
+        let (wide, auto) = (held(FrameChoice::Wide), held(FrameChoice::Auto));
+        check_wide(name, &wide, &mask, &judged, &dense);
+        for ((auto, classic), wide) in auto.iter().zip(&found).zip(&wide) {
+            let worth = |f: &Solution| {
+                let merit = f.score.shape_excess + CUT_WEIGHT * f.score.cut;
+                (f.tier, merit)
+            };
+            let better = if worth(wide) < worth(classic) {
+                wide
+            } else {
+                classic
+            };
+            assert_eq!(auto, better, "{name}");
+        }
+        short.extend(over_the_most(name, [&found, &wide, &auto]));
 
         let path = repo_root().join(format!("fixtures/seed-stats/{name}.json"));
         let record: serde_json::Value =
@@ -307,6 +360,51 @@ fn ten_seeds_do_as_well_as_the_python() {
         }
     }
     assert!(short.is_empty(), "behind the Python: {short:?}");
+}
+
+/// The frames whose middle cut is over [`MOST_CUT`], from the answers of
+/// classic, wide and auto.
+fn over_the_most(name: &str, found: [&[Solution]; 3]) -> Vec<String> {
+    let (_, most) = MOST_CUT.iter().find(|m| m.0 == name).unwrap();
+    let mut over = Vec::new();
+    for ((label, found), &most) in ["classic", "wide", "auto"].iter().zip(found).zip(most) {
+        let cuts: Vec<f64> = found.iter().map(|f| f.score.cut).collect();
+        let cut = median(&cuts);
+        println!("{name} {label}: cut {cut:.4} of at most {most}");
+        if cut > most {
+            over.push(format!("{name}: {label} cuts {cut:.4}"));
+        }
+    }
+    over
+}
+
+/// What is reported of wide answers holds along borders that neither the
+/// search nor the judge used, each walked in the frame and slide it names, and
+/// of the first, its shape and sizes on every point of that frame's own map.
+fn check_wide(name: &str, found: &[Solution], mask: &LandMask, judged: &Solver, dense: &Samples) {
+    let map = TetraRect::new();
+    for (i, f) in found.iter().enumerate() {
+        assert!(matches!(f.frame, Frame::Wide(_)), "{name}");
+        assert_eq!(Some((f.score, f.frame)), {
+            let framed = judged.score_wide(f.orientation);
+            framed.map(|(score, slide)| (score, Frame::Wide(slide)))
+        });
+        let framed = map.clone().with_frame(f.frame);
+        let samples = if i == 0 {
+            every_point(&framed)
+        } else {
+            bordered(&framed, dense)
+        };
+        let real = Solver::new(mask, &samples).unwrap().score(f.orientation);
+        assert!(tier_of(real) <= tier_number(f.tier), "{name}: {real:?}");
+        for (label, got, real, within) in [
+            ("cut", f.score.cut, real.cut, 0.0015),
+            ("shape", f.score.shape_excess, real.shape_excess, 0.001),
+            ("mis-sized", f.score.misscaled, real.misscaled, 0.0015),
+        ] {
+            assert!((got - real).abs() < within, "{name} {label}: {got} {real}");
+        }
+    }
 }
 
 /// A search small enough to run unoptimised.
@@ -397,7 +495,11 @@ fn stopping_early_changes_nothing() {
     let judge = Samples::dense(&TetraRect::new());
     let judge = Solver::new(&mask, &judge).unwrap();
     let run = |stop: bool| {
-        let mut search = Search::new(short()).unwrap();
+        let options = SearchOptions {
+            frame: FrameChoice::Classic,
+            ..short()
+        };
+        let mut search = Search::new(options).unwrap();
         let mut stopped = 0;
         while let Some(batch) = search.next_batch() {
             let batch = batch.to_vec();
@@ -419,8 +521,9 @@ fn stopping_early_changes_nothing() {
     assert_eq!(early, whole);
 }
 
-fn solve(solver: &Solver, judge: &Samples, seed: u64) -> Solution {
+fn solve_in(frame: FrameChoice, solver: &Solver, judge: &Samples, seed: u64) -> Solution {
     let options = SearchOptions {
+        frame,
         seed,
         ..SearchOptions::default()
     };
@@ -464,7 +567,10 @@ fn a_detected_mask_solves_nearly_as_well_as_the_true_one() {
         let guess = Solver::new(&detection.mask, &samples).unwrap();
         let on_truth = |solver: &Solver| -> Vec<Score> {
             (0..10)
-                .map(|seed| exact.score(solve(solver, &judge, seed).orientation))
+                .map(|seed| {
+                    let found = solve_in(FrameChoice::Classic, solver, &judge, seed);
+                    exact.score(found.orientation)
+                })
                 .collect()
         };
         let (want, got) = (on_truth(&exact), on_truth(&guess));

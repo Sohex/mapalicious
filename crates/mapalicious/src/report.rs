@@ -269,6 +269,7 @@ mod tests {
 
     fn said(tier: Tier) -> String {
         verdict(&Solution {
+            frame: crate::Frame::Classic,
             orientation: Orientation::IDENTITY,
             score: Score {
                 cut: 0.125,

@@ -29,6 +29,7 @@ struct Job {
 
 /// The maps asked for, each with everything that can be checked of it.
 fn jobs(args: &RenderArgs, options: &RenderOptions) -> Result<Vec<Job>, Failure> {
+    let frame = args.shape.frame()?;
     let bad_options = |e: RenderError| Failure::Usage(e.to_string());
     let kinds = if args.all {
         ProjectionKind::ALL.map(Some).to_vec()
@@ -45,7 +46,9 @@ fn jobs(args: &RenderArgs, options: &RenderOptions) -> Result<Vec<Job>, Failure>
             ),
             _ => (args.orientation.clone(), args.output.clone()),
         };
-        let chosen = Chosen::read(file.as_deref(), asked, args.quaternion)?;
+        // With --all, the frame is for the one map that has frames.
+        let frame = frame.filter(|_| !args.all || asked == Some(ProjectionKind::TetraRect));
+        let chosen = Chosen::read(file.as_deref(), asked, args.quaternion, frame)?;
         let projection = chosen.map();
         map_size(projection.as_ref(), options).map_err(bad_options)?;
         Ok((projection, chosen, output))

@@ -9,8 +9,8 @@ use serde_json::Value;
 mod dir;
 use dir::{Dir, fixture};
 
-/// The orientation and scores of a file.
-fn answer(dir: &Dir, name: &str) -> (Orientation, [f64; 3]) {
+/// The orientation and scores of a file, and the slide if its frame is wide.
+fn answer(dir: &Dir, name: &str) -> (Orientation, [f64; 3], Option<f64>) {
     let value: Value = serde_json::from_slice(&fs::read(dir.path(name)).unwrap()).unwrap();
     assert_eq!(value["version"], 1);
     assert_eq!(value["projection"], "tetra-rect");
@@ -22,17 +22,32 @@ fn answer(dir: &Dir, name: &str) -> (Orientation, [f64; 3]) {
         .map(|v| v.as_f64().unwrap())
         .collect();
     let score = ["cut", "shape_excess", "misscaled"].map(|k| value["score"][k].as_f64().unwrap());
-    (Orientation::new(q[0], q[1], q[2], q[3]).unwrap(), score)
+    let slide = value["slide"].as_f64();
+    assert_eq!(value["frame"].as_str(), slide.map(|_| "wide"));
+    (
+        Orientation::new(q[0], q[1], q[2], q[3]).unwrap(),
+        score,
+        slide,
+    )
 }
 
-/// The exact score of an orientation on the world of a fixture mask.
-fn scored(mask: &str, q: Orientation) -> [f64; 3] {
+/// The exact score of an orientation on the world of a fixture mask, in the
+/// frame that `slide` tells of.
+fn scored(mask: &str, q: Orientation, slide: Option<f64>) -> [f64; 3] {
     let image = image::open(fixture(mask)).unwrap().into_luma8();
     let land: Vec<bool> = image.as_raw().iter().map(|&v| v >= 128).collect();
     let mask =
         LandMask::from_bools(image.width() as usize, image.height() as usize, &land).unwrap();
     let samples = Samples::dense(&TetraRect::new());
-    let score = Solver::new(&mask, &samples).unwrap().score(q);
+    let solver = Solver::new(&mask, &samples).unwrap();
+    let score = match slide {
+        None => solver.score(q),
+        Some(want) => {
+            let (score, slide) = solver.score_wide(q).unwrap();
+            assert_eq!(slide.get().to_bits(), want.to_bits());
+            score
+        }
+    };
     [score.cut, score.shape_excess, score.misscaled]
 }
 
@@ -58,9 +73,9 @@ fn a_solved_orientation_is_written_and_drawn() {
     ] {
         assert!(said.contains(part), "{part}: {said}");
     }
-    let (q, score) = answer(&dir, "o.json");
+    let (q, score, slide) = answer(&dir, "o.json");
     // What is written and what is said are the exact scores of the orientation.
-    for (got, want) in score.iter().zip(scored(LAND, q)) {
+    for (got, want) in score.iter().zip(scored(LAND, q, slide)) {
         assert!((got - want).abs() < 1e-12, "{got} {want}");
     }
     let cut = format!("{:.1}% of the map's cut", score[0] * 100.0);
@@ -238,5 +253,152 @@ fn what_cannot_be_done_is_refused_before_any_work() {
         &["solve", "in.json", "-o", "in.json"],
         1,
         &["the output is the input"],
+    );
+}
+
+/// A world whose answer `auto` puts in the wide frame.
+const FRAMED_WORLD: &str = "testworlds/synth-political.png";
+const FRAMED_LAND: &str = "testworlds/synth-political_land.png";
+
+fn value(dir: &Dir, name: &str) -> Value {
+    serde_json::from_slice(&fs::read(dir.path(name)).unwrap()).unwrap()
+}
+
+/// The file says which frame was solved for, and `render` and `measure` follow
+/// it as they do the same said on the command line.
+#[test]
+fn a_frame_is_solved_for_written_and_followed() {
+    let dir = Dir::new("solve-frame");
+    let (world, land) = (fixture(FRAMED_WORLD), fixture(FRAMED_LAND));
+    let solve = |frame: &[&str], out: &str| {
+        let args = [
+            &[
+                "solve", &world, "--mask", &land, "--trials", "2000", "-o", out,
+            ][..],
+            frame,
+        ]
+        .concat();
+        dir.succeed(&args)
+    };
+    let auto = solve(&[], "auto.json");
+    let wide = solve(&["--frame", "wide"], "wide.json");
+    let classic = solve(&["--frame", "classic"], "classic.json");
+    solve(&["--frame", "auto"], "asked.json");
+    let read = |name: &str| fs::read(dir.path(name)).unwrap();
+    assert_eq!(read("auto.json"), read("asked.json"));
+    assert_eq!(read("auto.json"), read("wide.json"));
+    assert!(auto.contains("the wide frame, slid "), "{auto}");
+    assert!(wide.contains("the wide frame, slid "), "{wide}");
+    assert!(!classic.contains("wide frame"), "{classic}");
+
+    let file = value(&dir, "wide.json");
+    assert_eq!(file["frame"], "wide");
+    let slide = file["slide"].as_f64().unwrap();
+    assert!((0.0..1.0).contains(&slide), "{slide}");
+    assert!(wide.contains(&format!("slid {slide}")), "{wide}");
+    assert_eq!(value(&dir, "classic.json").get("frame"), None);
+    assert_eq!(value(&dir, "classic.json").get("slide"), None);
+
+    let q: Vec<String> = file["quaternion"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_f64().unwrap().to_string())
+        .collect();
+    let (q, slide) = (q.join(","), slide.to_string());
+    let by_hand = ["--quaternion", &q, "--frame", "wide", "--slide", &slide];
+    let draw = |how: &[&str], out: &str| {
+        let args = [&["render", &world, "--width", "600", "-o", out][..], how].concat();
+        dir.succeed(&args);
+        dir.picture(out)
+    };
+    let followed = draw(&["--orientation", "wide.json"], "a.png");
+    // 2 by sqrt(3)/2.
+    assert_eq!(followed.dimensions(), (600, 260));
+    assert_eq!(followed, draw(&by_hand, "b.png"));
+    let elsewhere = ["--quaternion", &q, "--frame", "wide"];
+    assert_ne!(followed, draw(&elsewhere, "c.png"));
+    let square = draw(&["--quaternion", &q, "--frame", "classic"], "d.png");
+    assert_eq!(square.dimensions(), (600, 346));
+    assert_eq!(square, draw(&["--quaternion", &q], "e.png"));
+}
+
+/// `render --all` gives the frame to the one map that has frames.
+#[test]
+fn a_frame_with_all_is_for_the_tetrahedral_rectangle() {
+    let dir = Dir::new("frame-all");
+    let world = fixture(WORLD);
+    dir.succeed(&[
+        "render", &world, "--all", "--frame", "wide", "--width", "200", "-o", "map.png",
+    ]);
+    assert_eq!(dir.picture("map-tetra-rect.png").dimensions(), (200, 87));
+    assert_eq!(dir.files().len(), 7);
+}
+
+#[test]
+fn a_bad_frame_or_slide_is_refused() {
+    let dir = Dir::new("frame-refused");
+    let (world, land) = (fixture(WORLD), fixture(LAND));
+    let solve = ["solve", &world, "--mask", &land, "-o", "o.json"];
+    let render = ["render", &world, "-o", "map.png"];
+    let refused = |start: &[&str], rest: &[&str], want: &str| {
+        dir.refuse(&[start, rest].concat(), 2, &[want]);
+    };
+    refused(&solve, &["--frame", "tall"], "tall");
+    refused(
+        &solve,
+        &["--frame", "wide", "--projection", "lambert"],
+        "--frame is for tetra-rect; lambert has no frames",
+    );
+    refused(&render, &["--frame", "auto"], "auto");
+    refused(
+        &render,
+        &["--frame", "wide", "--projection", "butterfly"],
+        "--frame is for tetra-rect",
+    );
+    refused(
+        &render,
+        &["--frame", "classic", "--slide", "0.5"],
+        "the classic frame does not slide",
+    );
+    refused(&render, &["--slide", "0.5"], "--frame");
+    for bad in ["2", "-0.1", "nan", "inf", "half"] {
+        refused(
+            &render,
+            &["--frame", "wide", "--slide", bad],
+            "at least 0 and less than 2",
+        );
+    }
+    dir.write(
+        "o.json",
+        r#"{"version": 1, "projection": "tetra-rect", "mesh": "n16-w0.5-smooth",
+            "quaternion": [1, 0, 0, 0]}"#,
+    );
+    let file = ["--orientation", "o.json"];
+    refused(
+        &render,
+        &[&file[..], &["--frame", "wide"]].concat(),
+        "cannot be used with",
+    );
+    let measure = ["measure", &world, "--mask", &land];
+    refused(
+        &measure,
+        &["--frame", "wide", "--projection", "lambert"],
+        "--frame is for tetra-rect",
+    );
+    refused(
+        &measure,
+        &[&file[..], &["--frame", "wide"]].concat(),
+        "cannot be used with",
+    );
+    dir.write(
+        "o.json",
+        r#"{"version": 1, "projection": "tetra-rect", "mesh": "n16-w0.5-smooth",
+            "frame": "tall", "quaternion": [1, 0, 0, 0]}"#,
+    );
+    dir.refuse(
+        &[&render[..], &file[..]].concat(),
+        1,
+        &["frame \"tall\" is not supported"],
     );
 }

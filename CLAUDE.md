@@ -65,7 +65,7 @@ git config core.hooksPath .githooks                   # enable the pre-commit ho
 
 On `main` with no remote, `mutants-diff.sh` sees only uncommitted changes, so run it before committing or give it a BASE.
 
-`mapalicious render world.png --orientation o.json -o map.png` draws PNG, JPEG and NetCDF input, and `mapalicious info FILE` says what a file holds and how to draw it. `mapalicious mask FILE -o land.png --preview overlay.png` makes a land mask from a mask, transparency, `--sea-level`, `--sea-color`, a NetCDF variable or, failing those, the look of the picture; when unsure it stops and writes only the preview. Ice counts as land unless it fades into the water; `--ice land|sea` overrules that. `mapalicious solve world.png -o o.json` finds land the same way and writes the orientation that `render` reads. `mapalicious measure [world.png --orientation o.json]` judges a map by Goldberg and Gott's six measures, over the globe and over the land; the solver does not use them. `render`, `solve` and `measure` take `--projection` (`tetra-rect` by default, `equal-earth`, `lambert`, `lambert-polar`, `winkel-tripel`, `butterfly`, `dymaxion`), and `render` and `solve` take `--all`; `render --transparent` leaves what is off the map clear.
+`mapalicious render world.png --orientation o.json -o map.png` draws PNG, JPEG and NetCDF input, and `mapalicious info FILE` says what a file holds and how to draw it. `mapalicious mask FILE -o land.png --preview overlay.png` makes a land mask from a mask, transparency, `--sea-level`, `--sea-color`, a NetCDF variable or, failing those, the look of the picture; when unsure it stops and writes only the preview. Ice counts as land unless it fades into the water; `--ice land|sea` overrules that. `mapalicious solve world.png -o o.json` finds land the same way and writes the orientation that `render` reads. The tetrahedral rectangle has two frames, classic (`sqrt(3)` by 1) and wide (2 by `sqrt(3)/2`, slid sideways): `solve --frame auto|classic|wide` (default `auto`) records the frame and slide in the file, which `render` and `measure` follow; without a file they take `--frame` and `--slide`. The page does not draw the wide frame yet. `mapalicious measure [world.png --orientation o.json]` judges a map by Goldberg and Gott's six measures, over the globe and over the land; the solver does not use them. `render`, `solve` and `measure` take `--projection` (`tetra-rect` by default, `equal-earth`, `lambert`, `lambert-polar`, `winkel-tripel`, `butterfly`, `dymaxion`), and `render` and `solve` take `--all`; `render --transparent` leaves what is off the map clear.
 
 The wasm build needs `rustup target add wasm32-unknown-unknown`.
 
@@ -93,7 +93,7 @@ Ideas that span these parts:
 - Unit vectors are `(cos lat · sin lon, sin lat, cos lat · cos lon)`: **y is north**.
 - Quaternions are `(w, x, y, z)`.
 - Input images have north at the top and run from longitude -180 to 180.
-- Plane coordinates have y pointing up. The tetrahedral rectangle is `0..sqrt(3)` by `0..1`.
+- Plane coordinates have y pointing up. The tetrahedral rectangle is `0..sqrt(3)` by `0..1`. Its wide frame is `0..2` by `0..sqrt(3)/2`; the slide is `0..2`, and sliding by 1 is a half turn of the globe.
 - Compare projected points as vectors, not longitudes, which are meaningless at the poles and jump at the antimeridian.
 - Do not call the projection AuthaGraph in the crate, CLI or UI. Use "tetrahedral rectangle" and credit AuthaGraph as the inspiration.
 - `Cargo.lock` is committed on purpose.

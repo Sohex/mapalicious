@@ -406,8 +406,9 @@ gpuTest('solving, cancelling, and saving the orientation and the picture', async
   assert.equal(await lastSaved('solved.json'), 'orientation.json');
   const solved = JSON.parse(await readFile(join(files, 'solved.json'), 'utf8'));
   assert.ok(solved.score.cut <= 0.11 && solved.score.misscaled <= 0.03, JSON.stringify(solved.score));
+  // The page draws only the classic frame, so the command line is held to it.
   const native = spawnSync(binary, ['solve', join(files, 'earth-blue-marble.jpg'),
-    '-o', join(files, 'native.json')], { encoding: 'utf8' });
+    '--frame', 'classic', '-o', join(files, 'native.json')], { encoding: 'utf8' });
   assert.equal(native.status, 0, native.stderr);
   const cli = JSON.parse(await readFile(join(files, 'native.json'), 'utf8'));
   // Shape and cut together, as the search weighs them (search.rs).

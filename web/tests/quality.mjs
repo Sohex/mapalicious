@@ -62,7 +62,8 @@ try {
     const native = [];
     for (const seed of SEEDS) {
       const out = join(files, 'orientation.json');
-      execFileSync(binary, ['solve', mask, '--mask', mask, '--seed', `${seed}`, '-o', out],
+      execFileSync(binary, ['solve', mask, '--mask', mask, '--seed', `${seed}`,
+        '--frame', 'classic', '-o', out],
         { stdio: 'ignore' });
       native.push(JSON.parse(await readFile(out, 'utf8')).score);
     }

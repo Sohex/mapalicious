@@ -26,11 +26,16 @@ exclude_globs = [
 # written for, and with --fix moves anchors that a line shift left behind.
 exclude_re = [
   # The solver's `border_points`: `x_max - x_min` and `y_max - y_min` to `+`,
-  # which are the same while the map's extent starts at (0, 0).
+  # which are the same while the classic extent starts at (0, 0).
   # guard: op=- fn=border_points rows=1
-  'crates/mapalicious/src/solve/samples\.rs:141:36: replace - with \+ in ',
+  'crates/mapalicious/src/solve/samples\.rs:198:36: replace - with \+ in ',
   # guard: op=- fn=border_points rows=1
-  'crates/mapalicious/src/solve/samples\.rs:141:55: replace - with \+ in ',
+  'crates/mapalicious/src/solve/samples\.rs:198:55: replace - with \+ in ',
+  # The search's `next_batch`: the classic chains counted as `!c.wide`. A search
+  # of both frames has as many chains in each, and one of a single frame ends at
+  # the last chain either way, so counting the wide ones comes to the same.
+  # guard: count=1
+  'crates/mapalicious/src/solve/search\.rs:\d+:\d+: delete ! in Search::next_batch',
   # Measures' `fold`: `cos * along + sin * m` to `cos * along - sin * m`. The
   # directions are spread evenly about the right angle, so walking them with the
   # other perpendicular is the same walks in the other order.

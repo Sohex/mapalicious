@@ -7,7 +7,7 @@ use std::ops::Range;
 
 use super::random::{Purpose, Rng};
 use super::{Score, SolveError, Solver};
-use crate::Orientation;
+use crate::{Frame, Orientation};
 
 /// The most of the cut's length that may cross land, and the most of the land,
 /// by its area on the globe, that may be grossly the wrong size, before the
@@ -100,9 +100,29 @@ fn choose(scores: &[Score]) -> (usize, Tier) {
     (0, Tier::Any)
 }
 
-/// How hard to search.
+/// Which [`Frame`]s to search.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FrameChoice {
+    /// Both, and the better of the two answers: the same as solving for each
+    /// alone, but for scoring the random orientations once.
+    #[default]
+    Auto,
+    Classic,
+    /// The wide frame, at whatever slide suits.
+    Wide,
+}
+
+impl FrameChoice {
+    /// Whether the classic and the wide frame are among these.
+    pub(super) fn holds(self) -> [bool; 2] {
+        [self != Self::Wide, self != Self::Classic]
+    }
+}
+
+/// How hard to search, and for what.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SearchOptions {
+    pub frame: FrameChoice,
     /// Which random numbers: the same seed gives the same answer.
     pub seed: u64,
     /// Random orientations to start from.
@@ -125,6 +145,7 @@ pub struct SearchOptions {
 impl Default for SearchOptions {
     fn default() -> Self {
         Self {
+            frame: FrameChoice::Auto,
             seed: 0,
             trials: 40_000,
             keep: 32,
@@ -142,6 +163,8 @@ impl Default for SearchOptions {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Solution {
     pub orientation: Orientation,
+    /// The frame it is for, with its slide.
+    pub frame: Frame,
     /// Scored exactly.
     pub score: Score,
     pub tier: Tier,
@@ -149,6 +172,8 @@ pub struct Solution {
 
 #[derive(Clone, Debug)]
 struct Chain {
+    /// Whether it is refined for the wide frame.
+    wide: bool,
     best: Orientation,
     cost: f64,
     rng: Rng,
@@ -159,8 +184,9 @@ enum Stage {
     /// Scoring the random orientations: those of `asked` are out.
     Trials {
         asked: Range<u32>,
-        /// The best so far as `(cost, trial)`, best first.
-        best: Vec<(f64, u32)>,
+        /// The best so far for the classic frame and for the wide one, as
+        /// `(cost, trial)`, best first.
+        best: [Vec<(f64, u32)>; 2],
     },
     /// Round `round` of refinement. The batch holds `tries` for each chain, of
     /// which `costs` has those scored.
@@ -173,9 +199,10 @@ enum Stage {
     Done(Vec<Chain>),
 }
 
-/// A search under way. Ask for [`next_batch`](Self::next_batch), score it,
-/// [`supply`](Self::supply) the scores, until there is no batch left, and then
-/// [`finish`](Self::finish). Dropping it cancels it.
+/// A search under way. Ask for [`next_batch`](Self::next_batch), score it for
+/// the frames [`wants`](Self::wants) says, [`supply`](Self::supply) the scores,
+/// or [`supply_both`](Self::supply_both), until there is no batch left, and
+/// then [`finish`](Self::finish). Dropping it cancels it.
 #[derive(Clone, Debug)]
 pub struct Search {
     options: SearchOptions,
@@ -203,7 +230,7 @@ impl Search {
             options,
             stage: Stage::Trials {
                 asked: 0..0,
-                best: Vec::new(),
+                best: [Vec::new(), Vec::new()],
             },
             batch: Vec::new(),
             ceilings: Vec::new(),
@@ -222,8 +249,14 @@ impl Search {
             let size = self.options.batch;
             match &self.stage {
                 Stage::Trials { asked, best } => {
-                    let worst = best.get(self.options.keep - 1);
-                    let ceiling = worst.map_or(f64::INFINITY, |&(cost, _)| cost);
+                    // What it takes to get into either list.
+                    let ceiling = (self.options.frame.holds().into_iter().zip(best))
+                        .filter(|&(held, _)| held)
+                        .map(|(_, best)| {
+                            let worst = best.get(self.options.keep - 1);
+                            worst.map_or(f64::INFINITY, |&(cost, _)| cost)
+                        })
+                        .fold(0.0, f64::max);
                     let from = asked.end;
                     let left = self.options.trials - from;
                     let take = u32::try_from(size).map_or(left, |size| size.min(left));
@@ -241,9 +274,16 @@ impl Search {
                     costs,
                     ..
                 } => {
-                    let rest = &proposals[costs.len()..];
-                    self.batch = rest[..rest.len().min(size)].to_vec();
                     let tries = self.options.tries as usize;
+                    // A batch keeps to one frame.
+                    let classic = chains.iter().filter(|c| !c.wide).count() * tries;
+                    let end = if costs.len() < classic {
+                        classic
+                    } else {
+                        proposals.len()
+                    };
+                    let rest = &proposals[costs.len()..end];
+                    self.batch = rest[..rest.len().min(size)].to_vec();
                     self.ceilings = (costs.len()..)
                         .take(self.batch.len())
                         .map(|at| chains[at / tries].cost)
@@ -255,6 +295,35 @@ impl Search {
         Some(&self.batch)
     }
 
+    /// Whether the batch out is of a search for both frames that is still
+    /// scoring random orientations.
+    fn wants_both(&self) -> bool {
+        matches!(self.stage, Stage::Trials { .. }) && self.options.frame == FrameChoice::Auto
+    }
+
+    /// The frames that the batch out is to be scored for. `Auto`, both, is
+    /// asked only of a search for both, while it scores random orientations.
+    #[must_use]
+    pub fn wants(&self) -> FrameChoice {
+        match &self.stage {
+            Stage::Refine {
+                chains,
+                proposals,
+                costs,
+                ..
+            } => {
+                let tries = self.options.tries as usize;
+                let next = (costs.len()).min(proposals.len().saturating_sub(1));
+                if chains[next / tries].wide {
+                    FrameChoice::Wide
+                } else {
+                    FrameChoice::Classic
+                }
+            }
+            _ => self.options.frame,
+        }
+    }
+
     /// For each orientation of the batch that is out, the cost it has to beat
     /// to matter. A scorer may give up on one as soon as its cut alone puts it
     /// over, and report only the cut, the rest as zero: see
@@ -264,13 +333,38 @@ impl Search {
         &self.ceilings[..self.batch.len()]
     }
 
-    /// Takes the scores of the batch that is out, in its order.
+    /// Takes the scores of the batch that is out, in its order, when it
+    /// [`wants`](Self::wants) one frame. The cut is that frame's: for the wide
+    /// frame, at the slide where it is least.
     ///
     /// # Panics
     ///
     /// If there is not a score for each orientation of the batch, or no batch
-    /// is out.
+    /// is out, or it wants both frames.
     pub fn supply(&mut self, scores: &[Score]) {
+        assert!(
+            !self.wants_both(),
+            "this batch wants the scores of both frames"
+        );
+        self.take(scores, None);
+    }
+
+    /// As [`supply`](Self::supply), when the batch wants both frames: `scores`
+    /// with the classic frame's cut, and `wide` the wide frame's cut of each,
+    /// at the slide where it is least. Shape and size are the same in both.
+    ///
+    /// # Panics
+    ///
+    /// As [`supply`](Self::supply), or if it wants one frame only.
+    pub fn supply_both(&mut self, scores: &[Score], wide: &[f64]) {
+        assert!(
+            self.wants_both() && wide.len() == scores.len(),
+            "this batch wants a cut of each frame for each orientation"
+        );
+        self.take(scores, Some(wide));
+    }
+
+    fn take(&mut self, scores: &[Score], wide: Option<&[f64]>) {
         assert!(
             !self.batch.is_empty() && scores.len() == self.batch.len(),
             "a score is wanted for each orientation of the batch"
@@ -280,24 +374,39 @@ impl Search {
         match &mut self.stage {
             Stage::Trials { asked, best } => {
                 let keep = self.options.keep;
-                for (trial, &score) in asked.clone().zip(scores) {
-                    let cost = cost(score);
-                    // After any that cost the same: the earlier trial wins.
-                    let at = best.partition_point(|&(c, _)| c <= cost);
-                    if at < keep {
-                        best.truncate(keep - 1);
-                        best.insert(at, (cost, trial));
+                let held = self.options.frame.holds();
+                for (at, (trial, &score)) in asked.clone().zip(scores).enumerate() {
+                    for (frame, best) in best.iter_mut().enumerate() {
+                        if !held[frame] {
+                            continue;
+                        }
+                        let cut = match wide {
+                            Some(wide) if frame == 1 => wide[at],
+                            _ => score.cut,
+                        };
+                        let cost = cost(Score { cut, ..score });
+                        // After any that cost the same: the earlier trial wins.
+                        let place = best.partition_point(|&(c, _)| c <= cost);
+                        if place < keep {
+                            best.truncate(keep - 1);
+                            best.insert(place, (cost, trial));
+                        }
                     }
                 }
                 if asked.end == self.options.trials {
-                    let chains = (0u32..)
-                        .zip(std::mem::take(best))
-                        .map(|(chain, (cost, trial))| Chain {
-                            best: self.trial(trial),
-                            cost,
-                            rng: Rng::stream(self.options.seed, Purpose::Chain, chain),
-                        })
-                        .collect();
+                    // Each frame's chains draw the numbers they would draw if
+                    // it were searched alone.
+                    let mut chains = Vec::new();
+                    for (frame, kept) in std::mem::take(best).iter().enumerate() {
+                        for (chain, &(cost, trial)) in (0u32..).zip(kept) {
+                            chains.push(Chain {
+                                wide: frame == 1,
+                                best: self.trial(trial),
+                                cost,
+                                rng: Rng::stream(self.options.seed, Purpose::Chain, chain),
+                            });
+                        }
+                    }
                     self.round(chains, 0);
                 }
             }
@@ -350,15 +459,17 @@ impl Search {
     #[allow(clippy::cast_precision_loss, reason = "a share, roughly")]
     pub fn progress(&self) -> f64 {
         let o = &self.options;
-        let chains = o.keep.min(o.trials as usize) as u64;
+        let frames = if o.frame == FrameChoice::Auto { 2 } else { 1 };
+        let chains = (o.keep.min(o.trials as usize) * frames) as u64;
         let all = u64::from(o.trials) + chains * u64::from(o.tries) * o.steps.len() as u64;
         self.scored as f64 / all as f64
     }
 
-    /// Scores what the refinement arrived at exactly, and chooses. `judge`
-    /// should be a solver of the same mask on [`Samples::dense`]: the choice,
-    /// the tier and the score given are its own. `None` if the search is not
-    /// over.
+    /// Scores what the refinement arrived at exactly, and chooses, among both
+    /// frames if both were searched. `judge` should be a solver of the same
+    /// mask on [`Samples::dense`]: the choice, the slide, the tier and the
+    /// score given are its own. `None` if the search is not over, or if it was
+    /// for the wide frame and `judge` has no samples of it.
     ///
     /// [`Samples::dense`]: super::Samples::dense
     #[must_use]
@@ -366,11 +477,13 @@ impl Search {
         let Stage::Done(chains) = self.stage else {
             return None;
         };
-        let bests: Vec<Orientation> = chains.iter().map(|c| c.best).collect();
-        let scores = judge.score_each(&bests);
+        let each: Vec<(bool, Orientation)> = chains.iter().map(|c| (c.wide, c.best)).collect();
+        let found = judge.score_each(&each)?;
+        let scores: Vec<Score> = found.iter().map(|&(score, _)| score).collect();
         let (at, tier) = choose(&scores);
         Some(Solution {
-            orientation: chains[at].best,
+            orientation: each[at].1,
+            frame: found[at].1,
             score: scores[at],
             tier,
         })
@@ -502,6 +615,7 @@ mod tests {
 
     fn small() -> SearchOptions {
         SearchOptions {
+            frame: FrameChoice::Classic,
             seed: 3,
             trials: 200,
             keep: 4,
@@ -745,5 +859,130 @@ mod tests {
         let o = SearchOptions::default();
         assert_eq!((o.seed, o.trials, o.keep), (0, 40_000, 32));
         assert!(Search::new(o).is_ok());
+    }
+
+    const OTHER: [f64; 4] = [0.5, -0.5, 0.5, 0.5];
+
+    /// A classic cut that wants one orientation, a wide one that wants another.
+    fn both(q: Orientation) -> (Score, f64) {
+        let off = |target: [f64; 4]| {
+            let dot: f64 = q.quaternion().iter().zip(target).map(|(a, b)| a * b).sum();
+            1.0 - dot.abs()
+        };
+        let shape = 0.2 + 0.01 * q.quaternion()[0].abs();
+        // The wide cut is never little, so that the two lists take in costs
+        // far apart.
+        (score(off(TARGET), shape, 0.0), 0.13 + off(OTHER))
+    }
+
+    /// Runs a search to its end against [`both`], giving what each chain ended
+    /// with and what each batch wanted. With `stop`, gives up on what is over
+    /// its ceiling as the solver does.
+    fn run_both(options: SearchOptions, stop: bool) -> (Vec<(bool, [u64; 4])>, Vec<FrameChoice>) {
+        let mut search = Search::new(options).unwrap();
+        let mut wanted = Vec::new();
+        let mut done = 0.0;
+        while let Some(batch) = search.next_batch() {
+            let batch = batch.to_vec();
+            let frames = search.wants();
+            wanted.push(frames);
+            let (mut scores, mut wide) = (Vec::new(), Vec::new());
+            for (&q, &ceiling) in batch.iter().zip(search.ceilings()) {
+                let (mut classic, across) = both(q);
+                let least = match frames {
+                    FrameChoice::Auto => classic.cut.min(across),
+                    FrameChoice::Classic => classic.cut,
+                    FrameChoice::Wide => across,
+                };
+                if frames == FrameChoice::Wide {
+                    classic.cut = across;
+                }
+                if stop && cost(score(least, 0.0, 0.0)) > ceiling {
+                    classic = score(classic.cut, 0.0, 0.0);
+                }
+                scores.push(classic);
+                wide.push(across);
+            }
+            if frames == FrameChoice::Auto {
+                search.supply_both(&scores, &wide);
+            } else {
+                search.supply(&scores);
+            }
+            assert!(search.progress() > done && search.progress() <= 1.0);
+            done = search.progress();
+        }
+        assert_eq!(done, 1.0);
+        let Stage::Done(chains) = search.stage else {
+            panic!("over");
+        };
+        let chains = chains
+            .iter()
+            .map(|c| (c.wide, c.best.quaternion().map(f64::to_bits)))
+            .collect();
+        (chains, wanted)
+    }
+
+    /// Searching both gives the chains that searching each alone gives, in
+    /// whatever batches.
+    #[test]
+    fn a_search_of_both_is_the_two_searches() {
+        let held = |frame, batch| SearchOptions {
+            frame,
+            batch,
+            ..small()
+        };
+        let (classic, asked) = run_both(held(FrameChoice::Classic, 1000), false);
+        assert!(asked.iter().all(|&f| f == FrameChoice::Classic));
+        assert!(classic.iter().all(|c| !c.0));
+        let (across, asked) = run_both(held(FrameChoice::Wide, 1000), false);
+        assert!(asked.iter().all(|&f| f == FrameChoice::Wide));
+        assert!(across.iter().all(|c| c.0));
+        let want: Vec<_> = classic.into_iter().chain(across).collect();
+        for batch in [7, 64, 1000, usize::MAX] {
+            for stop in [false, true] {
+                let (got, asked) = run_both(held(FrameChoice::Auto, batch), stop);
+                assert_eq!(got, want, "{batch} {stop}");
+                let mut order = asked.clone();
+                order.dedup();
+                // Both together, then round by round one and then the other.
+                let mut turns = vec![FrameChoice::Auto];
+                for _ in &small().steps {
+                    turns.extend([FrameChoice::Classic, FrameChoice::Wide]);
+                }
+                assert_eq!(order, turns, "{batch}");
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "wants the scores of both frames")]
+    fn a_batch_for_both_wants_two_cuts() {
+        let mut search = Search::new(SearchOptions {
+            frame: FrameChoice::Auto,
+            ..small()
+        })
+        .unwrap();
+        let n = search.next_batch().unwrap().len();
+        search.supply(&vec![score(0.0, 0.0, 0.0); n]);
+    }
+
+    #[test]
+    #[should_panic(expected = "a cut of each frame")]
+    fn a_batch_for_one_frame_wants_one_cut() {
+        let mut search = Search::new(small()).unwrap();
+        let n = search.next_batch().unwrap().len();
+        search.supply_both(&vec![score(0.0, 0.0, 0.0); n], &vec![0.0; n]);
+    }
+
+    #[test]
+    #[should_panic(expected = "a cut of each frame")]
+    fn every_orientation_of_a_batch_for_both_wants_its_wide_cut() {
+        let mut search = Search::new(SearchOptions {
+            frame: FrameChoice::Auto,
+            ..small()
+        })
+        .unwrap();
+        let n = search.next_batch().unwrap().len();
+        search.supply_both(&vec![score(0.0, 0.0, 0.0); n], &vec![0.0; n - 1]);
     }
 }

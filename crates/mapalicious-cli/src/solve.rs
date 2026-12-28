@@ -4,8 +4,9 @@ use std::io::Write;
 use std::time::Instant;
 
 use mapalicious::{
-    DymaxionOptions, LandMask, Method, ProjectionKind, Samples, Score, SearchOptions, SolveError,
-    Solver, Sweep, TetraRect, net_report, solve_dymaxion, sweep_report, verdict,
+    DymaxionOptions, Frame, FrameChoice, LandMask, Method, ProjectionKind, Samples, Score,
+    SearchOptions, SolveError, Solver, Sweep, TetraRect, net_report, solve_dymaxion, sweep_report,
+    verdict,
 };
 use serde_json::{Map, Value};
 
@@ -42,6 +43,12 @@ pub(crate) fn run(args: &SolveArgs, log: &mut dyn Write) -> Result<(), Failure> 
         return Err(Failure::Usage(format!(
             "--seed and --trials are for the searches of tetra-rect and dymaxion; {} tries \
              {tried}",
+            kinds[0].name()
+        )));
+    }
+    if args.frame.is_some() && !kinds.contains(&ProjectionKind::TetraRect) {
+        return Err(Failure::Usage(format!(
+            "--frame is for tetra-rect; {} has no frames",
             kinds[0].name()
         )));
     }
@@ -117,13 +124,25 @@ fn solve(
     args: &SolveArgs,
 ) -> Result<(OrientationFile, Vec<String>), SolveError> {
     let mut net = None;
+    let mut frame = Frame::Classic;
     let (orientation, score, notes) = match kind.method() {
         Method::Search => {
             let map = TetraRect::new();
-            let (samples, judge) = (Samples::new(&map), Samples::dense(&map));
+            let options = options(args);
+            // The wide frame's samples take longer to make than all the rest.
+            let (samples, judge) = if options.frame == FrameChoice::Classic {
+                (Samples::classic(&map), Samples::dense_classic(&map))
+            } else {
+                (Samples::new(&map), Samples::dense(&map))
+            };
             let solver = Solver::new(mask, &samples)?;
-            let found = solver.solve(options(args), &judge, |_| {})?;
-            (found.orientation, recorded(found.score), verdict(&found))
+            let found = solver.solve(options, &judge, |_| {})?;
+            frame = found.frame;
+            let mut said = verdict(&found);
+            if let Frame::Wide(slide) = frame {
+                said.insert(0, format!("the wide frame, slid {}", slide.get()));
+            }
+            (found.orientation, recorded(found.score), said)
         }
         Method::Sweep(sweep) => {
             let found = sweep.best(mask)?;
@@ -145,6 +164,7 @@ fn solve(
     let file = OrientationFile {
         projection: kind,
         orientation,
+        frame,
         net,
         score: Some(score),
     };
@@ -154,6 +174,7 @@ fn solve(
 fn options(args: &SolveArgs) -> SearchOptions {
     let defaults = SearchOptions::default();
     SearchOptions {
+        frame: args.frame.map_or(defaults.frame, FrameChoice::from),
         seed: args.seed.unwrap_or(defaults.seed),
         trials: args.trials.unwrap_or(defaults.trials),
         ..defaults

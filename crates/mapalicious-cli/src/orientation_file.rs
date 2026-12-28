@@ -7,7 +7,16 @@
 //!   "score": { "cut": 0.0, "shape_excess": 0.0, "misscaled": 0.0 } }
 //! ```
 //!
-//! `mesh` belongs to the tetrahedral rectangle alone. The score of the other
+//! `mesh` belongs to the tetrahedral rectangle alone, and so do the frame and
+//! slide of one that is not in its classic frame:
+//!
+//! ```json
+//! "frame": "wide", "slide": 0.3125
+//! ```
+//!
+//! `frame` is `"classic"` or `"wide"`, and classic if it is left out. The wide
+//! frame needs `slide`, at least 0 and less than 2, and the classic one takes
+//! none. The score of the other
 //! projections is `{ "cut": 0.0 }`, the share of their cut that is on land.
 //!
 //! The Dymaxion adds its net, without which the standard one is drawn:
@@ -25,13 +34,16 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
-use mapalicious::{Cuts, DymaxionNet, Orientation, ProjectionKind};
+use mapalicious::{Cuts, DymaxionNet, Frame, Orientation, ProjectionKind, Slide, TetraRect};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::Failure;
 
 const VERSION: u64 = 1;
+/// The frames' names.
+const CLASSIC: &str = "classic";
+const WIDE: &str = "wide";
 /// The tetrahedron's subdivision, area weight and smoothing, which the library
 /// has built in.
 const MESH: &str = "n16-w0.5-smooth";
@@ -47,6 +59,8 @@ const MAX_BYTES: u64 = 1 << 20;
 pub struct OrientationFile {
     pub projection: ProjectionKind,
     pub orientation: Orientation,
+    /// The tetrahedral rectangle's frame. No other projection has one.
+    pub frame: Frame,
     /// How the Dymaxion is unfolded. No other projection has one.
     pub net: Option<DymaxionNet>,
     /// How good a solver found it. What is in it depends on the projection.
@@ -60,6 +74,10 @@ struct Fields {
     projection: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     mesh: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    frame: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    slide: Option<f64>,
     quaternion: Vec<f64>,
     /// Read only for the Dymaxion: elsewhere it is one more field not known.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -96,29 +114,46 @@ pub(crate) struct Chosen {
     /// `None` for the rest position, nothing having been said.
     pub(crate) orientation: Option<Orientation>,
     net: Option<DymaxionNet>,
+    frame: Frame,
 }
 
 impl Chosen {
     /// The orientation file at `path`, if any, which has to agree with the
-    /// projection `asked` for, and failing that the `quaternion`.
+    /// projection `asked` for, and failing that the `quaternion` and `frame`.
+    /// A frame that was asked for is refused with any projection but the
+    /// tetrahedral rectangle.
     pub(crate) fn read(
         path: Option<&Path>,
         asked: Option<ProjectionKind>,
         quaternion: Option<Orientation>,
+        frame: Option<Frame>,
     ) -> Result<Self, Failure> {
         let file = path
             .map(|path| OrientationFile::read_for(path, asked))
             .transpose()?;
+        let kind = (file.as_ref().map(|file| file.projection))
+            .or(asked)
+            .unwrap_or(ProjectionKind::TetraRect);
+        if frame.is_some() && kind != ProjectionKind::TetraRect {
+            return Err(Failure::Usage(format!(
+                "--frame is for tetra-rect; {} has no frames",
+                kind.name()
+            )));
+        }
         Ok(Self {
-            kind: (file.as_ref().map(|file| file.projection))
-                .or(asked)
-                .unwrap_or(ProjectionKind::TetraRect),
+            kind,
             net: file.as_ref().and_then(|file| file.net),
+            frame: (file.as_ref().map(|file| file.frame))
+                .or(frame)
+                .unwrap_or_default(),
             orientation: file.map(|file| file.orientation).or(quaternion),
         })
     }
 
     pub(crate) fn map(&self) -> Box<dyn Cuts> {
+        if self.kind == ProjectionKind::TetraRect {
+            return Box::new(TetraRect::new().with_frame(self.frame));
+        }
         self.kind.build_with(self.net.as_ref())
     }
 
@@ -160,9 +195,12 @@ impl OrientationFile {
                 ProjectionKind::ALL.map(ProjectionKind::name).join(", ")
             ));
         };
-        if projection == ProjectionKind::TetraRect {
+        let frame = if projection == ProjectionKind::TetraRect {
             check_mesh(fields.mesh.as_deref())?;
-        }
+            read_frame(fields.frame.as_deref(), fields.slide)?
+        } else {
+            Frame::Classic
+        };
         let &[w, x, y, z] = fields.quaternion.as_slice() else {
             return Err(format!(
                 "the quaternion must be four numbers, w x y z, not {}",
@@ -178,6 +216,7 @@ impl OrientationFile {
         Ok(Self {
             projection,
             orientation,
+            frame,
             net,
             score: fields.score,
         })
@@ -227,10 +266,16 @@ impl OrientationFile {
     /// Never: every field can be written as JSON.
     #[must_use]
     pub fn to_json(&self) -> String {
+        let slide = match self.frame {
+            Frame::Wide(slide) if self.projection == ProjectionKind::TetraRect => Some(slide.get()),
+            _ => None,
+        };
         let fields = Fields {
             version: VERSION,
             projection: self.projection.name().to_owned(),
             mesh: (self.projection == ProjectionKind::TetraRect).then(|| MESH.to_owned()),
+            frame: slide.map(|_| WIDE.to_owned()),
+            slide,
             quaternion: self.orientation.quaternion().to_vec(),
             net: (self.net.as_ref())
                 .filter(|_| self.projection == ProjectionKind::Dymaxion)
@@ -240,6 +285,23 @@ impl OrientationFile {
         let mut text = serde_json::to_string_pretty(&fields).expect("plain data");
         text.push('\n');
         text
+    }
+}
+
+/// The frame that `frame` and `slide` name.
+fn read_frame(frame: Option<&str>, slide: Option<f64>) -> Result<Frame, String> {
+    match (frame, slide) {
+        (None | Some(CLASSIC), None) => Ok(Frame::Classic),
+        (None | Some(CLASSIC), Some(_)) => {
+            Err("a slide is for the wide frame, not the classic one".to_owned())
+        }
+        (Some(WIDE), None) => Err("not an orientation file: missing field `slide`".to_owned()),
+        (Some(WIDE), Some(slide)) => Slide::new(slide)
+            .map(Frame::Wide)
+            .ok_or_else(|| format!("the slide must be at least 0 and less than 2, not {slide}")),
+        (Some(frame), _) => Err(format!(
+            "frame {frame:?} is not supported, only {CLASSIC:?} and {WIDE:?}"
+        )),
     }
 }
 
@@ -292,6 +354,7 @@ mod tests {
             let file = OrientationFile {
                 projection: kind,
                 orientation: Orientation::IDENTITY,
+                frame: Frame::Classic,
                 net: None,
                 score: None,
             };
@@ -364,6 +427,7 @@ mod tests {
         let file = OrientationFile {
             projection: ProjectionKind::Dymaxion,
             orientation: Orientation::IDENTITY,
+            frame: Frame::Classic,
             net: Some(net),
             score: None,
         };
@@ -431,6 +495,10 @@ mod tests {
         for case in cases {
             let name = case["name"].as_str().unwrap();
             let got = OrientationFile::parse(case["text"].as_str().unwrap().as_bytes());
+            // The viewer reads some files that it cannot draw, and says so.
+            if case.get("viewer_error").is_some() {
+                assert!(case["error"].is_null(), "{name}");
+            }
             match (got, case["error"].as_str()) {
                 (Ok(file), None) => {
                     let want = case["quaternion"].as_array().unwrap();
@@ -475,11 +543,41 @@ mod tests {
         );
     }
 
+    /// A wide map's file says so, and a classic one's is as it always was.
+    #[test]
+    fn a_wide_frame_is_written_with_its_slide() {
+        let file = OrientationFile {
+            projection: ProjectionKind::TetraRect,
+            orientation: Orientation::IDENTITY,
+            frame: Frame::Wide(Slide::new(0.3125).unwrap()),
+            net: None,
+            score: None,
+        };
+        let written: Value = serde_json::from_str(&file.to_json()).unwrap();
+        let want = serde_json::json!({
+            "version": 1, "projection": "tetra-rect", "mesh": "n16-w0.5-smooth",
+            "frame": "wide", "slide": 0.3125, "quaternion": [1.0, 0.0, 0.0, 0.0]
+        });
+        assert_eq!(written, want);
+        assert_eq!(
+            OrientationFile::parse(file.to_json().as_bytes()),
+            Ok(file.clone())
+        );
+        // No other projection has a frame to write.
+        let other = OrientationFile {
+            projection: ProjectionKind::Lambert,
+            ..file
+        };
+        let text = other.to_json();
+        assert!(!text.contains("frame") && !text.contains("slide"), "{text}");
+    }
+
     #[test]
     fn what_is_written_is_the_documented_layout() {
         let file = OrientationFile {
             projection: ProjectionKind::TetraRect,
             orientation: Orientation::IDENTITY,
+            frame: Frame::Classic,
             net: None,
             score: None,
         };
@@ -523,17 +621,22 @@ mod tests {
         }
 
         #[test]
-        fn what_is_written_reads_back(q in proptest::array::uniform4(-1.0_f64..1.0)) {
+        fn what_is_written_reads_back(
+            q in proptest::array::uniform4(-1.0_f64..1.0),
+            slide in proptest::option::of(0.0_f64..2.0),
+        ) {
             prop_assume!(q.iter().any(|c| c.abs() > 1e-3));
             let mut score = Map::new();
             score.insert("cut".to_owned(), q[0].into());
             let file = OrientationFile {
                 projection: ProjectionKind::TetraRect,
                 orientation: Orientation::new(q[0], q[1], q[2], q[3]).unwrap(),
+                frame: slide.map_or(Frame::Classic, |s| Frame::Wide(Slide::new(s).unwrap())),
                 net: None,
                 score: Some(score),
             };
             let got = OrientationFile::parse(file.to_json().as_bytes()).unwrap();
+            prop_assert_eq!(got.frame, file.frame);
             prop_assert_eq!(&got.score, &file.score);
             // Reading normalises again, which may move the last bit.
             let pairs = got.orientation.quaternion().into_iter().zip(file.orientation.quaternion());

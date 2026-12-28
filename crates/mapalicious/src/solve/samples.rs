@@ -1,7 +1,9 @@
 //! The places of the map that an orientation is judged by. They are fixed to
 //! the map, so they are worked out once and only turned from then on.
 
-use crate::{Projection, TetraRect};
+use super::{Score, Solver};
+use crate::tetra::{CLASSIC, ROW, WIDE};
+use crate::{Orientation, Slide, TetraRect};
 
 /// Border samples to a side, on average: a long side has more of them than a
 /// short one, each standing for the same length.
@@ -18,6 +20,11 @@ const STEP: f64 = 2e-5;
 const PICK: (u16, u16) = (110, 64);
 /// The same for judging.
 const DENSE_SIDE: u16 = 4000;
+/// The wide frame's border: the samples along each long side and each bank of
+/// the short side, and the slides tried, which divide 1 into as many parts.
+const WIDE_PARTS: (u16, u16, u16) = (400, 100, 16);
+/// The same for judging.
+const DENSE_WIDE_PARTS: (u16, u16, u16) = (4000, 500, 256);
 /// An area scale outside these is a gross error of size.
 const SCALES: (f64, f64) = (0.6, 1.67);
 
@@ -30,6 +37,56 @@ pub struct Samples {
     globe: Vec<f64>,
     excess: Vec<f64>,
     misscaled: Vec<bool>,
+    /// The wide frame's border, if it can be searched for.
+    wide: Option<WideBorder>,
+}
+
+/// The border of the wide frame at each slide tried. Its long sides show the
+/// same places at any slide, turned along the row, so they are kept once.
+#[derive(Clone, Debug, PartialEq)]
+struct WideBorder {
+    long: Vec<[f64; 3]>,
+    /// Both banks of the short side, a slide after another.
+    short: Vec<[f64; 3]>,
+    /// Samples of `short` to a slide.
+    each: usize,
+    judge: Judge,
+}
+
+/// How an orientation is judged against a wide border. It is carried with the
+/// border, so that a program which makes none, as the web page's does, has none
+/// of its code.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Judge(pub(super) fn(&Solver<'_>, Orientation) -> (Score, Slide));
+
+/// There is only one, and borders are told apart by their samples.
+impl PartialEq for Judge {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl WideBorder {
+    fn new(map: &TetraRect, (long, short, slides): (u16, u16, u16)) -> Self {
+        let along = |y: f64| (0..long).map(move |i| map.slid(0.0, centred(0.0, WIDE, i, long), y));
+        let banks = (0..slides).flat_map(|k| {
+            let slide = f64::from(k) / f64::from(slides);
+            // Just inside the left side, and just inside the right.
+            [slide + INSET, slide - INSET]
+                .into_iter()
+                .flat_map(move |x| {
+                    (0..short).map(move |j| map.slid(0.0, x, centred(0.0, ROW, j, short)))
+                })
+        });
+        Self {
+            long: along(INSET).chain(along(ROW - INSET)).collect(),
+            short: banks.collect(),
+            each: 2 * usize::from(short),
+            // The method by name will not do for every solver's lifetime.
+            #[allow(clippy::redundant_closure_for_method_calls)]
+            judge: Judge(|solver, q| solver.judge_wide(q)),
+        }
+    }
 }
 
 /// Samples laid out as a shader takes them, in 32-bit floats.
@@ -65,9 +122,9 @@ struct Stretch {
     area: f64,
 }
 
-/// The vector shown at a plane point inside the map.
+/// The vector shown at a plane point inside the classic frame.
 fn seen(map: &TetraRect, x: f64, y: f64) -> [f64; 3] {
-    map.inverse(x, y).expect("a point of the map")
+    map.classic(x, y)
 }
 
 /// From central differences, as the Python measures it.
@@ -100,8 +157,8 @@ fn spaced(from: f64, to: f64, index: u16, count: u16) -> f64 {
 }
 
 /// Where grid point `(column, row)` is.
-fn grid_point(map: &TetraRect, column: u16, row: u16) -> (f64, f64) {
-    let e = map.extent();
+fn grid_point(column: u16, row: u16) -> (f64, f64) {
+    let e = CLASSIC;
     let margin = 3.0 * STEP;
     (
         spaced(e.x_min + margin, e.x_max - margin, column, GRID.0),
@@ -126,7 +183,7 @@ fn grid_median(map: &TetraRect) -> f64 {
     let mut areas: Vec<f64> = (0..GRID.1)
         .flat_map(|row| (0..GRID.0).map(move |column| (column, row)))
         .map(|(column, row)| {
-            let (x, y) = grid_point(map, column, row);
+            let (x, y) = grid_point(column, row);
             stretch(map, x, y).area
         })
         .collect();
@@ -136,8 +193,8 @@ fn grid_median(map: &TetraRect) -> f64 {
 /// `4 * side` points just inside the border, evenly spaced along its length, so
 /// that the share of them on land is the share of the cut that is: the bottom,
 /// the top, the left side and the right.
-fn border_points(map: &TetraRect, side: u16) -> impl Iterator<Item = (f64, f64)> {
-    let e = map.extent();
+fn border_points(side: u16) -> impl Iterator<Item = (f64, f64)> {
+    let e = CLASSIC;
     let (width, height) = (e.x_max - e.x_min, e.y_max - e.y_min);
     // Of the points to a long side and a short one together, the long's part.
     let long = (2.0 * f64::from(side) * width / (width + height)).round();
@@ -159,9 +216,22 @@ fn border_points(map: &TetraRect, side: u16) -> impl Iterator<Item = (f64, f64)>
 
 /// The vectors shown at [`border_points`].
 fn border_of(map: &TetraRect, side: u16) -> Vec<[f64; 3]> {
-    border_points(map, side)
-        .map(|(x, y)| seen(map, x, y))
-        .collect()
+    border_points(side).map(|(x, y)| seen(map, x, y)).collect()
+}
+
+/// The middle of the longest run of the least of `counts`, the first of equally
+/// long ones. `counts` must not be empty.
+fn middle_of_least(counts: &[usize]) -> usize {
+    let least = counts.iter().copied().min().expect("some counts");
+    let (mut at, mut longest, mut run) = (0, 0, 0);
+    for (i, &count) in counts.iter().enumerate() {
+        run = if count == least { run + 1 } else { 0 };
+        if run > longest {
+            longest = run;
+            at = i - run / 2;
+        }
+    }
+    at
 }
 
 /// The index along a side of `of` points that sample `index` of `count` takes:
@@ -172,11 +242,22 @@ fn middle(index: u16, count: u16, of: u16) -> u16 {
 }
 
 impl Samples {
-    /// The samples of the tetrahedral rectangle. The border has 1600, evenly
-    /// spaced, and the interior is a regular grid weighted by what each place
-    /// stands for on the globe. Takes some tens of milliseconds.
+    /// The samples of the tetrahedral rectangle, in every [`Frame`]: the map's
+    /// own frame makes no difference. The classic frame's border has 1600,
+    /// evenly spaced, and the interior is a regular grid weighted by what each
+    /// place stands for on the globe. The interior does for the wide frame
+    /// too, which holds the same globe once. Takes some tens of milliseconds.
     #[must_use]
     pub fn new(map: &TetraRect) -> Self {
+        let mut samples = Self::classic(map);
+        samples.wide = Some(WideBorder::new(map, WIDE_PARTS));
+        samples
+    }
+
+    /// [`new`](Self::new) without the wide frame's border, so that only the
+    /// classic frame can be searched for.
+    #[must_use]
+    pub fn classic(map: &TetraRect) -> Self {
         let border = border_of(map, SIDE);
         let median = grid_median(map);
 
@@ -185,7 +266,7 @@ impl Samples {
                 .map(move |column| (middle(column, PICK.0, GRID.0), middle(row, PICK.1, GRID.1)))
         });
         let points: Vec<(f64, f64)> = points
-            .map(|(column, row)| grid_point(map, column, row))
+            .map(|(column, row)| grid_point(column, row))
             .collect();
         Self::interior_of(map, border, &points, median)
     }
@@ -197,7 +278,16 @@ impl Samples {
     /// border has 16,000. Takes some tens of milliseconds.
     #[must_use]
     pub fn dense(map: &TetraRect) -> Self {
-        let e = map.extent();
+        let mut samples = Self::dense_classic(map);
+        // Every slide the judge may choose.
+        samples.wide = Some(WideBorder::new(map, DENSE_WIDE_PARTS));
+        samples
+    }
+
+    /// [`dense`](Self::dense) without the wide frame's border.
+    #[must_use]
+    pub fn dense_classic(map: &TetraRect) -> Self {
+        let e = CLASSIC;
         let points: Vec<(f64, f64)> = (0..GRID.1)
             .flat_map(|row| (0..GRID.0).map(move |column| (column, row)))
             .map(|(column, row)| {
@@ -224,6 +314,7 @@ impl Samples {
             globe: Vec::with_capacity(points.len()),
             excess: Vec::with_capacity(points.len()),
             misscaled: Vec::with_capacity(points.len()),
+            wide: None,
         };
         for &(x, y) in points {
             let s = stretch(map, x, y);
@@ -269,6 +360,7 @@ impl Samples {
             globe,
             excess,
             misscaled,
+            wide: None,
         })
     }
 
@@ -294,7 +386,49 @@ impl Samples {
         }
     }
 
-    /// The points just inside the border.
+    /// Whether the wide frame's border is here, so that it can be searched
+    /// for.
+    #[must_use]
+    pub fn has_wide(&self) -> bool {
+        self.wide.is_some()
+    }
+
+    pub(super) fn judge(&self) -> Option<Judge> {
+        self.wide.as_ref().map(|wide| wide.judge)
+    }
+
+    /// The share of the wide frame's border that is land at the slide where
+    /// that is least, and the slide. Of slides that are equally good, the
+    /// middle of the longest run of them, which leaves the land furthest off.
+    /// `enough` is asked about the least the share can be, the long sides
+    /// being the same at any slide, and if it says so that is given instead.
+    /// `None` without a wide border.
+    #[allow(clippy::cast_precision_loss, reason = "counts of samples")]
+    pub(super) fn wide_cut(
+        &self,
+        is_land: impl Fn(&[f64; 3]) -> bool,
+        enough: impl Fn(f64) -> bool,
+    ) -> Option<(f64, Slide)> {
+        let wide = self.wide.as_ref()?;
+        let count = |points: &[[f64; 3]]| points.iter().filter(|v| is_land(v)).count();
+        // The two long sides are 2 face sides each, and the two banks of the
+        // short one `ROW` each.
+        let share = |long: usize, short: usize| {
+            (2.0 * WIDE * long as f64 / wide.long.len() as f64
+                + 2.0 * ROW * short as f64 / wide.each as f64)
+                / (2.0 * (WIDE + ROW))
+        };
+        let long = count(&wide.long);
+        if enough(share(long, 0)) {
+            return Some((share(long, 0), Slide::default()));
+        }
+        let counts: Vec<usize> = wide.short.chunks(wide.each).map(count).collect();
+        let at = middle_of_least(&counts);
+        let slide = Slide::new(at as f64 / counts.len() as f64).expect("less than 1");
+        Some((share(long, counts[at]), slide))
+    }
+
+    /// The points just inside the border of the classic frame.
     #[must_use]
     pub fn border(&self) -> &[[f64; 3]] {
         &self.border
@@ -328,8 +462,12 @@ impl Samples {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+    use std::collections::HashSet;
+
     use super::*;
     use crate::tetra::mesh_support::{read_f64, read_i32, read_u8};
+    use crate::{Frame, Projection};
 
     fn vectors(name: &str) -> Vec<[f64; 3]> {
         let a = read_f64(name);
@@ -388,7 +526,7 @@ mod tests {
         let e = map.extent();
         let long = 3.0_f64.sqrt();
         for side in [400_u16, 4000] {
-            let points: Vec<_> = border_points(&map, side).collect();
+            let points: Vec<_> = border_points(side).collect();
             assert_eq!(points.len(), 4 * usize::from(side));
             let each = 2.0 * (long + 1.0) / (4.0 * f64::from(side));
             // The places along each side, by the one coordinate that changes.
@@ -421,7 +559,7 @@ mod tests {
         }
         let bits = |v: [f64; 3]| v.map(f64::to_bits);
         for (samples, side) in [(Samples::new(&map), 400), (Samples::dense(&map), 4000)] {
-            let want: Vec<_> = border_points(&map, side).collect();
+            let want: Vec<_> = border_points(side).collect();
             assert_eq!(samples.border().len(), want.len());
             for (got, (x, y)) in samples.border().iter().zip(want) {
                 assert_eq!(bits(*got), bits(seen(&map, x, y)));
@@ -495,7 +633,7 @@ mod tests {
         for (&flat, &(x, y)) in pick.data.iter().zip(&points) {
             let flat = u32::try_from(flat).unwrap();
             let [column, row] = [flat % 460, flat / 460].map(|c| u16::try_from(c).unwrap());
-            let got = grid_point(&map, column, row);
+            let got = grid_point(column, row);
             assert!((got.0 - x).abs() < 1e-15 && (got.1 - y).abs() < 1e-15);
         }
         let got = Samples::interior_of(&map, Vec::new(), &points, median);
@@ -534,7 +672,7 @@ mod tests {
         // 460 / 110 to a column: the middle of the first share is grid column 2,
         // of the last 457. 265 / 64 to a row: rows 2 and 262.
         for (at, column, row) in [(0, 2, 2), (109, 457, 2), (110 * 63, 2, 262), (111, 6, 6)] {
-            let (x, y) = grid_point(&map, column, row);
+            let (x, y) = grid_point(column, row);
             let bits = |v: [f64; 3]| v.map(f64::to_bits);
             assert_eq!(bits(samples.interior()[at]), bits(seen(&map, x, y)), "{at}");
         }
@@ -594,6 +732,127 @@ mod tests {
                 "{i}"
             );
         }
+    }
+
+    #[test]
+    fn the_middle_of_the_longest_run_of_the_least() {
+        for (counts, want) in [
+            (&[3, 1, 2][..], 1),
+            (&[0, 0, 0], 1),
+            (&[0, 0, 1, 0, 0, 0, 1], 4),
+            // The first of equally long runs.
+            (&[0, 0, 0, 1, 0, 0, 0], 1),
+            (&[5, 4, 4, 9, 4], 1),
+            (&[2, 0], 1),
+            (&[7], 0),
+        ] {
+            assert_eq!(middle_of_least(counts), want, "{counts:?}");
+        }
+    }
+
+    /// Where the wide border's samples lie, against the map itself in each
+    /// slide: the long sides just inside, and the banks of the short one just
+    /// inside the left and the right.
+    #[test]
+    fn the_wide_border_is_just_inside_the_frame() {
+        let map = TetraRect::new();
+        let row = 3.0_f64.sqrt() / 2.0;
+        let framed = |slide: f64| {
+            map.clone()
+                .with_frame(Frame::Wide(Slide::new(slide).unwrap()))
+        };
+        let near = |got: &[f64; 3], want: [f64; 3]| {
+            for axis in 0..3 {
+                assert!((got[axis] - want[axis]).abs() < 1e-12, "{got:?} {want:?}");
+            }
+        };
+        for (samples, long, short, slides) in [
+            (Samples::new(&map), 400_u32, 100_u32, 16_u32),
+            (Samples::dense(&map), 4000, 500, 256),
+        ] {
+            let wide = samples.wide.as_ref().unwrap();
+            assert_eq!(wide.long.len(), 2 * long as usize);
+            assert_eq!(wide.each, 2 * short as usize);
+            assert_eq!(wide.short.len(), wide.each * slides as usize);
+            let mid = |i: u32, n: u32| (f64::from(i) + 0.5) / f64::from(n);
+            let still = framed(0.0);
+            for i in [0, 7, long - 1] {
+                let x = 2.0 * mid(i, long);
+                near(&wide.long[i as usize], still.inverse(x, INSET).unwrap());
+                near(
+                    &wide.long[(long + i) as usize],
+                    still.inverse(x, row - INSET).unwrap(),
+                );
+            }
+            for k in [0, 1, slides - 1] {
+                let slid = framed(f64::from(k) / f64::from(slides));
+                let at = (k * 2 * short) as usize;
+                for j in [0, 3, short - 1] {
+                    let y = row * mid(j, short);
+                    near(
+                        &wide.short[at + j as usize],
+                        slid.inverse(INSET, y).unwrap(),
+                    );
+                    near(
+                        &wide.short[at + (short + j) as usize],
+                        slid.inverse(2.0 - INSET, y).unwrap(),
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn samples_of_one_map_are_alike() {
+        let map = TetraRect::new();
+        assert_eq!(Samples::new(&map), Samples::new(&map));
+        assert_ne!(Samples::new(&map), Samples::classic(&map));
+    }
+
+    /// Land on the long sides, 4 of the border's `4 + sqrt(3)`, and on every
+    /// bank of the short one but one slide's.
+    #[test]
+    fn the_wide_border_is_weighed_by_its_length() {
+        let samples = Samples::new(&TetraRect::new());
+        let wide = samples.wide.as_ref().unwrap();
+        let bits = |v: &[f64; 3]| v.map(f64::to_bits);
+        let set = |points: &[[f64; 3]]| points.iter().map(bits).collect::<HashSet<_>>();
+        let never = |_| false;
+        let long = set(&wide.long);
+        let short = set(&wide.short);
+        let fifth = set(&wide.short[5 * wide.each..6 * wide.each]);
+        let share = 4.0 / (4.0 + 3.0_f64.sqrt());
+        for (land, cut, slide) in [
+            (&long, share, None),
+            (&short, 1.0 - share, None),
+            (&(&long | &(&short - &fifth)), share, Some(5.0_f64 / 16.0)),
+        ] {
+            let (got, at) = samples
+                .wide_cut(|v| land.contains(&bits(v)), never)
+                .unwrap();
+            // The short side's land is at every slide alike in the second.
+            assert!((got - cut).abs() < 1e-12, "{got} {cut}");
+            if let Some(want) = slide {
+                assert_eq!(at.get().to_bits(), want.to_bits());
+            }
+        }
+        // Told it is enough, it gives the least there can be: the long sides.
+        let asked = Cell::new(None);
+        let got = samples.wide_cut(
+            |_| true,
+            |least| {
+                asked.set(Some(least));
+                true
+            },
+        );
+        assert_eq!(got.unwrap().0.to_bits(), share.to_bits());
+        assert_eq!(asked.get().unwrap().to_bits(), share.to_bits());
+        let all = samples.wide_cut(|_| true, never).unwrap().0;
+        assert!((all - 1.0).abs() < 1e-12);
+        assert_eq!(
+            Samples::classic(&TetraRect::new()).wide_cut(|_| true, never),
+            None
+        );
     }
 
     #[test]

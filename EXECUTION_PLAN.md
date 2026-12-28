@@ -988,6 +988,21 @@ the product changes, and is dropped if it gains too little.
       answer put in the new frame is far worse on Earth.
       Decided by the user: the solver may pick the frame for each world, and there is an
       option, in the CLI and the page, to hold it to one or the other.
+
+      The library and the CLI are done. Medians over ten seeds with the right weights, cut land
+      in face sides, classic and wide: Vesper 0.34 and 0.06, Earth 0.016 and none, synth-height
+      0.16 and none, synth-parchment 0.30 and none, synth-political 0.20 and 0.001,
+      synth-labelled 0.001 and 0.002, One Piece 0.039 and 0.061. Auto takes the wide frame on
+      all but One Piece. Vesper comes within the usual limits for the first time, and Indonesia
+      is whole. In Goldberg and Gott's measures the wide frame is worse on distance, about 0.45
+      for 0.40, and otherwise the same.
+      Left: the page. Its wasm is at 59,854 of 60,000 bytes, so it needs room first.
+- [ ] **1b. The right way up.** The map tiles by half turns, so any solved map can be turned
+      upside down for nothing: the same cuts and shapes, with a half turn added to the
+      orientation, `q * (0, 1, 0, 0)`, and in the wide frame the slide `s` made `0.5 - s`
+      (modulo 1). Tried on Earth in both frames: the same picture turned over, to the pixel.
+      Of the two, give the one with north more nearly up over the land. Earth's
+      wide map now has Africa and South America on their heads or sides.
 - [ ] **2 and 3. A new fit.** One build-time tool, which ships in nothing and replaces the
       optional "face-mesh optimiser in Rust":
   - [ ] fit the map as it is drawn, smoothing included, with exact gradients. First repeat
@@ -1012,11 +1027,11 @@ checked by its own closed formulas and measures, and by the parity test with the
 
 **8b. Smaller downloads and programs.**
 
-- [ ] The first download as one page of at most 13,200 bytes (brotli); it is 18,798 now, in
+- [ ] The first download as one page of at most 13,200 bytes (brotli); it is 18,683 now, in
       13 files. The limit stays.
 - [ ] The wasm: find what takes the space, before and after `wasm-opt`, and cut it. It is
-      58,590 of 60,000 bytes, so there is almost no room left. The other projections'
-      searches are a second file of 30,393 bytes that has no limit yet: give it one, or join
+      59,854 of 60,000 bytes, so there is almost no room left. The other projections'
+      searches are a second file of 30,836 bytes that has no limit yet: give it one, or join
       the two if they come to fit.
 - [ ] The CLI program (5.2 MB on Linux): see what NetCDF, the image formats and the argument
       parser cost.

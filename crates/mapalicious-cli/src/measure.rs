@@ -35,6 +35,7 @@ pub(crate) fn run(
         args.orientation.as_deref(),
         args.projection,
         args.quaternion,
+        args.shape.frame()?,
     )?;
     let (kind, orientation) = (chosen.kind, chosen.orientation);
     let found = match &args.input {

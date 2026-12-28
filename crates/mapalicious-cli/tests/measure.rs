@@ -190,3 +190,38 @@ fn what_says_nothing_without_an_input_is_refused() {
         &["too little land to measure"],
     );
 }
+
+/// A wide map is measured by its own places and cuts, whether a file or the
+/// command line says it is wide.
+#[test]
+fn a_wide_map_is_measured_as_the_file_or_the_options_say() {
+    let dir = Dir::new("measure-wide");
+    let land = fixture(LAND);
+    dir.write(
+        "o.json",
+        r#"{"version": 1, "projection": "tetra-rect", "mesh": "n16-w0.5-smooth",
+            "frame": "wide", "slide": 0.3125, "quaternion": [0.4, -0.3, 0.7, 0.2]}"#,
+    );
+    let of = |how: &[&str]| {
+        let args = [&[&land, "--mask", &land, "--json"][..], how].concat();
+        let (printed, _) = measure(&dir, &args);
+        serde_json::from_str::<Value>(&printed).unwrap()
+    };
+    let by_hand = [
+        "--quaternion",
+        "0.4,-0.3,0.7,0.2",
+        "--frame",
+        "wide",
+        "--slide",
+        "0.3125",
+    ];
+    let filed = of(&["--orientation", "o.json"]);
+    assert_eq!(filed, of(&by_hand));
+    // The same map in another frame: its distances differ, its shapes hardly.
+    let classic = of(&["--quaternion", "0.4,-0.3,0.7,0.2"]);
+    let number = |v: &Value, name: &str| v["globe"][name].as_f64().unwrap();
+    assert!((number(&filed, "isotropy") - number(&classic, "isotropy")).abs() < 5e-3);
+    assert!((number(&filed, "area") - number(&classic, "area")).abs() < 5e-3);
+    // Places far apart come further apart on the longer map.
+    assert!(number(&filed, "distance") > number(&classic, "distance") + 0.03);
+}

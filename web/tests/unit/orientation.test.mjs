@@ -16,7 +16,9 @@ const near = (got, want, within = 1e-15) => {
   got.forEach((v, i) => assert.ok(Math.abs(v - want[i]) < within, `${got} is not ${want}`));
 };
 
-for (const { name, text, quaternion, projection = 'tetra-rect', net, error } of cases) {
+for (const each of cases) {
+  const { name, text, quaternion, projection = 'tetra-rect', net } = each;
+  const error = each.error ?? each.viewer_error;
   test(`orientation file: ${name}`, () => {
     if (error) {
       assert.throws(() => parse(text), e => e.message.includes(error)

@@ -37,9 +37,9 @@ pub use report::{
     verdict,
 };
 pub use solve::{
-    BadSamples, DymaxionOptions, DymaxionSearch, DymaxionSolution, PackedSamples, Samples, Score,
-    Search, SearchOptions, Solution, SolveError, Solver, Tier, solve_dymaxion,
+    BadSamples, DymaxionOptions, DymaxionSearch, DymaxionSolution, FrameChoice, PackedSamples,
+    Samples, Score, Search, SearchOptions, Solution, SolveError, Solver, Tier, solve_dymaxion,
 };
 pub use sphere::{lonlat_from_vector, vector_from_lonlat};
 pub use sweep::{Sweep, Swept};
-pub use tetra::TetraRect;
+pub use tetra::{Frame, Slide, TetraRect};

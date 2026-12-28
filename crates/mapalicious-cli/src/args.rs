@@ -4,8 +4,9 @@ use std::path::PathBuf;
 
 use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser};
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use mapalicious::{Orientation, ProjectionKind};
+use mapalicious::{Frame, FrameChoice, Orientation, ProjectionKind, Slide};
 
+use crate::Failure;
 use crate::land_test::LandTest;
 use crate::selection::{self, Selection};
 use crate::style::{self, Colormap, Style, Values};
@@ -295,8 +296,81 @@ pub(crate) struct SolveArgs {
     #[arg(long, conflicts_with = "projection")]
     pub(crate) all: bool,
 
+    /// The frame of the tetrahedral rectangle: auto takes the better of the two
+    /// for this world, classic is the sqrt(3) by 1 one, and wide is 2 by
+    /// sqrt(3)/2, slid to suit [default: auto]
+    #[arg(long, value_name = "NAME")]
+    pub(crate) frame: Option<FrameSought>,
+
     #[command(flatten)]
     pub(crate) netcdf: NetcdfArgs,
+}
+
+/// What `solve --frame` may say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub(crate) enum FrameSought {
+    Auto,
+    Classic,
+    Wide,
+}
+
+impl From<FrameSought> for FrameChoice {
+    fn from(sought: FrameSought) -> Self {
+        match sought {
+            FrameSought::Auto => Self::Auto,
+            FrameSought::Classic => Self::Classic,
+            FrameSought::Wide => Self::Wide,
+        }
+    }
+}
+
+/// What `--frame` may say of a map to be drawn or judged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub(crate) enum FrameName {
+    Classic,
+    Wide,
+}
+
+/// The frame of a map that no orientation file says it of.
+#[derive(Debug, Args)]
+pub(crate) struct FrameArgs {
+    /// The frame of the tetrahedral rectangle: classic, sqrt(3) by 1, or wide,
+    /// 2 by sqrt(3)/2. An orientation file says its own [default: classic]
+    #[arg(long, value_name = "NAME", conflicts_with = "orientation")]
+    pub(crate) frame: Option<FrameName>,
+
+    /// How far the wide frame is slid sideways, in sides of the tetrahedron, at
+    /// least 0 and less than 2 [default: 0]
+    #[arg(
+        long,
+        value_name = "N",
+        requires = "frame",
+        allow_negative_numbers = true,
+        value_parser = slide
+    )]
+    pub(crate) slide: Option<Slide>,
+}
+
+impl FrameArgs {
+    /// The frame that was asked for, if one was.
+    pub(crate) fn frame(&self) -> Result<Option<Frame>, Failure> {
+        match (self.frame, self.slide) {
+            (Some(FrameName::Classic), Some(_)) => Err(Failure::Usage(
+                "--slide is for --frame wide; the classic frame does not slide".to_owned(),
+            )),
+            (Some(FrameName::Classic), None) => Ok(Some(Frame::Classic)),
+            (Some(FrameName::Wide), slide) => Ok(Some(Frame::Wide(slide.unwrap_or_default()))),
+            // clap has --slide ask for --frame.
+            (None, _) => Ok(None),
+        }
+    }
+}
+
+fn slide(text: &str) -> Result<Slide, String> {
+    let number = text.parse().ok();
+    number
+        .and_then(Slide::new)
+        .ok_or_else(|| "expected a number at least 0 and less than 2".to_owned())
 }
 
 /// Judge a map by the six measures of Goldberg and Gott (2007): isotropy, area,
@@ -348,6 +422,9 @@ pub(crate) struct MeasureArgs {
     /// Which map to judge [default: the orientation file's, or else tetra-rect]
     #[arg(long, value_name = "NAME", value_parser = projections())]
     pub(crate) projection: Option<ProjectionKind>,
+
+    #[command(flatten)]
+    pub(crate) shape: FrameArgs,
 
     #[command(flatten)]
     pub(crate) land: LandArgs,
@@ -418,6 +495,9 @@ pub(crate) struct RenderArgs {
     /// o-tetra-rect.json and so on, as solve --all writes them
     #[arg(long, conflicts_with = "projection")]
     pub(crate) all: bool,
+
+    #[command(flatten)]
+    pub(crate) shape: FrameArgs,
 
     /// Leave what is off the map transparent, in a .png output
     #[arg(long)]

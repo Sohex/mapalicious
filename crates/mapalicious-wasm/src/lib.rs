@@ -10,9 +10,9 @@
 )]
 
 use mapalicious::{
-    CONFIDENT, DetectOptions, Detection, Ice, Image, LandMask, Orientation, Samples, Score, Search,
-    SearchOptions, Solver, TetraRect, confidence_report, detect_land, land_warning, on_white,
-    verdict,
+    CONFIDENT, DetectOptions, Detection, FrameChoice, Ice, Image, LandMask, Orientation, Samples,
+    Score, Search, SearchOptions, Solver, TetraRect, confidence_report, detect_land, land_warning,
+    on_white, verdict,
 };
 use wasm_bindgen::prelude::*;
 
@@ -293,10 +293,12 @@ impl Solve {
     #[wasm_bindgen(constructor)]
     pub fn new(land: &Land, seed: u32, batch: usize) -> Result<Solve, String> {
         let mask = land.mask().clone();
-        let samples = Samples::new(&TetraRect::new());
+        let samples = Samples::classic(&TetraRect::new());
         // Refuses a world with nothing to choose.
         Solver::new(&mask, &samples).map_err(|e| e.to_string())?;
         let options = SearchOptions {
+            // The page draws no other frame yet.
+            frame: FrameChoice::Classic,
             seed: seed.into(),
             batch,
             ..SearchOptions::default()
@@ -366,7 +368,7 @@ impl Solve {
     /// while a batch is being scored.
     pub fn prepare(&mut self) {
         self.judge
-            .get_or_insert_with(|| Samples::dense(&TetraRect::new()));
+            .get_or_insert_with(|| Samples::dense_classic(&TetraRect::new()));
     }
 
     /// Scores what the search arrived at exactly, and chooses.
@@ -374,7 +376,7 @@ impl Solve {
         let judge = self
             .judge
             .take()
-            .unwrap_or_else(|| Samples::dense(&TetraRect::new()));
+            .unwrap_or_else(|| Samples::dense_classic(&TetraRect::new()));
         let solver = Solver::new(&self.mask, &judge).map_err(|e| e.to_string())?;
         let found = self
             .search

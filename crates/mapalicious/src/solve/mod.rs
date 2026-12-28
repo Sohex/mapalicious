@@ -15,10 +15,10 @@ use rayon::prelude::*;
 pub use dymaxion::{DymaxionOptions, DymaxionSearch, DymaxionSolution, solve_dymaxion};
 use lookup::Lookup;
 pub use samples::{BadSamples, PackedSamples, Samples};
-pub use search::{Search, SearchOptions, Solution, Tier};
+pub use search::{FrameChoice, Search, SearchOptions, Solution, Tier};
 
 use crate::report::fixed;
-use crate::{LandMask, Orientation, lonlat_from_vector};
+use crate::{Frame, LandMask, Orientation, Slide, lonlat_from_vector};
 
 /// The least of the globe that must be land, and that must be sea, for there to
 /// be anything to choose between orientations.
@@ -46,6 +46,9 @@ pub enum SolveError {
     /// [`SearchOptions`] or [`DymaxionOptions`] with nothing to do, or a step
     /// that is no step.
     Options,
+    /// The wide frame asked for of samples without its border: see
+    /// [`Samples::has_wide`].
+    NoWide,
 }
 
 impl fmt::Display for SolveError {
@@ -62,6 +65,7 @@ impl fmt::Display for SolveError {
                 fixed(land * 100.0, 3)
             ),
             Self::Options => f.write_str("the search options leave nothing to do"),
+            Self::NoWide => f.write_str("the samples have nothing of the wide frame"),
         }
     }
 }
@@ -80,6 +84,21 @@ impl SolveError {
         }
         Ok(())
     }
+}
+
+fn turn(m: &[[f64; 3]; 3], v: &[f64; 3]) -> [f64; 3] {
+    m.map(|row| row[0] * v[0] + row[1] * v[1] + row[2] * v[2])
+}
+
+/// Whether a cut of this much alone costs more than `ceiling`, whatever the
+/// rest.
+fn too_dear(cut: f64, ceiling: f64) -> bool {
+    let least = Score {
+        cut,
+        shape_excess: 0.0,
+        misscaled: 0.0,
+    };
+    search::cost(least) > ceiling
 }
 
 /// Scores orientations of one world's mask.
@@ -110,14 +129,51 @@ impl<'a> Solver<'a> {
         self.samples
     }
 
-    /// The score of an orientation, each sample looked up as
-    /// [`LandMask::at`] does.
+    /// The score of an orientation in the classic frame, each sample looked up
+    /// as [`LandMask::at`] does.
     #[must_use]
     pub fn score(&self, q: Orientation) -> Score {
-        self.evaluate(q, f64::INFINITY, |v| {
-            let (lon, lat) = lonlat_from_vector(v);
-            self.mask.at(lon, lat)
-        })
+        let classic = FrameChoice::Classic;
+        self.evaluate(q, f64::INFINITY, classic, |v| self.at(v), |_, _| None)
+            .0
+    }
+
+    /// [`score`](Self::score) in the wide frame, at whichever of the samples'
+    /// slides cuts through least land, which is returned too. `None` if the
+    /// samples have nothing of that frame.
+    #[must_use]
+    pub fn score_wide(&self, q: Orientation) -> Option<(Score, Slide)> {
+        self.samples.judge().map(|judge| (judge.0)(self, q))
+    }
+
+    /// What [`score_wide`](Self::score_wide) does, of samples that have a wide
+    /// border.
+    fn judge_wide(&self, q: Orientation) -> (Score, Slide) {
+        // A judge has hundreds of thousands of samples of the slides, so land
+        // is looked up the quick way where that is sure to give the same.
+        let is_land = |v| self.lookup.surely(v).unwrap_or_else(|| self.at(v));
+        let across = |m: &[[f64; 3]; 3], ceiling: f64| self.across(m, ceiling, is_land);
+        let wide = FrameChoice::Wide;
+        let (score, _, slide) = self.evaluate(q, f64::INFINITY, wide, is_land, across);
+        (score, slide)
+    }
+
+    /// The wide frame's least cut with the globe turned by `m`, and the slide.
+    /// The slides are not tried if the long sides alone cost more than
+    /// `ceiling`.
+    fn across(
+        &self,
+        m: &[[f64; 3]; 3],
+        ceiling: f64,
+        is_land: impl Fn([f64; 3]) -> bool,
+    ) -> Option<(f64, Slide)> {
+        self.samples
+            .wide_cut(|v| is_land(turn(m, v)), |cut| too_dear(cut, ceiling))
+    }
+
+    fn at(&self, v: [f64; 3]) -> bool {
+        let (lon, lat) = lonlat_from_vector(v);
+        self.mask.at(lon, lat)
     }
 
     /// The scores of a [`Search`]'s batch, in order, on rayon's threads with
@@ -134,9 +190,22 @@ impl<'a> Solver<'a> {
     /// If there is not a ceiling for each orientation.
     #[must_use]
     pub fn score_batch(&self, batch: &[Orientation], ceilings: &[f64]) -> Vec<Score> {
+        let scored = self.batch(batch, ceilings, FrameChoice::Classic);
+        scored.into_iter().map(|(score, ..)| score).collect()
+    }
+
+    /// [`evaluate`](Self::evaluate) of each, quickly.
+    fn batch(
+        &self,
+        batch: &[Orientation],
+        ceilings: &[f64],
+        frames: FrameChoice,
+    ) -> Vec<(Score, f64, Slide)> {
         assert_eq!(batch.len(), ceilings.len(), "a ceiling for each");
         let quickly = |(&q, &ceiling): (&Orientation, &f64)| {
-            self.evaluate(q, ceiling, |v| self.lookup.is_land(v))
+            let is_land = |v| self.lookup.is_land(v);
+            let across = |m: &[[f64; 3]; 3], ceiling: f64| self.across(m, ceiling, is_land);
+            self.evaluate(q, ceiling, frames, is_land, across)
         };
         #[cfg(feature = "rayon")]
         let each = batch.par_iter().zip(ceilings.par_iter());
@@ -145,31 +214,66 @@ impl<'a> Solver<'a> {
         each.map(quickly).collect()
     }
 
-    /// [`score`](Self::score) of each, in order, on rayon's threads with the
-    /// `rayon` feature.
-    fn score_each(&self, orientations: &[Orientation]) -> Vec<Score> {
+    /// The exact score of each, in the wide frame where so marked, and the
+    /// frame, in order, on rayon's threads with the `rayon` feature. `None` if
+    /// the wide frame is wanted and there are no samples of it.
+    fn score_each(&self, orientations: &[(bool, Orientation)]) -> Option<Vec<(Score, Frame)>> {
         #[cfg(feature = "rayon")]
         let each = orientations.par_iter();
         #[cfg(not(feature = "rayon"))]
         let each = orientations.iter();
-        each.map(|&q| self.score(q)).collect()
+        let judge = self.samples.judge();
+        if judge.is_none() && orientations.iter().any(|&(wide, _)| wide) {
+            return None;
+        }
+        let each = each.map(|&(wide, q)| match judge {
+            Some(judge) if wide => {
+                let (score, slide) = (judge.0)(self, q);
+                (score, Frame::Wide(slide))
+            }
+            _ => (self.score(q), Frame::Classic),
+        });
+        Some(each.collect())
     }
 
+    /// The score for `frames`: the cut is that frame's, and for both the
+    /// classic one's, with the wide one's after it. The slide is where the wide
+    /// frame cuts least. If each frame's cut alone costs more than `ceiling`,
+    /// the rest is left as zero.
     #[allow(clippy::cast_precision_loss, reason = "counts of samples")]
-    fn evaluate(&self, q: Orientation, ceiling: f64, is_land: impl Fn([f64; 3]) -> bool) -> Score {
+    fn evaluate(
+        &self,
+        q: Orientation,
+        ceiling: f64,
+        frames: FrameChoice,
+        is_land: impl Fn([f64; 3]) -> bool,
+        // [`across`](Self::across), passed in so that only those who want the
+        // wide frame have its code.
+        across: impl Fn(&[[f64; 3]; 3], f64) -> Option<(f64, Slide)>,
+    ) -> (Score, f64, Slide) {
         let m = q.matrix();
-        let turned = |v: &[f64; 3]| m.map(|row| row[0] * v[0] + row[1] * v[1] + row[2] * v[2]);
+        let turned = |v: &[f64; 3]| turn(&m, v);
         let s = self.samples;
-        let torn = s.border().iter().filter(|v| is_land(turned(v))).count();
-        let cut = torn as f64 / s.border().len() as f64;
-        let untold = Score {
+        let [classic, wide] = frames.holds();
+        let score = |cut| Score {
             cut,
             shape_excess: 0.0,
             misscaled: 0.0,
         };
-        // What it costs at least.
-        if search::cost(untold) > ceiling {
-            return untold;
+        let torn = if classic {
+            let torn = s.border().iter().filter(|v| is_land(turned(v))).count();
+            Some(torn as f64 / s.border().len() as f64)
+        } else {
+            None
+        };
+        let across = if wide { across(&m, ceiling) } else { None };
+        let slide = across.map_or_else(Slide::default, |(_, slide)| slide);
+        let across = across.map(|(cut, _)| cut);
+        // The cut that is returned as the score's, and the other.
+        let cut = torn.or(across).unwrap_or(0.0);
+        let other = across.unwrap_or(0.0);
+        if too_dear(cut.min(across.unwrap_or(cut)), ceiling) {
+            return (score(cut), other, slide);
         }
 
         let (mut land, mut shape, mut misscaled) = (0.0, 0.0, 0.0);
@@ -186,11 +290,12 @@ impl<'a> Solver<'a> {
         // Islands can fall between all the samples: then none of them is
         // distorted.
         let per = if land > 0.0 { land.recip() } else { 0.0 };
-        Score {
+        let whole = Score {
             cut,
             shape_excess: shape * per,
             misscaled: misscaled * per,
-        }
+        };
+        (whole, other, slide)
     }
 
     /// Runs a whole search, telling `progress` the share of it done after each
@@ -198,9 +303,14 @@ impl<'a> Solver<'a> {
     /// be [`Samples::dense`], then chooses among what it arrived at and gives
     /// the score and tier.
     ///
+    /// [`FrameChoice::Auto`] takes what the samples have: without the wide
+    /// frame's border it is the classic frame.
+    ///
     /// # Errors
     ///
-    /// [`SolveError::Options`], as [`Search::new`].
+    /// [`SolveError::Options`], as [`Search::new`], or [`SolveError::NoWide`]
+    /// if the wide frame is to be searched and `samples` or `judge` has nothing
+    /// of it.
     ///
     /// # Panics
     ///
@@ -211,11 +321,25 @@ impl<'a> Solver<'a> {
         judge: &Samples,
         mut progress: impl FnMut(f64),
     ) -> Result<Solution, SolveError> {
+        let mut options = options;
+        let has_wide = self.samples.has_wide() && judge.has_wide();
+        match options.frame {
+            FrameChoice::Auto if !has_wide => options.frame = FrameChoice::Classic,
+            FrameChoice::Wide if !has_wide => return Err(SolveError::NoWide),
+            _ => {}
+        }
         let mut search = Search::new(options)?;
         while let Some(batch) = search.next_batch() {
             let batch = batch.to_vec();
-            let scores = self.score_batch(&batch, search.ceilings());
-            search.supply(&scores);
+            let frames = search.wants();
+            let found = self.batch(&batch, search.ceilings(), frames);
+            let scores: Vec<Score> = found.iter().map(|&(score, ..)| score).collect();
+            if frames == FrameChoice::Auto {
+                let wide: Vec<f64> = found.iter().map(|&(_, wide, _)| wide).collect();
+                search.supply_both(&scores, &wide);
+            } else {
+                search.supply(&scores);
+            }
             progress(search.progress());
         }
         let judge = Solver {
@@ -233,7 +357,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::vector_from_lonlat;
+    use crate::{TetraRect, vector_from_lonlat};
 
     const NORTH: [f64; 3] = [0.0, 1.0, 0.0];
     const SOUTH: [f64; 3] = [0.0, -1.0, 0.0];
@@ -403,11 +527,59 @@ mod tests {
         }
     }
 
+    /// For both frames, an orientation is given up only when each cut alone
+    /// costs more than its ceiling, and the cuts it is given up with still do.
+    #[test]
+    fn a_ceiling_stops_both_frames_only_when_both_are_over_it() {
+        let mask = blocks(64, 32);
+        let samples = Samples::new(&TetraRect::new());
+        let solver = Solver::new(&mask, &samples).unwrap();
+        let cost = |cut| {
+            search::cost(Score {
+                cut,
+                shape_excess: 0.0,
+                misscaled: 0.0,
+            })
+        };
+        let mut stopped = 0;
+        for i in 0..40 {
+            let t = f64::from(i);
+            let q =
+                Orientation::new(1.0, (t * 0.7).sin(), (t * 1.3).cos(), t / 20.0 - 1.0).unwrap();
+            let ask = |ceiling, frames| solver.batch(&[q], &[ceiling], frames)[0];
+            let (full, wide, slide) = ask(f64::INFINITY, FrameChoice::Auto);
+            assert!(full.shape_excess > 0.0);
+            let alone = ask(f64::INFINITY, FrameChoice::Wide);
+            assert_eq!((alone.0.cut, alone.2), (wide, slide));
+            assert_eq!(
+                ask(f64::INFINITY, FrameChoice::Classic).0,
+                solver.score_batch(&[q], &[f64::INFINITY])[0]
+            );
+            // At the cost of the cheaper cut all is scored, but the slides are
+            // not tried if the long sides alone put the wide frame over it.
+            let least = cost(full.cut.min(wide));
+            let (got, across, _) = ask(least, FrameChoice::Auto);
+            assert_eq!(got, full);
+            assert!(across == wide || (across < wide && cost(across) > least));
+            stopped += usize::from(across < wide);
+            // Under it, only the cuts, and what is given of the wide one is no
+            // more than it is and still over the ceiling, as the classic is.
+            let under = least - 1e-9;
+            let (given_up, across, _) = ask(under, FrameChoice::Auto);
+            assert_eq!((given_up.cut, given_up.shape_excess), (full.cut, 0.0));
+            assert!(across <= wide && cost(across) > under, "{across} {wide}");
+            assert!(cost(full.cut) > under);
+        }
+        // Some were stopped on the long sides alone.
+        assert!(stopped > 0);
+    }
+
     #[test]
     fn solving_reports_how_far_it_is() {
         let (mask, samples) = (blocks(64, 32), scattered());
         let solver = Solver::new(&mask, &samples).unwrap();
         let options = SearchOptions {
+            frame: FrameChoice::Auto,
             trials: 10,
             keep: 2,
             steps: vec![0.1],

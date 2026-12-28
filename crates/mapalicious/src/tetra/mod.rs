@@ -15,6 +15,8 @@
 //! The mesh map is linear between 16 x 16 such points to a face. [`smooth`]
 //! averages it into a table of 128 x 128, and [`spline`] draws a smooth surface
 //! with those as its control points.
+//!
+//! Since the map tiles the plane, where it is cut is a choice: see [`Frame`].
 
 mod mesh;
 #[cfg(test)]
@@ -25,6 +27,45 @@ pub(crate) mod spline;
 use crate::{Cuts, Extent, Projection};
 
 pub(crate) const SQRT_3: f64 = 1.732_050_807_568_877_2;
+
+/// The height of the wide frame, the distance between two rows of lattice
+/// points.
+pub(crate) const ROW: f64 = SQRT_3 / 2.0;
+
+/// The width of the wide frame: the period of the map along a row.
+pub(crate) const WIDE: f64 = 2.0;
+
+/// Which piece of the plane is shown. The map repeats over the plane, so each
+/// frame is a different way of cutting the same map: shapes and sizes are those
+/// of the same places on the globe whichever is used.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Frame {
+    /// `sqrt(3)` by 1, with the middle of each side on a vertex.
+    #[default]
+    Classic,
+    /// 2 by `sqrt(3)/2`, its long sides along rows of lattice points, slid
+    /// sideways. It shows every place once wherever it is slid to.
+    Wide(Slide),
+}
+
+/// How far the wide frame is slid along its rows, in face sides: 0 or more and
+/// less than 2, after which the map repeats. A slide of 1 shows what a half
+/// turn of the globe would show without it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Slide(f64);
+
+impl Slide {
+    /// `None` unless `slide` is at least 0 and less than 2.
+    #[must_use]
+    pub fn new(slide: f64) -> Option<Self> {
+        (0.0..WIDE).contains(&slide).then_some(Self(slide))
+    }
+
+    #[must_use]
+    pub fn get(self) -> f64 {
+        self.0
+    }
+}
 
 /// The rest tetrahedron, four corners of a cube.
 pub(crate) const CORNERS: [[f64; 3]; 4] = [
@@ -50,12 +91,14 @@ struct Table {
     grid: Vec<[f64; 3]>,
 }
 
-/// The tetrahedral rectangle, `0..sqrt(3)` by `0..1`: a tetrahedron unfolded
-/// into a rectangle, continuous inside and cut only along its border. Inspired
-/// by the `AuthaGraph` map, though it is not that projection.
+/// The tetrahedral rectangle: a tetrahedron unfolded into a rectangle,
+/// continuous inside and cut only along its border. Inspired by the
+/// `AuthaGraph` map, though it is not that projection. It is `0..sqrt(3)` by
+/// `0..1` unless given another [`Frame`].
 #[derive(Clone, Debug)]
 pub struct TetraRect {
     table: Table,
+    frame: Frame,
 }
 
 fn normalise(v: [f64; 3]) -> [f64; 3] {
@@ -241,7 +284,39 @@ impl TetraRect {
                 weights[usize::from(sorted[0])][usize::from(sorted[1])]
             })
         });
-        Self { table }
+        Self {
+            table,
+            frame: Frame::Classic,
+        }
+    }
+
+    /// The same map in another frame.
+    #[must_use]
+    pub fn with_frame(mut self, frame: Frame) -> Self {
+        self.frame = frame;
+        self
+    }
+
+    #[must_use]
+    pub fn frame(&self) -> Frame {
+        self.frame
+    }
+
+    /// What the classic frame shows at `(x, y)`, which the map need not be in.
+    pub(crate) fn classic(&self, x: f64, y: f64) -> [f64; 3] {
+        // Lattice coordinates along e1 and e2, in face sides.
+        let q = x * (2.0 / SQRT_3) - 1.0;
+        self.table.surface(y - q / 2.0, q)
+    }
+
+    /// What the wide frame slid by `slide` shows at `(x, y)`. The map runs on
+    /// beyond the frame, so the point and the slide may be any near it.
+    pub(crate) fn slid(&self, slide: f64, x: f64, y: f64) -> [f64; 3] {
+        // Lattice coordinates along e1 and e2, in face sides. The rows run
+        // along e2, with e1 a sixth of a turn anticlockwise from it, so that
+        // the map is turned and not mirrored.
+        let p = y * (2.0 / SQRT_3);
+        self.table.surface(p, x + slide - p / 2.0)
     }
 }
 
@@ -251,37 +326,66 @@ impl Default for TetraRect {
     }
 }
 
+/// The classic frame's box.
+pub(crate) const CLASSIC: Extent = Extent {
+    x_min: 0.0,
+    x_max: SQRT_3,
+    y_min: 0.0,
+    y_max: 1.0,
+};
+
 impl Projection for TetraRect {
     fn extent(&self) -> Extent {
-        Extent {
-            x_min: 0.0,
-            x_max: SQRT_3,
-            y_min: 0.0,
-            y_max: 1.0,
+        match self.frame {
+            Frame::Classic => CLASSIC,
+            Frame::Wide(_) => Extent {
+                x_max: WIDE,
+                y_max: ROW,
+                ..CLASSIC
+            },
         }
     }
 
     fn inverse(&self, x: f64, y: f64) -> Option<[f64; 3]> {
-        if !((0.0..=SQRT_3).contains(&x) && (0.0..=1.0).contains(&y)) {
+        let e = self.extent();
+        if !((e.x_min..=e.x_max).contains(&x) && (e.y_min..=e.y_max).contains(&y)) {
             return None;
         }
-        // Lattice coordinates along e1 and e2, in face sides.
-        let q = x * (2.0 / SQRT_3) - 1.0;
-        Some(self.table.surface(y - q / 2.0, q))
+        Some(match self.frame {
+            Frame::Classic => self.classic(x, y),
+            Frame::Wide(slide) => self.slid(slide.0, x, y),
+        })
     }
 }
 
 impl Cuts for TetraRect {
-    /// Each side of the rectangle is folded about its middle, a vertex of the
-    /// tetrahedron, so half of each side is the whole of a cut.
+    /// A side folded about a vertex of the tetrahedron shows a cut twice.
+    ///
+    /// Each side of the classic frame is folded about its middle, so half of
+    /// each side is the whole of a cut. The long sides of the wide frame are
+    /// two faces long, of which a face side from one vertex to the next is the
+    /// whole of a cut, and its short sides are the two banks of one cut.
     fn cuts(&self) -> Vec<Vec<(f64, f64)>> {
-        let half = SQRT_3 / 2.0;
-        vec![
-            vec![(0.0, 0.0), (half, 0.0)],
-            vec![(0.0, 1.0), (half, 1.0)],
-            vec![(0.0, 0.0), (0.0, 0.5)],
-            vec![(SQRT_3, 0.0), (SQRT_3, 0.5)],
-        ]
+        match self.frame {
+            Frame::Classic => {
+                let half = SQRT_3 / 2.0;
+                vec![
+                    vec![(0.0, 0.0), (half, 0.0)],
+                    vec![(0.0, 1.0), (half, 1.0)],
+                    vec![(0.0, 0.0), (0.0, 0.5)],
+                    vec![(SQRT_3, 0.0), (SQRT_3, 0.5)],
+                ]
+            }
+            Frame::Wide(slide) => {
+                // Where the first vertex is along the bottom, and the top.
+                let [low, high] = [0.0, 0.5].map(|at: f64| (at - slide.0).rem_euclid(1.0));
+                vec![
+                    vec![(low, 0.0), (low + 1.0, 0.0)],
+                    vec![(high, ROW), (high + 1.0, ROW)],
+                    vec![(0.0, 0.0), (0.0, ROW)],
+                ]
+            }
+        }
     }
 }
 

@@ -181,7 +181,7 @@ impl Lookup {
     /// [`is_land`](Self::is_land), or nothing where the vector is too near an
     /// edge, the antimeridian or the polar axis to say which pixel it is in.
     #[inline]
-    fn surely(&self, [x, y, z]: [f64; 3]) -> Option<bool> {
+    pub(super) fn surely(&self, [x, y, z]: [f64; 3]) -> Option<bool> {
         // Asked this way round so that a NaN is not sure.
         let off_axis = x.abs() + z.abs() > UNSURE;
         let east = pseudo(x, z);
