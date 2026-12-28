@@ -628,3 +628,189 @@ fn a_cuts_pieces_are_shared_among_its_stretches() {
         assert_eq!(Survey::with(&map, detail).cuts.len(), want);
     }
 }
+
+/// Longitudes run twice as fast east of the middle, so that the map bends
+/// along it and nowhere else.
+struct Kinked(bool);
+
+impl Projection for Kinked {
+    fn extent(&self) -> Extent {
+        Extent {
+            x_min: -1.0,
+            x_max: 1.0,
+            y_min: -1.0,
+            y_max: 1.0,
+        }
+    }
+
+    fn inverse(&self, x: f64, y: f64) -> Option<[f64; 3]> {
+        Some(globe(if x < 0.0 { x } else { 2.0 * x }, y))
+    }
+}
+
+impl Cuts for Kinked {
+    fn cuts(&self) -> Vec<Vec<(f64, f64)>> {
+        Vec::new()
+    }
+
+    /// The fold along the middle, if told of, and a side of the box.
+    fn seams(&self) -> Vec<Seam> {
+        let seam = |x, folded| Seam {
+            ends: [(x, -1.0), (x, 1.0)],
+            folded,
+        };
+        if self.0 {
+            vec![seam(0.0, true), seam(1.0, false)]
+        } else {
+            Vec::new()
+        }
+    }
+}
+
+/// [`Kinked`] turned an eighth of a turn, so that its fold runs aslant.
+struct Slanted;
+
+impl Projection for Slanted {
+    fn extent(&self) -> Extent {
+        Kinked(true).extent()
+    }
+
+    fn inverse(&self, x: f64, y: f64) -> Option<[f64; 3]> {
+        let half = std::f64::consts::FRAC_1_SQRT_2;
+        Kinked(true).inverse((x - y) * half, (x + y) * half)
+    }
+}
+
+/// What the fold adds, integrated afresh: at latitude `lat` a walker heading
+/// `a` from north goes `(sin a / (k cos lat), cos a)` on the plane, `k` being 1
+/// west of the fold and 2 east of it.
+fn kink() -> (f64, f64) {
+    let n = 2000;
+    let (mut flexion, mut skewness) = (0.0, 0.0);
+    for i in 0..n {
+        let lat = (f64::from(i) + 0.5) / f64::from(n) * 2.0 - 1.0;
+        for j in 0..n {
+            let a = (f64::from(j) + 0.5) / f64::from(n) * PI;
+            let west = (a.sin() / lat.cos(), a.cos());
+            let east = (west.0 / 2.0, west.1);
+            let turned = (west.1.atan2(west.0) - east.1.atan2(east.0)).abs();
+            let each = a.sin() * 2.0 / f64::from(n) / f64::from(n) / (4.0 * PI);
+            flexion += each * turned;
+            skewness += each * (east.0.hypot(east.1) / west.0.hypot(west.1)).ln().abs();
+        }
+    }
+    (flexion, skewness)
+}
+
+#[test]
+fn a_fold_adds_the_turns_and_changes_of_speed_of_those_who_cross_it() {
+    let (flexion, skewness) = kink();
+    let detail = Detail {
+        rows: 40,
+        directions: 256,
+        pairs: 1 << 8,
+    };
+    let folds = folds_of(&Kinked(true), &Kinked(true).seams(), detail, 1e-5);
+    assert_eq!(folds.len(), 500);
+    let got: f64 = folds.iter().map(|f| f.flexion).sum();
+    assert!((got - flexion).abs() < 1e-4 * flexion, "{got} {flexion}");
+    let got: f64 = folds.iter().map(|f| f.skewness).sum();
+    assert!((got - skewness).abs() < 1e-4 * skewness, "{got} {skewness}");
+    // The pieces lie along the fold, which is the meridian of 0.
+    for (i, fold) in folds.iter().enumerate() {
+        let lat = (f64::from(u16::try_from(i).unwrap()) + 0.5) / 250.0 - 1.0;
+        let off = angle(fold.at, globe(0.0, lat));
+        assert!(off < 1e-14, "{i}: {off:e}");
+    }
+
+    // Over the whole patch of the globe, 3 radians by 2, and over half of it.
+    let walked = 4.0 * PI / (6.0 * 1f64.sin());
+    let with = Survey::with(&Kinked(true), detail);
+    let without = Survey::with(&Kinked(false), detail);
+    let added = |got: Measures, base: Measures| {
+        let f = got.flexion - base.flexion;
+        let s = got.skewness - base.skewness;
+        assert!(
+            (f - flexion * walked).abs() < 2e-3,
+            "{f} {}",
+            flexion * walked
+        );
+        assert!(
+            (s - skewness * walked).abs() < 2e-3,
+            "{s} {}",
+            skewness * walked
+        );
+    };
+    added(with.globe(), without.globe());
+    let north: Vec<bool> = (0..64 * 32).map(|i| i < 64 * 16).collect();
+    let mask = LandMask::from_bools(64, 32, &north).unwrap();
+    let land = |survey: &Survey| survey.land(&mask, &[Orientation::IDENTITY])[0].unwrap();
+    added(land(&with), land(&without));
+}
+
+#[test]
+fn a_fold_is_met_from_either_side_whichever_way_it_runs() {
+    let (flexion, skewness) = kink();
+    let detail = Detail {
+        rows: 40,
+        directions: 256,
+        pairs: 1 << 8,
+    };
+    let end = std::f64::consts::FRAC_1_SQRT_2;
+    let seam = Seam {
+        ends: [(-end, -end), (end, end)],
+        folded: true,
+    };
+    let folds = folds_of(&Slanted, &[seam], detail, 1e-5);
+    assert_eq!(folds.len(), 500);
+    let got: f64 = folds.iter().map(|f| f.flexion).sum();
+    assert!((got - flexion).abs() < 1e-4 * flexion, "{got} {flexion}");
+    let got: f64 = folds.iter().map(|f| f.skewness).sum();
+    assert!((got - skewness).abs() < 1e-4 * skewness, "{got} {skewness}");
+}
+
+/// Columns 2 `h` from the seam reach it with their differences and no further.
+#[test]
+fn places_two_steps_from_a_seam_are_kept() {
+    let detail = Detail {
+        rows: 4,
+        directions: 8,
+        pairs: 1 << 8,
+    };
+    // Four columns, at a quarter and three quarters either side.
+    let map = Kinked(true);
+    assert_eq!(places_of(&map, &map.seams(), detail, 0.125).len(), 16);
+}
+
+/// An odd number of columns puts one right on the fold, where differences would
+/// be no derivatives.
+#[test]
+fn places_on_a_seam_are_passed_over() {
+    let detail = Detail {
+        rows: 41,
+        directions: 8,
+        pairs: 1 << 8,
+    };
+    let h = 2e-5;
+    let all = places_of(&Kinked(false), &Kinked(false).seams(), detail, h);
+    let some = places_of(&Kinked(true), &Kinked(true).seams(), detail, h);
+    assert_eq!(all.len() - some.len(), 41);
+    assert!(some.iter().all(|p| p.local.flexion < 5.0));
+}
+
+#[test]
+fn a_points_distance_from_a_stretch_of_the_plane() {
+    let stretch = [(1.0, 1.0), (4.0, 5.0)];
+    for (point, want) in [
+        ((1.0, 1.0), 0.0),
+        // Three fifths of the way along, and 5 to one side.
+        ((-1.2, 6.4), 5.0),
+        ((6.8, 0.4), 5.0),
+        // Past either end.
+        ((-2.0, -3.0), 5.0),
+        ((7.0, 9.0), 5.0),
+    ] {
+        let got = from_segment(point, stretch);
+        assert!((got - want).abs() < 1e-14, "{point:?}: {got}");
+    }
+}

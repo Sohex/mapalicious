@@ -25,6 +25,14 @@ exclude_globs = [
 # scripts/check_mutant_anchors.py checks that each still matches what it was
 # written for, and with --fix moves anchors that a line shift left behind.
 exclude_re = [
+  # Measures' `fold`: `cos * along + sin * m` to `cos * along - sin * m`. The
+  # directions are spread evenly about the right angle, so walking them with the
+  # other perpendicular is the same walks in the other order.
+  # guard: op=+ fn=fold rows=1
+  'crates/mapalicious/src/measure/mod\.rs:414:66: replace \+ with - in ',
+  # `Cuts::seams`: `Vec::new()` to `vec![]`, which is the same.
+  # guard: count=1
+  'replace Cuts::seams -> Vec<Seam> with vec!..$',
   # `Image::sample`: `lon + 180.0` to `lon - 180.0`. The two differ by 360
   # degrees, which is the image's whole width in columns, and the column is then
   # taken modulo that width.
@@ -50,7 +58,7 @@ exclude_re = [
   # The solver's `Rng::stream`: `|` to `^` in a stream's name. The two halves
   # have no bit in common.
   # guard: op=| fn=Rng::stream rows=1
-  'crates/mapalicious/src/solve/random\.rs:29:43: replace \| with \^ in ',
+  'crates/mapalicious/src/solve/random\.rs:33:43: replace \| with \^ in ',
   # Detection's `thick`: `< LABEL` to `<=`. A region of just that share is no
   # lettering whether or not it is thick, to `verdict` and to `ice` alike.
   # guard: op=< fn=thick rows=1
@@ -67,11 +75,11 @@ exclude_re = [
   # Sweeps' `wrap`: `degrees + 180.0` to `degrees - 180.0`. The two differ by a
   # whole turn, the modulus taken next, and the degrees are whole numbers.
   # guard: op=+ fn=wrap rows=1
-  'crates/mapalicious/src/sweep\.rs:38:14: replace \+ with - in ',
+  'crates/mapalicious/src/sweep\.rs:46:14: replace \+ with - in ',
   # `Sweep::costs`: `wrap(c + 180.0)` to `wrap(c - 180.0)`, likewise a whole
   # turn apart.
   # guard: op=+ fn=Sweep::costs rows=1
-  'crates/mapalicious/src/sweep\.rs:70:90: replace \+ with - in ',
+  'crates/mapalicious/src/sweep\.rs:110:90: replace \+ with - in ',
   # Winkel's `forward`: `a > 0.05` to `>=`. Only at exactly that angle does the
   # other branch run, and there the two agree to 2e-7 of a slope that only the
   # Newton steps use, so the place found is the same.

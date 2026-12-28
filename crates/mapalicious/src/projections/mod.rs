@@ -1,16 +1,21 @@
 //! The projections besides the tetrahedral rectangle, and the one list of all
 //! of them.
 //!
-//! Each is a fixed inverse in a rest position: a central meridian is a turn
+//! Each is a fixed inverse in a rest position, but for the Dymaxion, whose net
+//! is chosen for a world. A central meridian is a turn
 //! about the polar axis ([`Orientation::about_poles`](crate::Orientation::about_poles)),
 //! and no parameter of the projection.
 
+pub(crate) mod dymaxion;
 mod equal_earth;
 mod lambert;
+mod net;
 mod winkel;
 
+pub use dymaxion::{DymaxionNet, NetError};
 pub use equal_earth::EqualEarth;
 pub use lambert::Lambert;
+pub use net::{MOST_FACES, NetFace, PolyhedralNet};
 pub use winkel::WinkelTripel;
 
 use crate::{Cuts, Sweep, TetraRect};
@@ -42,6 +47,9 @@ pub enum Method {
     Search,
     /// A sweep over meridians.
     Sweep(Sweep),
+    /// A search for an attitude and a net to go with it:
+    /// [`solve_dymaxion`](crate::solve_dymaxion).
+    Net,
 }
 
 /// Every projection there is.
@@ -52,16 +60,20 @@ pub enum ProjectionKind {
     Lambert,
     LambertPolar,
     WinkelTripel,
+    Butterfly,
+    Dymaxion,
 }
 
 impl ProjectionKind {
     /// All of them.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::TetraRect,
         Self::EqualEarth,
         Self::Lambert,
         Self::LambertPolar,
         Self::WinkelTripel,
+        Self::Butterfly,
+        Self::Dymaxion,
     ];
 
     /// The name in commands and files.
@@ -73,6 +85,8 @@ impl ProjectionKind {
             Self::Lambert => "lambert",
             Self::LambertPolar => "lambert-polar",
             Self::WinkelTripel => "winkel-tripel",
+            Self::Butterfly => "butterfly",
+            Self::Dymaxion => "dymaxion",
         }
     }
 
@@ -85,6 +99,8 @@ impl ProjectionKind {
             Self::Lambert => "Lambert equal-area hemispheres",
             Self::LambertPolar => "Lambert equal-area hemispheres, polar",
             Self::WinkelTripel => "Winkel tripel",
+            Self::Butterfly => "Cahill butterfly",
+            Self::Dymaxion => "Dymaxion",
         }
     }
 
@@ -102,18 +118,30 @@ impl ProjectionKind {
             Self::EqualEarth | Self::WinkelTripel => Method::Sweep(Sweep::CentralMeridian),
             Self::Lambert => Method::Sweep(Sweep::HemisphereMeridian),
             Self::LambertPolar => Method::Sweep(Sweep::PolarMeridian),
+            Self::Butterfly => Method::Sweep(Sweep::Butterfly),
+            Self::Dymaxion => Method::Net,
         }
     }
 
-    /// The projection itself.
+    /// The projection itself, the Dymaxion in its
+    /// [standard net](DymaxionNet::standard).
     #[must_use]
     pub fn build(self) -> Box<dyn Cuts> {
+        self.build_with(None)
+    }
+
+    /// The projection itself, the Dymaxion unfolded as `net` says. The others
+    /// have no use for one.
+    #[must_use]
+    pub fn build_with(self, net: Option<&DymaxionNet>) -> Box<dyn Cuts> {
         match self {
             Self::TetraRect => Box::new(TetraRect::new()),
             Self::EqualEarth => Box::new(EqualEarth),
             Self::Lambert => Box::new(Lambert::equatorial()),
             Self::LambertPolar => Box::new(Lambert::polar()),
             Self::WinkelTripel => Box::new(WinkelTripel),
+            Self::Butterfly => Box::new(PolyhedralNet::butterfly()),
+            Self::Dymaxion => Box::new(net.copied().unwrap_or_else(DymaxionNet::standard).map()),
         }
     }
 }

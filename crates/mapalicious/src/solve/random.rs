@@ -10,6 +10,10 @@ pub(super) enum Purpose {
     Trial = 1,
     /// One chain of refinement.
     Chain = 2,
+    /// One random attitude of the icosahedron.
+    Attitude = 3,
+    /// The jitter of one candidate net.
+    Net = 4,
 }
 
 /// Whether a squared distance from the middle of the unit disc is that of a
@@ -58,7 +62,7 @@ impl Rng {
     }
 
     /// Two independent standard normal numbers, by Marsaglia's polar method.
-    fn normal_pair(&mut self) -> [f64; 2] {
+    pub(super) fn normal_pair(&mut self) -> [f64; 2] {
         let (a, b, s) = self.in_disc();
         let k = (-2.0 * s.ln() / s).sqrt();
         [a * k, b * k]

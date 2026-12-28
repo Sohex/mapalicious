@@ -25,6 +25,14 @@
 //! points, which leaves about 0.01 of noise, more for skewness, whose square
 //! has no finite mean near a pole of a cylindrical map.
 //!
+//! A map of flat faces is smooth inside each and jumps at the seams between
+//! them: a great circle bends and changes speed at once where it crosses a
+//! fold. That counts in flexion and skewness like any other turn and change,
+//! and is added from the folds themselves: a walker crosses a piece of one of
+//! length `l`, at the angle `a` to it, `l |sin a| / 4 pi` times in each radian,
+//! on average over all walkers. Places within a step or two of a seam are
+//! passed over.
+//!
 //! The places are fixed ones, not random: the middles of an even grid over the
 //! map, each counting for the area of the globe it shows, and for distances
 //! pairs from a low-discrepancy sequence. So the answer is the same every time,
@@ -34,7 +42,7 @@
 use rayon::prelude::*;
 
 use crate::solve::lookup::Lookup;
-use crate::{Cuts, Extent, LandMask, Orientation, Projection};
+use crate::{Cuts, Extent, LandMask, Orientation, Projection, Seam};
 
 /// The half step of the central differences, as a share of the map's height.
 /// Rounding swamps the second differences below this, and the step is felt
@@ -159,6 +167,19 @@ pub struct Survey {
     pairs: Vec<Pair>,
     /// The middle of each small piece of the cuts, and its length on the globe.
     cuts: Vec<([f64; 3], f64)>,
+    /// The pieces of the folds, and what each adds to the turning and to the
+    /// change of speed.
+    folds: Vec<Fold>,
+}
+
+/// A small piece of a fold: the vector in its middle, and the flexion and
+/// skewness of the walkers crossing it, for each radian walked on a globe of
+/// area 1.
+#[derive(Clone, Copy, Debug)]
+struct Fold {
+    at: [f64; 3],
+    flexion: f64,
+    skewness: f64,
 }
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -340,7 +361,93 @@ fn columns(extent: Extent, rows: u32) -> u32 {
     ((f64::from(rows) * aspect).round() as u32).max(1)
 }
 
-fn places_of(map: &dyn Projection, detail: Detail, h: f64) -> Vec<Place> {
+/// How far a point is from a straight stretch of the plane.
+fn from_segment((x, y): (f64, f64), [a, b]: [(f64, f64); 2]) -> f64 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let along = (((x - a.0) * dx + (y - a.1) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+    (x - a.0 - along * dx).hypot(y - a.1 - along * dy)
+}
+
+/// Pieces a fold is measured in.
+const FOLD_PIECES: u32 = 500;
+
+/// The velocity on the plane of a walker with the velocity `t` on the globe.
+#[allow(clippy::many_single_char_names, reason = "the metric's usual names")]
+fn on_plane(jet: &Jet, (e, f, g, det): (f64, f64, f64, f64), t: [f64; 3]) -> (f64, f64) {
+    let (a, b) = (dot(jet.x, t), dot(jet.y, t));
+    ((g * a - f * b) / det, (e * b - f * a) / det)
+}
+
+#[allow(
+    clippy::many_single_char_names,
+    reason = "coordinates and the metric's names"
+)]
+/// What one piece of a fold adds: the map either side of it is met at `2 h`
+/// from the point, and `step` is the piece in the plane.
+fn fold(
+    map: &dyn Projection,
+    (x, y): (f64, f64),
+    step: (f64, f64),
+    h: f64,
+    turns: &[(f64, f64)],
+) -> Option<Fold> {
+    let length = step.0.hypot(step.1);
+    // Across the fold.
+    let off = (-step.1 / length * 2.0 * h, step.0 / length * 2.0 * h);
+    let one = jet(map, x + off.0, y + off.1, h)?;
+    let other = jet(map, x - off.0, y - off.1, h)?;
+    let (first, second) = (one.metric()?, other.metric()?);
+    let at = map.inverse(x, y)?;
+    // The piece on the globe: along the fold both sides agree.
+    let along: [f64; 3] = std::array::from_fn(|i| one.x[i] * step.0 + one.y[i] * step.1);
+    let size = dot(along, along).sqrt();
+    // At right angles to it on the globe, and as long: only the angles of the
+    // velocities and the ratio of their lengths are asked for, so neither needs
+    // to be a unit.
+    let m = [
+        at[1] * along[2] - at[2] * along[1],
+        at[2] * along[0] - at[0] * along[2],
+        at[0] * along[1] - at[1] * along[0],
+    ];
+    let (mut flexion, mut skewness) = (0.0, 0.0);
+    for &(cos, sin) in turns {
+        let t: [f64; 3] = std::array::from_fn(|i| cos * along[i] + sin * m[i]);
+        let (a, b) = (on_plane(&one, first, t), on_plane(&other, second, t));
+        let turned = (a.0 * b.1 - a.1 * b.0).atan2(a.0 * b.0 + a.1 * b.1);
+        // `sin` is never below zero over half a turn.
+        flexion += sin * turned.abs();
+        skewness += sin * (b.0.hypot(b.1) / a.0.hypot(a.1)).ln().abs();
+    }
+    #[allow(clippy::cast_precision_loss, reason = "a count of directions")]
+    let each = size / turns.len() as f64 / (4.0 * std::f64::consts::PI);
+    Some(Fold {
+        at,
+        flexion: flexion * each,
+        skewness: skewness * each,
+    })
+}
+
+fn folds_of(map: &dyn Projection, seams: &[Seam], detail: Detail, h: f64) -> Vec<Fold> {
+    let turns = directions(detail.directions);
+    let mut out = Vec::new();
+    for seam in seams.iter().filter(|s| s.folded) {
+        let [from, to] = seam.ends;
+        let step = (
+            (to.0 - from.0) / f64::from(FOLD_PIECES),
+            (to.1 - from.1) / f64::from(FOLD_PIECES),
+        );
+        out.extend((0..FOLD_PIECES).filter_map(|piece| {
+            let middle = (
+                centred(from.0, to.0, piece, FOLD_PIECES),
+                centred(from.1, to.1, piece, FOLD_PIECES),
+            );
+            fold(map, middle, step, h, &turns)
+        }));
+    }
+    out
+}
+
+fn places_of(map: &dyn Projection, seams: &[Seam], detail: Detail, h: f64) -> Vec<Place> {
     let e = map.extent();
     let rows = u32::from(detail.rows);
     let columns = columns(e, rows);
@@ -351,6 +458,11 @@ fn places_of(map: &dyn Projection, detail: Detail, h: f64) -> Vec<Place> {
         (0..columns)
             .filter_map(|column| {
                 let x = centred(e.x_min, e.x_max, column, columns);
+                // A difference that reaches over a seam is no derivative.
+                let on_seam = seams.iter().any(|s| from_segment((x, y), s.ends) < 2.0 * h);
+                if on_seam {
+                    return None;
+                }
                 let (at, mut local) = local(map, x, y, h, &turns)?;
                 local.area *= cell;
                 Some(Place { at, local })
@@ -462,8 +574,10 @@ impl Survey {
     pub fn with(map: &dyn Cuts, detail: Detail) -> Self {
         let e = map.extent();
         let h = STEP * (e.y_max - e.y_min);
+        let seams = map.seams();
         Self {
-            places: places_of(map, detail, h),
+            places: places_of(map, &seams, detail, h),
+            folds: folds_of(map, &seams, detail, h),
             pairs: pairs_of(map, detail.pairs, h),
             cuts: cuts_of(map),
         }
@@ -493,7 +607,16 @@ impl Survey {
                 pairs.add(pair.weight, [pair.ratio, pair.ratio * pair.ratio]);
             }
         }
+        let weight = places.weight;
         let [isotropy, size, size_square, flexion, skewness] = places.get()?;
+        // The folds' part, over the share of the globe that was walked.
+        let (mut bent, mut uneven) = (0.0, 0.0);
+        for fold in self.folds.iter().filter(|f| counts(f.at)) {
+            bent += fold.flexion;
+            uneven += fold.skewness;
+        }
+        let walked = 4.0 * std::f64::consts::PI / weight;
+        let (flexion, skewness) = (flexion + bent * walked, skewness + uneven * walked);
         let [ratio, ratio_square] = pairs.get()?;
         let torn = self.cuts.iter().filter(|c| counts(c.0));
         let cut: f64 = torn.map(|c| c.1).sum();

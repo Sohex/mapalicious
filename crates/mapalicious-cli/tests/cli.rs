@@ -336,7 +336,7 @@ fn mistakes_on_the_command_line_are_usage_errors() {
             &["--quaternion", "1,0,0,0", "--orientation", "o.json"],
             "cannot be used with",
         ),
-        (&["--projection", "dymaxion"], "invalid value"),
+        (&["--projection", "mollweide"], "invalid value"),
         (&["--projection", "lambert", "--all"], "cannot be used with"),
     ] {
         // Told before the input is looked for, and nothing is written.

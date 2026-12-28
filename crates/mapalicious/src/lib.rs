@@ -24,15 +24,18 @@ pub use mask::{
 };
 pub use measure::{Detail, Measures, Survey};
 pub use orientation::Orientation;
-pub use projection::{Cuts, Extent, Projection};
-pub use projections::{EqualEarth, Lambert, Method, ProjectionKind, WinkelTripel};
+pub use projection::{Cuts, Extent, Projection, Seam};
+pub use projections::{
+    DymaxionNet, EqualEarth, Lambert, MOST_FACES, Method, NetError, NetFace, PolyhedralNet,
+    ProjectionKind, WinkelTripel,
+};
 pub use render::{
     BACKGROUND, Map, RenderError, RenderOptions, map_size, render, render_overwriting,
 };
 pub use report::{COAST_TINT, LAND_TINT, SEA_TINT, confidence_report, land_warning, verdict};
 pub use solve::{
-    BadSamples, PackedSamples, Samples, Score, Search, SearchOptions, Solution, SolveError, Solver,
-    Tier,
+    BadSamples, DymaxionOptions, DymaxionSolution, PackedSamples, Samples, Score, Search,
+    SearchOptions, Solution, SolveError, Solver, Tier, solve_dymaxion,
 };
 pub use sphere::{lonlat_from_vector, vector_from_lonlat};
 pub use sweep::{Sweep, Swept};

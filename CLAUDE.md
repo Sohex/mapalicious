@@ -1,6 +1,6 @@
 ## Status
 
-`EXECUTION_PLAN.md` is the source of truth for scope, design, phases and acceptance criteria. Read the relevant phase before starting work on it. Phase 0 (reference data, workspace, tooling) and Phase 1 (tetrahedral geometry) are done; Phase 2 (renderer and CLI) is done; Phase 3 (land and sea detection) is done; Phase 4 (solver) is done; Phase 5 (web viewer) and Phase 6 (land detection and solving in the browser) are done but for the first download's size and trying other browsers; Phase 6b (Goldberg and Gott's six measures) and Phase 6c (fewer cuts) are done; so is Phase 7a (Equal Earth, both Lambert plates and Winkel tripel in the library and CLI).
+`EXECUTION_PLAN.md` is the source of truth for scope, design, phases and acceptance criteria. Read the relevant phase before starting work on it. Phase 0 (reference data, workspace, tooling) and Phase 1 (tetrahedral geometry) are done; Phase 2 (renderer and CLI) is done; Phase 3 (land and sea detection) is done; Phase 4 (solver) is done; Phase 5 (web viewer) and Phase 6 (land detection and solving in the browser) are done but for the first download's size and trying other browsers; Phase 6b (Goldberg and Gott's six measures) and Phase 6c (fewer cuts) are done; so are Phases 7a and 7b (the other six projections in the library and CLI). Phase 7c, the same in the web app, is next.
 
 Update this file as the workspace appears, particularly the Commands section.
 
@@ -33,6 +33,8 @@ cargo test --release -p mapalicious --features rayon --test render -- --ignored 
 cargo test --release -p mapalicious --features rayon --test large -- --ignored    # memory on a 21600-wide source
 cargo test --release -p mapalicious --features rayon --test solve -- --ignored --nocapture    # solver quality over seeds, about 70 s
 cargo test --release -p mapalicious --features rayon --test detect_many -- --ignored --nocapture    # confident mistakes over made worlds, about 3 min
+cargo test --release -p mapalicious --features rayon --test nets -- --ignored --nocapture    # Dymaxion against the Python over 10 seeds, about 40 s
+cargo test --release -p mapalicious --features rayon --lib every_unfolding -- --ignored    # no net overlaps itself, about 45 s
 cargo build --release --target wasm32-unknown-unknown -p mapalicious -p mapalicious-wasm
 ```
 
@@ -63,7 +65,7 @@ git config core.hooksPath .githooks                   # enable the pre-commit ho
 
 On `main` with no remote, `mutants-diff.sh` sees only uncommitted changes, so run it before committing or give it a BASE.
 
-`mapalicious render world.png --orientation o.json -o map.png` draws PNG, JPEG and NetCDF input, and `mapalicious info FILE` says what a file holds and how to draw it. `mapalicious mask FILE -o land.png --preview overlay.png` makes a land mask from a mask, transparency, `--sea-level`, `--sea-color`, a NetCDF variable or, failing those, the look of the picture; when unsure it stops and writes only the preview. Ice counts as land unless it fades into the water; `--ice land|sea` overrules that. `mapalicious solve world.png -o o.json` finds land the same way and writes the orientation that `render` reads. `mapalicious measure [world.png --orientation o.json]` judges a map by Goldberg and Gott's six measures, over the globe and over the land; the solver does not use them. `render`, `solve` and `measure` take `--projection` (`tetra-rect` by default, `equal-earth`, `lambert`, `lambert-polar`, `winkel-tripel`), and `render` and `solve` take `--all`; `render --transparent` leaves what is off the map clear.
+`mapalicious render world.png --orientation o.json -o map.png` draws PNG, JPEG and NetCDF input, and `mapalicious info FILE` says what a file holds and how to draw it. `mapalicious mask FILE -o land.png --preview overlay.png` makes a land mask from a mask, transparency, `--sea-level`, `--sea-color`, a NetCDF variable or, failing those, the look of the picture; when unsure it stops and writes only the preview. Ice counts as land unless it fades into the water; `--ice land|sea` overrules that. `mapalicious solve world.png -o o.json` finds land the same way and writes the orientation that `render` reads. `mapalicious measure [world.png --orientation o.json]` judges a map by Goldberg and Gott's six measures, over the globe and over the land; the solver does not use them. `render`, `solve` and `measure` take `--projection` (`tetra-rect` by default, `equal-earth`, `lambert`, `lambert-polar`, `winkel-tripel`, `butterfly`, `dymaxion`), and `render` and `solve` take `--all`; `render --transparent` leaves what is off the map clear.
 
 The wasm build needs `rustup target add wasm32-unknown-unknown`.
 

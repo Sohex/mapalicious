@@ -323,6 +323,8 @@ fn the_projections_have_their_names_and_searches() {
         "lambert",
         "lambert-polar",
         "winkel-tripel",
+        "butterfly",
+        "dymaxion",
     ];
     assert_eq!(ProjectionKind::ALL.map(ProjectionKind::name), names);
     assert_eq!(
@@ -333,12 +335,14 @@ fn the_projections_have_their_names_and_searches() {
             "Lambert equal-area hemispheres",
             "Lambert equal-area hemispheres, polar",
             "Winkel tripel",
+            "Cahill butterfly",
+            "Dymaxion",
         ]
     );
     for kind in ProjectionKind::ALL {
         assert_eq!(ProjectionKind::from_name(kind.name()), Some(kind));
     }
-    assert_eq!(ProjectionKind::from_name("dymaxion"), None);
+    assert_eq!(ProjectionKind::from_name("mollweide"), None);
     assert_eq!(
         ProjectionKind::ALL.map(ProjectionKind::method),
         [
@@ -347,6 +351,8 @@ fn the_projections_have_their_names_and_searches() {
             Method::Sweep(Sweep::HemisphereMeridian),
             Method::Sweep(Sweep::PolarMeridian),
             Method::Sweep(Sweep::CentralMeridian),
+            Method::Sweep(Sweep::Butterfly),
+            Method::Net,
         ]
     );
 }

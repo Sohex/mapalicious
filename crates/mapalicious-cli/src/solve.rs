@@ -4,8 +4,8 @@ use std::io::Write;
 use std::time::Instant;
 
 use mapalicious::{
-    LandMask, Method, ProjectionKind, Samples, Score, SearchOptions, SolveError, Solver, TetraRect,
-    verdict,
+    DymaxionOptions, LandMask, Method, ProjectionKind, Samples, Score, SearchOptions, SolveError,
+    Solver, Sweep, TetraRect, solve_dymaxion, verdict,
 };
 use serde_json::{Map, Value};
 
@@ -30,11 +30,18 @@ pub(crate) fn run(args: &SolveArgs, log: &mut dyn Write) -> Result<(), Failure> 
     } else {
         vec![args.projection.unwrap_or(ProjectionKind::TetraRect)]
     };
-    let searches = kinds.iter().any(|kind| kind.method() == Method::Search);
+    let searches = kinds
+        .iter()
+        .any(|kind| matches!(kind.method(), Method::Search | Method::Net));
     if !searches && (args.seed.is_some() || args.trials.is_some()) {
+        let tried = if kinds[0].method() == Method::Sweep(Sweep::Butterfly) {
+            "every half degree and join"
+        } else {
+            "every meridian"
+        };
         return Err(Failure::Usage(format!(
-            "--seed and --trials are for the search of the tetrahedral rectangle; {} tries \
-             every meridian",
+            "--seed and --trials are for the searches of tetra-rect and dymaxion; {} tries \
+             {tried}",
             kinds[0].name()
         )));
     }
@@ -109,6 +116,7 @@ fn solve(
     mask: &LandMask,
     args: &SolveArgs,
 ) -> Result<(OrientationFile, Vec<String>), SolveError> {
+    let mut net = None;
     let (orientation, score, notes) = match kind.method() {
         Method::Search => {
             let map = TetraRect::new();
@@ -119,19 +127,40 @@ fn solve(
         }
         Method::Sweep(sweep) => {
             let found = sweep.best(mask)?;
+            let place = match found.join {
+                Some(join) => format!("vertex at longitude {}, join {join}", found.meridian),
+                None => format!("longitude {} in the middle", found.meridian),
+            };
             let note = format!(
-                "{}: longitude {} in the middle, {:.1}% of the cut on land",
+                "{}: {place}, {:.1}% of the cut on land",
                 kind.name(),
-                found.meridian,
                 found.cut * 100.0
             );
             let score = [("cut".to_owned(), found.cut.into())].into_iter().collect();
+            (found.orientation, score, vec![note])
+        }
+        Method::Net => {
+            let found = solve_dymaxion(mask, &net_options(args))?;
+            net = Some(found.net);
+            let note = format!(
+                "{}: {:.1}% of the cut on land, the net filling {:.1}% of a page {:.2} times as \
+                 wide as tall",
+                kind.name(),
+                found.torn * 100.0,
+                found.fill * 100.0,
+                found.aspect
+            );
+            let score = [("cut", found.torn), ("fill", found.fill)]
+                .into_iter()
+                .map(|(name, value)| (name.to_owned(), value.into()))
+                .collect();
             (found.orientation, score, vec![note])
         }
     };
     let file = OrientationFile {
         projection: kind,
         orientation,
+        net,
         score: Some(score),
     };
     Ok((file, notes))
@@ -140,6 +169,15 @@ fn solve(
 fn options(args: &SolveArgs) -> SearchOptions {
     let defaults = SearchOptions::default();
     SearchOptions {
+        seed: args.seed.unwrap_or(defaults.seed),
+        trials: args.trials.unwrap_or(defaults.trials),
+        ..defaults
+    }
+}
+
+fn net_options(args: &SolveArgs) -> DymaxionOptions {
+    let defaults = DymaxionOptions::default();
+    DymaxionOptions {
         seed: args.seed.unwrap_or(defaults.seed),
         trials: args.trials.unwrap_or(defaults.trials),
         ..defaults
@@ -165,12 +203,16 @@ mod tests {
     use super::*;
     use crate::args::{Cli, Command};
 
-    fn parsed(flags: &[&str]) -> SearchOptions {
+    fn solve_args(flags: &[&str]) -> SolveArgs {
         let line = [&["mapalicious", "solve", "in.png", "-o", "o.json"], flags].concat();
         let Command::Solve(args) = Cli::try_parse_from(line).unwrap().command else {
             panic!("not solve");
         };
-        options(&args)
+        args
+    }
+
+    fn parsed(flags: &[&str]) -> SearchOptions {
+        options(&solve_args(flags))
     }
 
     #[test]
@@ -182,5 +224,15 @@ mod tests {
             ..SearchOptions::default()
         };
         assert_eq!(parsed(&["--seed", "7", "--trials", "9"]), want);
+        assert_eq!(net_options(&solve_args(&[])), DymaxionOptions::default());
+        let want = DymaxionOptions {
+            seed: 7,
+            trials: 9,
+            ..DymaxionOptions::default()
+        };
+        assert_eq!(
+            net_options(&solve_args(&["--seed", "7", "--trials", "9"])),
+            want
+        );
     }
 }

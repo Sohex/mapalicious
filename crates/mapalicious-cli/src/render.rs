@@ -11,7 +11,7 @@ use mapalicious::{
 
 use crate::args::RenderArgs;
 use crate::config::InputConfig;
-use crate::orientation_file::OrientationFile;
+use crate::orientation_file::Chosen;
 use crate::output::{self, Format, Target};
 use crate::picture::Picture;
 use crate::style::Style;
@@ -21,6 +21,8 @@ use crate::{Failure, Selection, kind, picture};
 struct Job {
     projection: Box<dyn Cuts>,
     orientation: Option<Orientation>,
+    /// What to say of the choice of map.
+    note: Option<&'static str>,
     output: PathBuf,
     target: Target,
 }
@@ -43,19 +45,10 @@ fn jobs(args: &RenderArgs, options: &RenderOptions) -> Result<Vec<Job>, Failure>
             ),
             _ => (args.orientation.clone(), args.output.clone()),
         };
-        let file = file
-            .map(|path| OrientationFile::read_for(&path, asked))
-            .transpose()?;
-        let kind = (file.as_ref().map(|file| file.projection))
-            .or(asked)
-            .unwrap_or(ProjectionKind::TetraRect);
-        let projection = kind.build();
+        let chosen = Chosen::read(file.as_deref(), asked, args.quaternion)?;
+        let projection = chosen.map();
         map_size(projection.as_ref(), options).map_err(bad_options)?;
-        Ok((
-            projection,
-            file.map(|file| file.orientation).or(args.quaternion),
-            output,
-        ))
+        Ok((projection, chosen, output))
     };
     let checked = kinds
         .into_iter()
@@ -63,10 +56,11 @@ fn jobs(args: &RenderArgs, options: &RenderOptions) -> Result<Vec<Job>, Failure>
         .collect::<Result<Vec<_>, Failure>>()?;
     checked
         .into_iter()
-        .map(|(projection, orientation, output)| {
+        .map(|(projection, chosen, output)| {
             Ok(Job {
                 projection,
-                orientation,
+                orientation: chosen.orientation,
+                note: chosen.note(),
                 target: Target::new(&output, &args.input)?,
                 output,
             })
@@ -102,6 +96,9 @@ pub(crate) fn run(args: &RenderArgs, log: &mut dyn Write) -> Result<(), Failure>
             log,
             "no --orientation or --quaternion, so the globe is in its rest position",
         );
+    }
+    for said in jobs.iter().filter_map(|job| job.note) {
+        note(log, said);
     }
     if picture.was_transparent {
         note(

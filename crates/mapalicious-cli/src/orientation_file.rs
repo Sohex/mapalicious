@@ -9,12 +9,23 @@
 //!
 //! `mesh` belongs to the tetrahedral rectangle alone. The score of the other
 //! projections is `{ "cut": 0.0 }`, the share of their cut that is on land.
+//!
+//! The Dymaxion adds its net, without which the standard one is drawn:
+//!
+//! ```json
+//! "net": { "tree_parent": [-1, 5, ...], "angle": 4.1887902 }
+//! ```
+//!
+//! `tree_parent` names, for each of the icosahedron's 20 faces, the face it is
+//! unfolded from, -1 for one of them, and `angle` turns the net on the page,
+//! anticlockwise, in radians. Its score is `{ "cut": 0.0, "fill": 0.0 }`, with
+//! `fill` the share of its bounding box that the net covers.
 
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
-use mapalicious::{Orientation, ProjectionKind};
+use mapalicious::{Cuts, DymaxionNet, Orientation, ProjectionKind};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -36,6 +47,8 @@ const MAX_BYTES: u64 = 1 << 20;
 pub struct OrientationFile {
     pub projection: ProjectionKind,
     pub orientation: Orientation,
+    /// How the Dymaxion is unfolded. No other projection has one.
+    pub net: Option<DymaxionNet>,
     /// How good a solver found it. What is in it depends on the projection.
     pub score: Option<Map<String, Value>>,
 }
@@ -48,8 +61,74 @@ struct Fields {
     #[serde(skip_serializing_if = "Option::is_none")]
     mesh: Option<String>,
     quaternion: Vec<f64>,
+    /// Read only for the Dymaxion: elsewhere it is one more field not known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    net: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     score: Option<Map<String, Value>>,
+}
+
+/// A net as written.
+#[derive(Serialize, Deserialize)]
+struct Net {
+    tree_parent: Vec<i64>,
+    angle: f64,
+}
+
+fn read_net(net: Value) -> Result<DymaxionNet, String> {
+    let fail = |why: &dyn std::fmt::Display| format!("\"net\": {why}");
+    let net: Net = serde_json::from_value(net).map_err(|e| fail(&e))?;
+    DymaxionNet::new(&net.tree_parent, net.angle).map_err(|e| fail(&e))
+}
+
+fn written(net: &DymaxionNet) -> Value {
+    serde_json::to_value(Net {
+        tree_parent: net.tree_parent().to_vec(),
+        angle: net.angle(),
+    })
+    .expect("plain data")
+}
+
+/// The map a command is to draw or judge, as its options and orientation file
+/// say.
+pub(crate) struct Chosen {
+    pub(crate) kind: ProjectionKind,
+    /// `None` for the rest position, nothing having been said.
+    pub(crate) orientation: Option<Orientation>,
+    net: Option<DymaxionNet>,
+}
+
+impl Chosen {
+    /// The orientation file at `path`, if any, which has to agree with the
+    /// projection `asked` for, and failing that the `quaternion`.
+    pub(crate) fn read(
+        path: Option<&Path>,
+        asked: Option<ProjectionKind>,
+        quaternion: Option<Orientation>,
+    ) -> Result<Self, Failure> {
+        let file = path
+            .map(|path| OrientationFile::read_for(path, asked))
+            .transpose()?;
+        Ok(Self {
+            kind: (file.as_ref().map(|file| file.projection))
+                .or(asked)
+                .unwrap_or(ProjectionKind::TetraRect),
+            net: file.as_ref().and_then(|file| file.net),
+            orientation: file.map(|file| file.orientation).or(quaternion),
+        })
+    }
+
+    pub(crate) fn map(&self) -> Box<dyn Cuts> {
+        self.kind.build_with(self.net.as_ref())
+    }
+
+    /// What should be said of a choice that is not all there.
+    pub(crate) fn note(&self) -> Option<&'static str> {
+        (self.kind == ProjectionKind::Dymaxion && self.net.is_none()).then_some(
+            "dymaxion: no net is given, so the standard one is drawn; solve writes the net \
+             that suits a world",
+        )
+    }
 }
 
 impl OrientationFile {
@@ -92,9 +171,14 @@ impl OrientationFile {
         };
         let orientation = Orientation::new(w, x, y, z)
             .ok_or_else(|| "the quaternion is all zeros, which is no rotation".to_owned())?;
+        let net = (fields.net)
+            .filter(|_| projection == ProjectionKind::Dymaxion)
+            .map(read_net)
+            .transpose()?;
         Ok(Self {
             projection,
             orientation,
+            net,
             score: fields.score,
         })
     }
@@ -148,6 +232,9 @@ impl OrientationFile {
             projection: self.projection.name().to_owned(),
             mesh: (self.projection == ProjectionKind::TetraRect).then(|| MESH.to_owned()),
             quaternion: self.orientation.quaternion().to_vec(),
+            net: (self.net.as_ref())
+                .filter(|_| self.projection == ProjectionKind::Dymaxion)
+                .map(written),
             score: self.score.clone(),
         };
         let mut text = serde_json::to_string_pretty(&fields).expect("plain data");
@@ -205,6 +292,7 @@ mod tests {
             let file = OrientationFile {
                 projection: kind,
                 orientation: Orientation::IDENTITY,
+                net: None,
                 score: None,
             };
             let text = file.to_json();
@@ -240,7 +328,7 @@ mod tests {
             ),
             ("\"version\": 1", "\"version\": \"1\"", "version \"1\""),
             ("\"version\": 1,", "", "no \"version\""),
-            ("tetra-rect", "dymaxion", "projection \"dymaxion\""),
+            ("tetra-rect", "mollweide", "projection \"mollweide\""),
             (
                 "n16-w0.5-smooth",
                 "n8-w0.5",
@@ -259,6 +347,77 @@ mod tests {
             assert_ne!(text, GOOD, "{from}");
             let got = OrientationFile::parse(text.as_bytes()).unwrap_err();
             assert!(got.contains(want), "{to}: {got}");
+        }
+    }
+
+    fn dymaxion(net: &str) -> Result<OrientationFile, String> {
+        let text = format!(
+            r#"{{"version": 1, "projection": "dymaxion", "quaternion": [1, 0, 0, 0]{net}}}"#
+        );
+        OrientationFile::parse(text.as_bytes())
+    }
+
+    #[test]
+    fn a_dymaxion_has_its_net_written_and_read() {
+        let tree = DymaxionNet::standard().tree_parent();
+        let net = DymaxionNet::new(&tree, 1.25).unwrap();
+        let file = OrientationFile {
+            projection: ProjectionKind::Dymaxion,
+            orientation: Orientation::IDENTITY,
+            net: Some(net),
+            score: None,
+        };
+        let text = file.to_json();
+        let value: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            value["net"],
+            serde_json::json!({"tree_parent": tree.to_vec(), "angle": 1.25})
+        );
+        assert_eq!(OrientationFile::parse(text.as_bytes()), Ok(file.clone()));
+        // Without one there is none, and no other projection writes or reads it.
+        assert_eq!(dymaxion("").unwrap().net, None);
+        let other = OrientationFile {
+            projection: ProjectionKind::Butterfly,
+            ..file
+        };
+        assert!(!other.to_json().contains("\"net\""));
+        let text = GOOD.replace('}', r#", "net": 3}"#);
+        assert_eq!(OrientationFile::parse(text.as_bytes()).unwrap().net, None);
+    }
+
+    #[test]
+    fn a_bad_net_is_refused_and_said_why() {
+        let good = DymaxionNet::standard().tree_parent().to_vec();
+        let with = |at: usize, parent: i64| {
+            let mut tree = good.clone();
+            tree[at] = parent;
+            format!(r#", "net": {{"tree_parent": {tree:?}, "angle": 0}}"#)
+        };
+        for (net, want) in [
+            (r#", "net": 3"#.to_owned(), "invalid type"),
+            (r#", "net": {"angle": 0}"#.to_owned(), "tree_parent"),
+            (
+                r#", "net": {"tree_parent": [-1], "angle": 0}"#.to_owned(),
+                "20 entries, one a face, not 1",
+            ),
+            (
+                format!(r#", "net": {{"tree_parent": {good:?}}}"#),
+                "missing field `angle`",
+            ),
+            (
+                format!(r#", "net": {{"tree_parent": {good:?}, "angle": null}}"#),
+                "invalid type: null",
+            ),
+            (with(1, 20), "face 1 has the parent 20"),
+            (with(1, -2), "face 1 has the parent -2"),
+            (with(1, -1), "exactly one -1, the root, not 2"),
+            (with(1, 18), "share no side"),
+            (with(0, 5), "not 0"),
+            (with(5, 10), "never reach the root"),
+        ] {
+            let got = dymaxion(&net).unwrap_err();
+            assert!(got.starts_with("\"net\": "), "{got}");
+            assert!(got.contains(want), "{net}: {got}");
         }
     }
 
@@ -316,6 +475,7 @@ mod tests {
         let file = OrientationFile {
             projection: ProjectionKind::TetraRect,
             orientation: Orientation::IDENTITY,
+            net: None,
             score: None,
         };
         let written: Value = serde_json::from_str(&file.to_json()).unwrap();
@@ -365,6 +525,7 @@ mod tests {
             let file = OrientationFile {
                 projection: ProjectionKind::TetraRect,
                 orientation: Orientation::new(q[0], q[1], q[2], q[3]).unwrap(),
+                net: None,
                 score: Some(score),
             };
             let got = OrientationFile::parse(file.to_json().as_bytes()).unwrap();

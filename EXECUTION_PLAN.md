@@ -831,8 +831,8 @@ America: that is where the mis-scaled land comes from. It is still within the 3%
 
 ### Phase 7: The other six projections
 
-All of these go through the library, CLI and web app. The first four are done in the
-library and CLI (7a); the butterfly and Dymaxion (7b) and the web app (7c) are to do.
+All of these go through the library, CLI and web app. All six are done in the library and
+CLI (7a, and 7b for the butterfly and Dymaxion); the web app (7c) is to do.
 
 - [x] **Equal Earth and both Lambert plates.** Within 2e-15 of the forward formulas, but for
       2.3e-8 at Equal Earth's poles, which finding a place from its height cannot better.
@@ -842,15 +842,22 @@ library and CLI (7a); the butterfly and Dymaxion (7b) and the web app (7c) are t
 - [x] The border is exact, where the Python lets Winkel tripel and Equal Earth run a little
       over. Pictures differ from its only within 2 pixels of the edge.
 - [x] One list of projections (`ProjectionKind`), which every command goes by.
-- [ ] **Butterfly and Dymaxion**, sharing one flat-net implementation
-      (`PolyhedralNet`): at most 20 triangles, passed to the shader as uniforms.
-- [ ] Their orientation searches:
+- [x] **Butterfly and Dymaxion**, sharing one flat-net implementation
+      (`PolyhedralNet`): at most 20 triangles, to be passed to the shader as uniforms.
+      Faces are within 3e-15 of the Python's.
+- [x] Their orientation searches:
   - [x] central meridian and hemisphere meridian, one-degree sweeps, the same as the
     Python's on all eight worlds. The polar plate is cut along the equator whatever its
     meridian, so that is the cut it reports;
-  - butterfly vertex longitude and join, scored on its cut meridians;
-  - Dymaxion attitude (1,500 trials), then `choose_net`, which derives a net to
-    suit the world, rejecting nets that overlap themselves.
+  - [x] butterfly vertex longitude and join, scored on its whole cut. The Python leaves out
+    the half of the equator that is cut too, and so cannot tell opposite joins apart.
+    Counting it cuts less land on seven of eight worlds (Earth 20.0% to 10.7%) and as much
+    on the other;
+  - [x] Dymaxion attitude (1,500 trials), then a net to suit the world. There is no overlap
+    to reject: none of the icosahedron's 5,184,000 unfoldings overlaps itself. It keeps 32
+    attitudes where the Python keeps 8, and turns each a little to suit its net. As a median
+    over 10 seeds it beats the Python on all seven worlds (Vesper 0.658 to 0.709, Earth
+    0.411 to 0.471); a plain port was only level with it.
 - [x] Areas outside the map: background colour, or `--transparent` for PNG.
 - [x] `--projection NAME` and `--all`. The orientation file says which projection it is for.
 - [ ] A picker in the web app. Dragging works in
@@ -875,6 +882,16 @@ What 7a leaves:
   with ours. Equal Earth's isotropy and skewness come out 0.01 and 0.035 low, because the
   survey is too coarse at its pole lines;
 - the web app refuses the new orientation files until 7c.
+
+What 7b leaves:
+
+- the Dymaxion's share of cut on land is a little flattering. It is counted in 200 places
+  evenly spaced along each side as drawn, as the Python does, and turning to suit those
+  places gains 0.1 to 0.5 points that finer counting does not see (Vesper 9.2% for 9.5%).
+  By length on the globe it is about 10.1%;
+- its default net is a level strip with the caps above and below, not Fuller's, which cuts
+  two faces into pieces;
+- the shader needs a wider tolerance than 1e-9 for a point on a side two faces share.
 
 ### Phase 8: Release v1
 

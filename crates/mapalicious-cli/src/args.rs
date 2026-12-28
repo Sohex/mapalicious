@@ -234,10 +234,16 @@ pub(crate) struct MaskArgs {
 /// 11% of the map's border on land and at most 3% of the land badly mis-sized,
 /// and says when it had to allow more. The same seed gives the same answer.
 ///
+/// For the Dymaxion, 1,500 ways of turning the icosahedron are tried. For each
+/// of the 32 whose sides lie most over the sea, a net is chosen that tears
+/// little land and fills its page, and the icosahedron is turned a little more
+/// to suit it. The best of those is kept.
+///
 /// The other projections only turn about the poles, and every whole degree is
 /// tried for the meridian in the middle: the one which cuts through least land.
 /// The polar Lambert plate is cut along the equator whatever that meridian is,
-/// and takes the one that winkel-tripel takes.
+/// and takes the one that winkel-tripel takes. For the butterfly, every half
+/// degree of its vertex and each of its four joins are tried.
 #[derive(Debug, Args)]
 #[command(after_help = "Examples:\n  \
     mapalicious solve world.png -o orientation.json --preview check.png\n  \
@@ -274,7 +280,8 @@ pub(crate) struct SolveArgs {
     #[arg(long, value_name = "N")]
     pub(crate) seed: Option<u64>,
 
-    /// Random orientations to start from [default: 40000]
+    /// Random orientations to start from [default: 40000, or 1500 for the
+    /// Dymaxion]
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=10_000_000))]
     pub(crate) trials: Option<u32>,
 

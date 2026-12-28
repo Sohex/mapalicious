@@ -1,6 +1,7 @@
 //! Finding the orientation that keeps land off the map's cuts and out of its
 //! distortion.
 
+mod dymaxion;
 pub(crate) mod lookup;
 mod random;
 mod samples;
@@ -11,6 +12,7 @@ use std::fmt;
 #[cfg(feature = "rayon")]
 use rayon::prelude::*;
 
+pub use dymaxion::{DymaxionOptions, DymaxionSolution, solve_dymaxion};
 use lookup::Lookup;
 pub use samples::{BadSamples, PackedSamples, Samples};
 pub use search::{Search, SearchOptions, Solution, Tier};
@@ -41,7 +43,8 @@ pub enum SolveError {
     NoLand(f64),
     /// Hardly any of the globe is sea; this share of it is land.
     NoSea(f64),
-    /// [`SearchOptions`] with nothing to do, or a step that is no step.
+    /// [`SearchOptions`] or [`DymaxionOptions`] with nothing to do, or a step
+    /// that is no step.
     Options,
 }
 

@@ -9,7 +9,7 @@ use serde_json::{Map, Value};
 use crate::Failure;
 use crate::args::MeasureArgs;
 use crate::mask::{Refused, account, refusal, say};
-use crate::orientation_file::OrientationFile;
+use crate::orientation_file::Chosen;
 use crate::source::{self, Request};
 
 /// The six, as they are named in the table and in JSON, and what each is.
@@ -31,13 +31,12 @@ pub(crate) fn run(
     out: &mut dyn Write,
     log: &mut dyn Write,
 ) -> Result<(), Failure> {
-    let file = (args.orientation.as_deref())
-        .map(|path| OrientationFile::read_for(path, args.projection))
-        .transpose()?;
-    let kind = (file.as_ref().map(|file| file.projection))
-        .or(args.projection)
-        .unwrap_or(ProjectionKind::TetraRect);
-    let orientation = file.map(|file| file.orientation).or(args.quaternion);
+    let chosen = Chosen::read(
+        args.orientation.as_deref(),
+        args.projection,
+        args.quaternion,
+    )?;
+    let (kind, orientation) = (chosen.kind, chosen.orientation);
     let found = match &args.input {
         None => None,
         Some(input) => {
@@ -68,7 +67,8 @@ pub(crate) fn run(
         }
     };
 
-    let survey = Survey::new(kind.build().as_ref());
+    say(log, chosen.note().map(str::to_owned).into_iter().collect());
+    let survey = Survey::new(chosen.map().as_ref());
     let globe = survey.globe();
     let orientation = orientation.unwrap_or(Orientation::IDENTITY);
     let land = match (&found, &args.input) {

@@ -32,4 +32,20 @@ pub trait Cuts: Projection {
     /// curve shows it twice on the map's border, and only one of the two is
     /// given.
     fn cuts(&self) -> Vec<Vec<(f64, f64)>>;
+
+    /// The straight lines of the plane along which the map's scale or direction
+    /// jumps: the sides of a polyhedron's faces. A map that is smooth inside
+    /// its border has none.
+    fn seams(&self) -> Vec<Seam> {
+        Vec::new()
+    }
+}
+
+/// A straight line of a map where its derivatives jump.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Seam {
+    pub ends: [(f64, f64); 2],
+    /// Whether the map runs on across it, so that a great circle bends there.
+    /// Otherwise it is one bank of a cut.
+    pub folded: bool,
 }
