@@ -943,21 +943,36 @@ Nobody has checked whether it is the best such map. Reasons to think it isn't:
 - it has 30 distinct points, found with approximate gradients and a general-purpose search.
   A finer mesh or a smooth formula with exact gradients may do better.
 
-To do:
+What can't be improved: at each of the tetrahedron's four corners, 360 degrees of globe go
+into 180 of paper. With areas true, shapes at a corner are stretched exactly 2 to 1; with
+shapes true, sizes there grow without limit. So a better map is one that chooses better where
+the damage goes. Four ways, in this order. Each is measured on all the test worlds before
+the product changes, and is dropped if it gains too little.
 
-- [ ] Fit the map as it is drawn, smoothing included, with exact gradients. First repeat the
-      present objective, to learn how much was lost to the method alone. This replaces the
-      optional "face-mesh optimiser in Rust"; it is a build-time tool and ships in nothing.
-- [ ] Chart the trade between shape and area, and what each costs in flexion, skewness and
-      distance, with the shipped map marked on it. Compare with known extremes: a conformal
-      map of the tetrahedron, and Snyder's equal-area one.
-- [ ] Try finer meshes and other smooth forms, counting the bytes each adds to the table.
-- [ ] Look at the outline. The map tiles the plane, so other outlines of the same area may
-      move the cuts without changing any shape. Find out which stay rectangles, and whether
-      that gives the solver fewer cuts through land for nothing.
-- [ ] Solve every test world again with each candidate, since what matters is the land on the
-      finished map and not only the average over the globe.
-- [ ] Show the candidates side by side. Which trade looks best is the user's choice.
+- [ ] **1. Another frame for the same map.** The map tiles the plane, so where it is cut is a
+      choice. The `sqrt(3)` by 1 frame is fixed: slid sideways it shows some places twice. A 2
+      by `sqrt(3)/2` frame (2.31 to 1), its long sides along a tetrahedron's edges, holds
+      everything once wherever it is slid to. That gives the solver one more thing to
+      choose, and no shape changes. Its cuts are 5% longer in all (2.87 for 2.73 in face
+      sides), so compare lengths of cut land and not only shares. Solve with each frame and
+      with the better of the two.
+- [ ] **2 and 3. A new fit.** One build-time tool, which ships in nothing and replaces the
+      optional "face-mesh optimiser in Rust":
+  - [ ] fit the map as it is drawn, smoothing included, with exact gradients. First repeat
+    the present objective, to learn how much was lost to the method alone;
+  - [ ] weigh places by how much land solved maps put there, so that the corners, which the
+    solver keeps at sea, get worse and the rest better. Still one map for every world.
+    Check it on worlds it was not fitted to, and on those with land everywhere;
+  - [ ] chart the trade between shape and area, and what each costs in flexion, skewness
+    and distance, with the shipped map marked on it. Compare with known extremes: a
+    conformal map of the tetrahedron, and Snyder's equal-area one;
+  - [ ] try finer meshes and other smooth forms, counting the bytes each adds.
+- [ ] **4. A map shaped to each world.** The corners need not be evenly spaced on the globe:
+      a few numbers per world, bending the globe before the fixed map is applied, could move
+      each towards open sea. Prototype it, and keep it only if the gain is plain, since the
+      solver, shader and orientation file would all grow and the map would no longer be one
+      fixed projection.
+- [ ] Show the candidates side by side. Which looks best is the user's choice.
 
 A new map gets a new `mesh` name. Orientation files for the old one must still draw, or be
 refused with a reason. The Python stays the reference for the old mesh; the new one is
