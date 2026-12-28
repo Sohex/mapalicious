@@ -31,8 +31,18 @@ fn answer(dir: &Dir, name: &str) -> (Orientation, [f64; 3], Option<f64>) {
     )
 }
 
+/// The same picture upside down, as `solve` may give it: half a turn of the
+/// globe under the map and, in the wide frame, another slide.
+fn upside_down(q: Orientation, slide: f64) -> (Orientation, f64) {
+    let over = (0.5 - slide).rem_euclid(2.0);
+    let (x, y) = if over < 1.0 { (1.0, 0.0) } else { (0.0, 1.0) };
+    let half = Orientation::new(0.0, x, y, 0.0).unwrap();
+    (half.then(q), over % 1.0)
+}
+
 /// The exact score of an orientation on the world of a fixture mask, in the
-/// frame that `slide` tells of.
+/// frame that `slide` tells of. A wide answer is the one the judge found, at
+/// the slide it found, or that turned upside down.
 fn scored(mask: &str, q: Orientation, slide: Option<f64>) -> [f64; 3] {
     let image = image::open(fixture(mask)).unwrap().into_luma8();
     let land: Vec<bool> = image.as_raw().iter().map(|&v| v >= 128).collect();
@@ -44,8 +54,14 @@ fn scored(mask: &str, q: Orientation, slide: Option<f64>) -> [f64; 3] {
         None => solver.score(q),
         Some(want) => {
             let (score, slide) = solver.score_wide(q).unwrap();
-            assert_eq!(slide.get().to_bits(), want.to_bits());
-            score
+            if slide.get().to_bits() == want.to_bits() {
+                score
+            } else {
+                let (back, was) = upside_down(q, want);
+                let (score, slide) = solver.score_wide(back).unwrap();
+                assert_eq!(slide.get().to_bits(), was.to_bits(), "{want}");
+                score
+            }
         }
     };
     [score.cut, score.shape_excess, score.misscaled]
@@ -401,4 +417,85 @@ fn a_bad_frame_or_slide_is_refused() {
         1,
         &["frame \"tall\" is not supported"],
     );
+}
+
+/// A tighter limit on mis-sized land is met, said and written down.
+#[test]
+fn the_limit_on_mis_sized_land_can_be_chosen() {
+    let dir = Dir::new("solve-missized");
+    let (world, land) = (fixture(FRAMED_WORLD), fixture(FRAMED_LAND));
+    let solve = |more: &[&str], out: &str| {
+        let args = [
+            &[
+                "solve", &world, "--mask", &land, "--trials", "2000", "-o", out,
+            ][..],
+            more,
+        ]
+        .concat();
+        dir.succeed(&args)
+    };
+    let usual = solve(&[], "usual.json");
+    solve(&["--max-missized", "3"], "three.json");
+    let read = |name: &str| fs::read(dir.path(name)).unwrap();
+    assert_eq!(read("usual.json"), read("three.json"));
+    assert!(usual.contains("within the usual limits"), "{usual}");
+    let file = value(&dir, "usual.json");
+    assert_eq!(file["score"]["max_missized"], 0.03);
+    // Or the tighter one below would say nothing.
+    assert!(file["score"]["misscaled"].as_f64().unwrap() > 0.01);
+
+    let tight = solve(&["--max-missized", "1"], "one.json");
+    let want = "within the limits asked for: at most 11% of the cut on land and 1% of the land";
+    assert!(tight.contains(want), "{tight}");
+    let (_, [.., misscaled], _) = answer(&dir, "one.json");
+    assert!(misscaled <= 0.01, "{misscaled}");
+    assert_eq!(value(&dir, "one.json")["score"]["max_missized"], 0.01);
+    dir.succeed(&[
+        "render",
+        &world,
+        "--width",
+        "200",
+        "--orientation",
+        "one.json",
+        "-o",
+        "map.png",
+    ]);
+}
+
+/// `--all` gives the limit to the one map that has it, and no other projection
+/// takes it.
+#[test]
+fn the_limit_is_for_the_tetrahedral_rectangle() {
+    let dir = Dir::new("missized-all");
+    let (world, land) = (fixture(WORLD), fixture(LAND));
+    let solve = ["solve", &world, "--mask", &land, "-o", "o.json"];
+    let all = ["--trials", "40", "--all", "--max-missized", "2"];
+    dir.succeed(&[&solve[..], &all].concat());
+    assert_eq!(
+        value(&dir, "o-tetra-rect.json")["score"]["max_missized"],
+        0.02
+    );
+    assert_eq!(
+        value(&dir, "o-lambert.json")["score"].get("max_missized"),
+        None
+    );
+    assert_eq!(
+        value(&dir, "o-dymaxion.json")["score"].get("max_missized"),
+        None
+    );
+    let refused = |rest: &[&str], want: &str| {
+        dir.refuse(&[&solve[..], rest].concat(), 2, &[want]);
+    };
+    refused(
+        &["--max-missized", "1", "--projection", "lambert"],
+        "--max-missized is for tetra-rect",
+    );
+    refused(
+        &["--max-missized", "1", "--projection", "dymaxion"],
+        "--max-missized is for tetra-rect",
+    );
+    refused(&["--max-missized", "0.03"], "give 3");
+    for bad in ["-1", "nan", "100", "3%"] {
+        refused(&["--max-missized", bad], "from 0.1 to 50");
+    }
 }

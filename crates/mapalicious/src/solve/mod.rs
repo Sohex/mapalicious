@@ -98,7 +98,8 @@ fn too_dear(cut: f64, ceiling: f64) -> bool {
         shape_excess: 0.0,
         misscaled: 0.0,
     };
-    search::cost(least) > ceiling
+    // Nothing is mis-sized, so whatever the limit on that, none of it is over.
+    search::cost(least, 1.0) > ceiling
 }
 
 /// Scores orientations of one world's mask.
@@ -535,11 +536,12 @@ mod tests {
         let samples = Samples::new(&TetraRect::new());
         let solver = Solver::new(&mask, &samples).unwrap();
         let cost = |cut| {
-            search::cost(Score {
+            let alone = Score {
                 cut,
                 shape_excess: 0.0,
                 misscaled: 0.0,
-            })
+            };
+            search::cost(alone, 0.03)
         };
         let mut stopped = 0;
         for i in 0..40 {
@@ -586,6 +588,7 @@ mod tests {
             tries: 3,
             batch: 5,
             seed: 1,
+            max_missized: 0.03,
         };
         let mut said = Vec::new();
         // Judged on other samples than those searched.

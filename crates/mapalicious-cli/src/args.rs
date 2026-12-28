@@ -232,8 +232,10 @@ pub(crate) struct MaskArgs {
 ///
 /// For the tetrahedral rectangle, the search tries 40,000 random orientations
 /// and refines the best of them. It looks for true shapes on land, with at most
-/// 11% of the map's border on land and at most 3% of the land badly mis-sized,
-/// and says when it had to allow more. The same seed gives the same answer.
+/// 11% of the map's border on land and at most 3% of the land badly mis-sized
+/// (see --max-missized), and says when it had to allow more. Of the answer and
+/// the same upside down, it gives the one with north more nearly up over the
+/// land. The same seed gives the same answer.
 ///
 /// For the Dymaxion, 1,500 ways of turning the icosahedron are tried. For each
 /// of the 32 whose sides lie most over the sea, a net is chosen that tears
@@ -301,6 +303,17 @@ pub(crate) struct SolveArgs {
     /// sqrt(3)/2, slid to suit [default: auto]
     #[arg(long, value_name = "NAME")]
     pub(crate) frame: Option<FrameSought>,
+
+    /// The most of the land that may be badly the wrong size on the tetrahedral
+    /// rectangle, in percent, from 0.1 to 50. Less of it is bought with more
+    /// land on the cuts or worse shapes [default: 3]
+    #[arg(
+        long,
+        value_name = "PERCENT",
+        value_parser = missized,
+        allow_negative_numbers = true
+    )]
+    pub(crate) max_missized: Option<f64>,
 
     #[command(flatten)]
     pub(crate) netcdf: NetcdfArgs,
@@ -575,6 +588,26 @@ fn projections() -> impl TypedValueParser<Value = ProjectionKind> {
         .map(|name| ProjectionKind::from_name(&name).expect("one of the values"))
 }
 
+/// The least and most that --max-missized takes, in percent. Below the least,
+/// a number was more likely meant as a share.
+const MISSIZED: (f64, f64) = (0.1, 50.0);
+
+fn missized(text: &str) -> Result<f64, String> {
+    let (least, most) = MISSIZED;
+    match text.parse::<f64>() {
+        Ok(value) if value > 0.0 && value < least => Err(format!(
+            "this is a number of percent, at least {least}: for {value} of the land in 1, \
+             give {}",
+            // Without what the product adds in the last bits.
+            (value * 1e6).round() / 1e4
+        )),
+        Ok(value) if (least..=most).contains(&value) => Ok(value),
+        _ => Err(format!(
+            "expected a number of percent from {least} to {most}, such as 1"
+        )),
+    }
+}
+
 fn degrees(text: &str) -> Result<f64, String> {
     match text.parse::<f64>() {
         Ok(value) if value.is_finite() => Ok(value),
@@ -659,6 +692,36 @@ mod tests {
         ] {
             assert!(colour(text).unwrap_err().contains("colour"), "{text}");
         }
+    }
+
+    #[test]
+    fn the_limit_is_a_number_of_percent() {
+        for (text, want) in [("1", 1.0), ("0.1", 0.1), ("50", 50.0), ("2.5", 2.5)] {
+            assert_eq!(missized(text), Ok(want), "{text}");
+        }
+        let hint = missized("0.03").unwrap_err();
+        assert!(
+            hint.contains("percent") && hint.contains("give 3"),
+            "{hint}"
+        );
+        assert!(missized("0.07").unwrap_err().ends_with("give 7"));
+        for text in ["0", "-1", "nan", "inf", "50.1", "101", "3%", "", "three"] {
+            let got = missized(text).unwrap_err();
+            assert!(got.contains("from 0.1 to 50"), "{text}: {got}");
+            assert!(!got.contains('%'), "{got}");
+        }
+    }
+
+    /// Not a `%` to be typed or read where the number goes.
+    #[test]
+    fn the_limits_value_is_named_without_a_percent_sign() {
+        use clap::CommandFactory;
+        let command = Cli::command();
+        let solve = command.find_subcommand("solve").unwrap();
+        let arg = (solve.get_arguments()).find(|a| a.get_long() == Some("max-missized"));
+        let arg = arg.unwrap();
+        assert_eq!(arg.get_value_names().unwrap(), ["PERCENT"]);
+        assert!(!arg.get_help().unwrap().to_string().contains('%'));
     }
 
     #[test]

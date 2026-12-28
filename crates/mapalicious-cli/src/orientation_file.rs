@@ -4,7 +4,8 @@
 //! ```json
 //! { "version": 1, "projection": "tetra-rect", "mesh": "n16-w0.5-smooth",
 //!   "quaternion": [1.0, 0.0, 0.0, 0.0],
-//!   "score": { "cut": 0.0, "shape_excess": 0.0, "misscaled": 0.0 } }
+//!   "score": { "cut": 0.0, "shape_excess": 0.0, "misscaled": 0.0,
+//!              "max_missized": 0.03 } }
 //! ```
 //!
 //! `mesh` belongs to the tetrahedral rectangle alone, and so do the frame and
@@ -16,7 +17,9 @@
 //!
 //! `frame` is `"classic"` or `"wide"`, and classic if it is left out. The wide
 //! frame needs `slide`, at least 0 and less than 2, and the classic one takes
-//! none. The score of the other
+//! none. `max_missized` is the most of the land that the solver was let
+//! mis-size, a share as `misscaled` is; files from before it was recorded do
+//! without. The score of the other
 //! projections is `{ "cut": 0.0 }`, the share of their cut that is on land.
 //!
 //! The Dymaxion adds its net, without which the standard one is drawn:

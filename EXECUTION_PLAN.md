@@ -966,14 +966,23 @@ the product changes, and is dropped if it gains too little.
       mis-sized land that was meant to be allowed all along; at a true 1% the gain is in
       cuts. By eye the maps are about as good as before, some better and some worse. The
       tables of Phases 4 and 6c were measured with the old weights.
-- [ ] **0b. Let the mis-sized limit be chosen** (asked for by the user), after the frame: an
-      option of `solve` and a slider on the page that solves again when let go of, for the
-      tetrahedral rectangle only. The limit is used in the Rust search and its report, not
-      in the shader. It becomes one of `SearchOptions`; the margin and the wider tier must
-      follow it, the verdict must name the limit used, and the orientation file must record
-      it. On the command line it is a plain number of percent, `--max-missized 1`, never with
-      a `%`; one too small to be meant so, such as 0.03, is refused with a hint. Say in the
-      page what it trades: less mis-sized land for more cuts or worse shapes.
+- [x] **0b. Let the mis-sized limit be chosen** (asked for by the user), for the tetrahedral
+      rectangle only: `solve --max-missized N`, a plain number of percent from 0.1 to 50 and
+      never with a `%`, and a slider on the page from 0.5 to 6 that solves again when let go
+      of. The margin and the wider tier follow it, the verdict names it, and the orientation
+      file records it as `score.max_missized`.
+      Over three seeds, 1% costs shape or cuts on every world and is out of Vesper's reach,
+      and 6% gains little: Vesper's shapes are 4% better for four times the cut land.
+- [ ] **0c. Limit the worst place, not only the whole** (asked for by the user). 3% of all the
+      land hides who pays: on Earth, which most people will draw, it is 14% of South America,
+      drawn 1.26 times too big, to gain 0.001 of shape. Every place that is badly mis-sized is
+      within 15 degrees of a tetrahedron's corner, and drawn too big. So the worst patch of
+      the globe is one centred on a corner, and four sums find it in place of a rolling
+      window. A patch is as big as South America, 3.5% of the globe, and its share is of the
+      patch and not of its land, so that an islet does not count as a continent. Today's
+      Earth scores about 14%, and maps that treat every continent well 3 or 4%.
+      Give the CLI and the page a choice between the two, with the same number and slider,
+      and choose the default by how Earth comes out, then the other worlds.
 - [x] **1. Another frame for the same map.** The map tiles the plane, so where it is cut is a
       choice. The `sqrt(3)` by 1 frame is fixed: slid sideways it shows some places twice. A 2
       by `sqrt(3)/2` frame (2.31 to 1), its long sides along a tetrahedron's edges, holds
@@ -1002,12 +1011,16 @@ the product changes, and is dropped if it gains too little.
       heap for two sorts, marks for a third, and the grid's median area as a constant: 59,854
       to 51,955 bytes, then 55,874 with the wide frame. `score.wgsl` now binds eight storage
       buffers, the most that every device has, so new samples must share one.
-- [ ] **1b. The right way up.** The map tiles by half turns, so any solved map can be turned
-      upside down for nothing: the same cuts and shapes, with a half turn added to the
-      orientation, `q * (0, 1, 0, 0)`, and in the wide frame the slide `s` made `0.5 - s`
-      (modulo 1). Tried on Earth in both frames: the same picture turned over, to the pixel.
-      Of the two, give the one with north more nearly up over the land. Earth's
-      wide map now has Africa and South America on their heads or sides.
+- [x] **1b. The right way up.** The map tiles by half turns, so any solved map can be turned
+      upside down for nothing: the same picture turned over, to the pixel. The orientation
+      becomes `q * (0, 1, 0, 0)` and the wide frame's slide `(0.5 - s) mod 2`, or, if that is
+      1 or more, `q * (0, 0, 1, 0)` and 1 less. Of the two the solver gives the one with north
+      more nearly up over the land. From its picture Earth leans 0.6 of 1 and comes out well.
+      Where continents lie round a pole neither way is much better (Vesper, 0.03).
+- [ ] **1c. North up among equals.** Different seeds and masks give Earth quite different maps
+      with nearly the same score, some with north up and some with it sideways. Among answers
+      about as good as the best, take the one with north most nearly up. Find how much score
+      that needs, and drop it if it is more than can't be seen.
 - [ ] **2 and 3. A new fit.** One build-time tool, which ships in nothing and replaces the
       optional "face-mesh optimiser in Rust":
   - [ ] fit the map as it is drawn, smoothing included, with exact gradients. First repeat
@@ -1035,7 +1048,7 @@ checked by its own closed formulas and measures, and by the parity test with the
 - [ ] The first download as one page of at most 13,200 bytes (brotli); it is 18,961 now, in
       13 files. The limit stays.
 - [ ] The wasm: find what takes the space, before and after `wasm-opt`, and cut it. It is
-      55,874 of 60,000 bytes. Sorts of different types are what costs most. The other
+      57,211 of 60,000 bytes. Sorts of different types are what costs most. The other
       projections' searches are a second file of 30,836 bytes that has no limit yet: give it
       one, or join the two if they come to fit.
 - [ ] The CLI program (5.2 MB on Linux): see what NetCDF, the image formats and the argument

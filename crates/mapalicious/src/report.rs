@@ -1,7 +1,7 @@
 //! What is said of a detected mask and of a solution: the command line and the
 //! web page say the same.
 
-use crate::{CONFIDENT, Doubt, DymaxionSolution, Score, Solution, Swept, Tier};
+use crate::{CONFIDENT, Doubt, DymaxionSolution, Score, SearchOptions, Solution, Swept, Tier};
 
 /// The colours laid half over land and sea to show a mask, and the colour of
 /// the coast between them.
@@ -89,31 +89,35 @@ pub fn verdict(found: &Solution) -> Vec<String> {
         shape_excess,
         misscaled,
     } = found.score;
-    // Without a tenth that is nought.
+    // Without noughts at the end of its decimals.
     let percent = |share: f64| {
-        let shown = fixed(share * 100.0, 1);
-        shown
-            .strip_suffix(".0")
-            .map_or(shown.clone(), str::to_owned)
+        let shown = fixed(share * 100.0, 3);
+        shown.trim_end_matches('0').trim_end_matches('.').to_owned()
     };
-    let (most_cut, most_wrong) = Tier::Usual.limits();
-    let usual = format!(
+    let (most_cut, most_wrong) = Tier::Usual.limits(found.max_missized);
+    let asked = format!(
         "{}% of the cut on land and {}% of the land badly mis-sized",
         percent(most_cut),
         percent(most_wrong)
     );
-    let (cut_now, wrong_now) = found.tier.limits();
+    let usual = SearchOptions::default().max_missized;
+    let limits = if found.max_missized.to_bits() == usual.to_bits() {
+        "the usual limits"
+    } else {
+        "the limits asked for"
+    };
+    let (cut_now, wrong_now) = found.tier.limits(found.max_missized);
     let how = match found.tier {
-        Tier::Usual => format!("within the usual limits: at most {usual}"),
+        Tier::Usual => format!("within {limits}: at most {asked}"),
         Tier::Wider => format!(
-            "nothing was found within the usual limits, at most {usual}, so they were loosened \
-             to {}% and {}%",
+            "nothing was found within {limits}, at most {asked}, so they were loosened to {}% \
+             and {}%",
             percent(cut_now),
             percent(wrong_now)
         ),
         Tier::Any => format!(
-            "nothing was found within the usual limits, at most {usual}, nor within loosened \
-             ones, so this is the best found whatever the limits"
+            "nothing was found within {limits}, at most {asked}, nor within loosened ones, so \
+             this is the best found whatever the limits"
         ),
     };
     vec![
@@ -268,7 +272,12 @@ mod tests {
     }
 
     fn said(tier: Tier) -> String {
+        said_of(tier, 0.03)
+    }
+
+    fn said_of(tier: Tier, max_missized: f64) -> String {
         verdict(&Solution {
+            max_missized,
             frame: crate::Frame::Classic,
             orientation: Orientation::IDENTITY,
             score: Score {
@@ -294,5 +303,29 @@ mod tests {
         }
         assert!(said(Tier::Wider).contains("loosened to 14.3% and 6%"));
         assert!(said(Tier::Any).contains("best found whatever the limits"));
+        // Another limit is named, and not called the usual one.
+        for (limit, shown) in [
+            (0.01, "1%"),
+            (0.005, "0.5%"),
+            (0.0125, "1.25%"),
+            (0.1, "10%"),
+        ] {
+            let said = said_of(Tier::Usual, limit);
+            let want = format!(
+                "within the limits asked for: at most 11% of the cut on land and {shown} of"
+            );
+            assert!(said.contains(&want), "{said}");
+        }
+        let wider = said_of(Tier::Wider, 0.01);
+        assert!(
+            wider.contains("found within the limits asked for, at most"),
+            "{wider}"
+        );
+        assert!(wider.contains("loosened to 14.3% and 2%"), "{wider}");
+        let any = said_of(Tier::Any, 0.01);
+        assert!(
+            any.contains("limits asked for") && any.contains("and 1% of"),
+            "{any}"
+        );
     }
 }

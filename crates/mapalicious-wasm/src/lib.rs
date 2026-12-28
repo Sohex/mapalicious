@@ -261,6 +261,8 @@ pub struct Answer {
     pub misscaled: f64,
     /// The wide frame's slide, or nothing for the classic frame.
     pub slide: Option<f64>,
+    /// The limit that was searched for.
+    pub max_missized: f64,
     /// What there is to say of it, a line each.
     pub verdict: String,
 }
@@ -306,8 +308,16 @@ fn orientations(quaternions: &[f32]) -> Result<Vec<Orientation>, String> {
 impl Solve {
     /// `batch` is the most orientations to ask for at once, and `frame` the
     /// frames to search: either (0), the classic one (1) or the wide one (2).
+    /// `max_missized` is the most of the land that may be badly mis-sized, a
+    /// share: see [`SearchOptions::max_missized`].
     #[wasm_bindgen(constructor)]
-    pub fn new(land: &Land, seed: u32, batch: usize, frame: usize) -> Result<Solve, String> {
+    pub fn new(
+        land: &Land,
+        seed: u32,
+        batch: usize,
+        frame: usize,
+        max_missized: f64,
+    ) -> Result<Solve, String> {
         let frame = *FRAMES.get(frame).ok_or("there is no such frame")?;
         let mask = land.mask().clone();
         let samples = Samples::new(&TetraRect::new());
@@ -317,6 +327,7 @@ impl Solve {
             frame,
             seed: seed.into(),
             batch,
+            max_missized,
             ..SearchOptions::default()
         };
         Ok(Solve {
@@ -454,6 +465,7 @@ impl Solve {
                 Frame::Classic => None,
                 Frame::Wide(slide) => Some(slide.get()),
             },
+            max_missized: found.max_missized,
             verdict: verdict(&found).join("\n"),
         })
     }

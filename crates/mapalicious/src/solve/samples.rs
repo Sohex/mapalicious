@@ -2,8 +2,8 @@
 //! the map, so they are worked out once and only turned from then on.
 
 use super::{Score, Solver};
-use crate::tetra::{CLASSIC, ROW, WIDE};
-use crate::{Orientation, Slide, TetraRect};
+use crate::tetra::{CLASSIC, ROW, WIDE, turned_over};
+use crate::{Extent, Frame, Orientation, Slide, TetraRect};
 
 /// Border samples to a side, on average: a long side has more of them than a
 /// short one, each standing for the same length.
@@ -39,6 +39,22 @@ pub struct Samples {
     misscaled: Vec<bool>,
     /// The wide frame's border, if it can be searched for.
     wide: Option<WideBorder>,
+    /// What tells which way up an answer in the classic frame is. Only the
+    /// judge of a search has any.
+    upright: Vec<Upright>,
+}
+
+/// A place of a frame, for telling which way up the land on it is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Upright {
+    /// The vector shown there, at rest.
+    at: [f64; 3],
+    /// The dot products of these with a tangent of the globe there are in
+    /// proportion to its direction on the page, rightwards and upwards.
+    right: [f64; 3],
+    up: [f64; 3],
+    /// What it stands for on the globe.
+    area: f64,
 }
 
 /// The border of the wide frame at each slide tried. Its long sides show the
@@ -51,6 +67,9 @@ struct WideBorder {
     /// Samples of `short` to a slide.
     each: usize,
     judge: Judge,
+    /// As [`Samples::upright`], for this frame at any slide: the map repeats
+    /// after 2, so that every slide shows the same places the same way up.
+    upright: Vec<Upright>,
 }
 
 /// How an orientation is judged against a wide border. It is carried with the
@@ -82,6 +101,7 @@ impl WideBorder {
             long: along(INSET).chain(along(ROW - INSET)).collect(),
             short: banks.collect(),
             each: 2 * usize::from(short),
+            upright: Vec::new(),
             // The method by name will not do for every solver's lifetime.
             #[allow(clippy::redundant_closure_for_method_calls)]
             judge: Judge(|solver, q| solver.judge_wide(q)),
@@ -137,15 +157,94 @@ fn seen(map: &TetraRect, x: f64, y: f64) -> [f64; 3] {
     map.classic(x, y)
 }
 
-/// From central differences, as the Python measures it.
-#[allow(clippy::many_single_char_names, reason = "the metric's usual names")]
-fn stretch(map: &TetraRect, x: f64, y: f64) -> Stretch {
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// How fast the vector `shows` gives changes rightwards and upwards at a place
+/// of the plane, from central differences.
+fn slopes(shows: &dyn Fn(f64, f64) -> [f64; 3], x: f64, y: f64) -> [[f64; 3]; 2] {
     let slope = |a: [f64; 3], b: [f64; 3]| -> [f64; 3] {
         std::array::from_fn(|i| (a[i] - b[i]) / (2.0 * STEP))
     };
-    let dx = slope(seen(map, x + STEP, y), seen(map, x - STEP, y));
-    let dy = slope(seen(map, x, y + STEP), seen(map, x, y - STEP));
-    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    [
+        slope(shows(x + STEP, y), shows(x - STEP, y)),
+        slope(shows(x, y + STEP), shows(x, y - STEP)),
+    ]
+}
+
+/// The middles of a [`PICK`] grid over a frame, which `shows` draws. It is the
+/// same grid turned over, so that a map and the same upside down are judged
+/// alike.
+#[allow(clippy::many_single_char_names, reason = "the metric's usual names")]
+fn uprights(frame: Extent, shows: &dyn Fn(f64, f64) -> [f64; 3]) -> Vec<Upright> {
+    (0..PICK.1)
+        .flat_map(|row| (0..PICK.0).map(move |column| (column, row)))
+        .map(|(column, row)| {
+            let x = centred(frame.x_min, frame.x_max, column, PICK.0);
+            let y = centred(frame.y_min, frame.y_max, row, PICK.1);
+            let [dx, dy] = slopes(shows, x, y);
+            let (e, f, g) = (dot(dx, dx), dot(dx, dy), dot(dy, dy));
+            // The inverse of the metric, without the division, which changes no
+            // direction.
+            Upright {
+                at: shows(x, y),
+                right: std::array::from_fn(|i| g * dx[i] - f * dy[i]),
+                up: std::array::from_fn(|i| e * dy[i] - f * dx[i]),
+                area: (e * g - f * f).max(0.0).sqrt(),
+            }
+        })
+        .collect()
+}
+
+/// The mean over the land, by area of the globe, of the cosine between the
+/// page's up and the way north on the page, with the globe turned by `m`: from
+/// 1, all upright, to -1. 0 with no land at any place.
+fn lean(places: &[Upright], m: &[[f64; 3]; 3], is_land: impl Fn([f64; 3]) -> bool) -> f64 {
+    let (mut land, mut sum) = (0.0, 0.0);
+    for place in places {
+        if !is_land(m.map(|row| dot(row, place.at))) {
+            continue;
+        }
+        // The way north is the polar axis, turned back into the rest position:
+        // the matrix's second row. What of it points out of the globe has no
+        // part in either dot product.
+        let (x, y) = (dot(place.right, m[1]), dot(place.up, m[1]));
+        let length = (x * x + y * y).sqrt();
+        land += place.area;
+        // At a pole there is no north, and the place counts as level.
+        if length > 0.0 {
+            sum += place.area * y / length;
+        }
+    }
+    if land > 0.0 { sum / land } else { 0.0 }
+}
+
+/// How far south of level the land has to lean before it is turned over, so that
+/// a tie, which rounding would decide, leaves the answer as it was found.
+const LEVEL: f64 = 1e-9;
+
+impl Solver<'_> {
+    /// Of an answer and the same upside down, the one with north more nearly up
+    /// over the land, and the answer itself if they are alike or the samples
+    /// are not a judge's.
+    pub(super) fn right_way_up(&self, q: Orientation, frame: Frame) -> (Orientation, Frame) {
+        let places = match frame {
+            Frame::Classic => &self.samples.upright[..],
+            Frame::Wide(_) => (self.samples.wide.as_ref()).map_or(&[][..], |w| &w.upright),
+        };
+        if lean(places, &q.matrix(), |v| self.at(v)) < -LEVEL {
+            turned_over(q, frame)
+        } else {
+            (q, frame)
+        }
+    }
+}
+
+/// From central differences, as the Python measures it.
+#[allow(clippy::many_single_char_names, reason = "the metric's usual names")]
+fn stretch(map: &TetraRect, x: f64, y: f64) -> Stretch {
+    let [dx, dy] = slopes(&|x, y| seen(map, x, y), x, y);
     let (e, f, g) = (dot(dx, dx), dot(dx, dy), dot(dy, dy));
     let trace = e + g;
     let det = (e * g - f * f).max(1e-30);
@@ -296,7 +395,14 @@ impl Samples {
     pub fn dense(map: &TetraRect) -> Self {
         let mut samples = Self::dense_classic(map);
         // Every slide the judge may choose.
-        samples.wide = Some(WideBorder::new(map, DENSE_WIDE_PARTS));
+        let mut wide = WideBorder::new(map, DENSE_WIDE_PARTS);
+        let frame = Extent {
+            x_max: WIDE,
+            y_max: ROW,
+            ..CLASSIC
+        };
+        wide.upright = uprights(frame, &|x, y| map.slid(0.0, x, y));
+        samples.wide = Some(wide);
         samples
     }
 
@@ -314,7 +420,9 @@ impl Samples {
             })
             .collect();
         let border = border_of(map, DENSE_SIDE);
-        Self::interior_of(map, border, &points, GRID_MEDIAN)
+        let mut samples = Self::interior_of(map, border, &points, GRID_MEDIAN);
+        samples.upright = uprights(CLASSIC, &|x, y| seen(map, x, y));
+        samples
     }
 
     /// The samples at these plane points, with areas against `median`.
@@ -331,6 +439,7 @@ impl Samples {
             excess: Vec::with_capacity(points.len()),
             misscaled: Vec::with_capacity(points.len()),
             wide: None,
+            upright: Vec::new(),
         };
         for &(x, y) in points {
             let s = stretch(map, x, y);
@@ -377,6 +486,7 @@ impl Samples {
             excess,
             misscaled,
             wide: None,
+            upright: Vec::new(),
         })
     }
 
@@ -484,6 +594,7 @@ impl Samples {
 }
 
 #[cfg(test)]
+#[allow(clippy::float_cmp, reason = "these results are exact")]
 mod tests {
     use std::cell::Cell;
     use std::collections::HashSet;
@@ -984,5 +1095,263 @@ mod tests {
             assert_eq!(make(parts), Err(BadSamples), "{n}");
         }
         assert!(BadSamples.to_string().contains("samples"));
+    }
+
+    /// The identity: north is (0, 1, 0).
+    const LEVEL_GLOBE: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+
+    /// A place at `at` where north is `(x, y)` on the page.
+    fn place(at: [f64; 3], x: f64, y: f64, area: f64) -> Upright {
+        Upright {
+            at,
+            right: [0.0, x, 0.0],
+            up: [0.0, y, 0.0],
+            area,
+        }
+    }
+
+    #[test]
+    fn the_lean_is_the_mean_cosine_over_the_land_by_area() {
+        let (land, sea) = ([0.0, 0.0, 1.0], [0.0, 0.0, -1.0]);
+        let is_land = |v: [f64; 3]| v[2] > 0.0;
+        let of = |places: &[Upright]| lean(places, &LEVEL_GLOBE, is_land);
+        // Up, down, sideways, and at 3 in 5.
+        assert_eq!(of(&[place(land, 0.0, 2.0, 1.0)]), 1.0);
+        assert_eq!(of(&[place(land, 0.0, -0.5, 1.0)]), -1.0);
+        assert_eq!(of(&[place(land, 7.0, 0.0, 1.0)]), 0.0);
+        assert!((of(&[place(land, 4.0, 3.0, 1.0)]) - 0.6).abs() < 1e-15);
+        let mixed = [
+            place(land, 0.0, 1.0, 3.0),
+            place(land, 0.0, -1.0, 1.0),
+            place(sea, 0.0, -1.0, 100.0),
+        ];
+        assert_eq!(of(&mixed), 0.5);
+        // A pole has no north, and counts as level.
+        let pole = [place(land, 0.0, 0.0, 1.0), place(land, 0.0, 1.0, 1.0)];
+        assert_eq!(of(&pole), 0.5);
+        assert_eq!(of(&[place(sea, 0.0, 1.0, 1.0)]), 0.0);
+    }
+
+    /// The globe is turned under the places: a quarter turn about z takes what
+    /// is at x to y, and the pole to -x.
+    #[test]
+    fn the_lean_is_of_the_globe_as_turned() {
+        let half = std::f64::consts::FRAC_1_SQRT_2;
+        let m = Orientation::new(half, 0.0, 0.0, half).unwrap().matrix();
+        let at_x = Upright {
+            at: [1.0, 0.0, 0.0],
+            right: [0.0; 3],
+            // North, turned back into the rest position, is +x.
+            up: [1.0, 0.0, 0.0],
+            area: 1.0,
+        };
+        let is_land = |v: [f64; 3]| v[1] > 0.5;
+        assert!((lean(&[at_x], &m, is_land) - 1.0).abs() < 1e-15);
+    }
+
+    /// The direction the dot products give is north's: a step that way on the
+    /// page goes due north on the globe, in both frames. Away from the folds,
+    /// where the map's direction jumps.
+    #[allow(clippy::many_single_char_names, reason = "coordinates")]
+    #[test]
+    fn a_step_the_way_north_on_the_page_goes_north() {
+        let map = TetraRect::new();
+        let samples = Samples::dense(&map);
+        let wide = samples.wide.as_ref().unwrap();
+        let frame = Frame::Wide(Slide::default());
+        let q = Orientation::new(0.3, -0.5, 0.7, 0.2).unwrap();
+        let m = q.matrix();
+        for (places, map, height) in [
+            (&samples.upright, map.clone(), 1.0),
+            (&wide.upright, map.clone().with_frame(frame), ROW),
+        ] {
+            assert_eq!(places.len(), usize::from(PICK.0) * usize::from(PICK.1));
+            let width = crate::Projection::extent(&map).x_max;
+            let (mut close, mut all) = (0, 0);
+            for (i, place) in places.iter().enumerate() {
+                let column = u16::try_from(i % usize::from(PICK.0)).unwrap();
+                let row = u16::try_from(i / usize::from(PICK.0)).unwrap();
+                let x = centred(0.0, width, column, PICK.0);
+                let y = centred(0.0, height, row, PICK.1);
+                let at = |x, y| crate::Projection::inverse(&map, x, y).unwrap();
+                assert_eq!(place.at, at(x, y));
+                let (right, up) = (dot(place.right, m[1]), dot(place.up, m[1]));
+                let step = 1e-6 / right.hypot(up);
+                let moved = q.rotate(at(x + right * step, y + up * step));
+                let from = q.rotate(place.at);
+                let towards: [f64; 3] = std::array::from_fn(|k| moved[k] - from[k]);
+                // North there: the polar axis less its part out of the globe.
+                let north: [f64; 3] =
+                    std::array::from_fn(|k| f64::from(u8::from(k == 1)) - from[1] * from[k]);
+                let cos = dot(towards, north) / (dot(towards, towards) * dot(north, north)).sqrt();
+                all += 1;
+                close += u32::from(cos > 0.999);
+                // What it stands for is the parallelogram on the globe of a
+                // unit step right and one up.
+                let along = |dx: f64, dy: f64| -> [f64; 3] {
+                    let (a, b) = (at(x + dx, y + dy), at(x - dx, y - dy));
+                    std::array::from_fn(|k| (a[k] - b[k]) / 2e-5)
+                };
+                let (a, b) = (along(1e-5, 0.0), along(0.0, 1e-5));
+                let cross: [f64; 3] = std::array::from_fn(|k| {
+                    a[(k + 1) % 3] * b[(k + 2) % 3] - a[(k + 2) % 3] * b[(k + 1) % 3]
+                });
+                let area = dot(cross, cross).sqrt();
+                assert!(
+                    (place.area - area).abs() < 1e-3 * area,
+                    "{} {area}",
+                    place.area
+                );
+            }
+            assert!(f64::from(close) > 0.97 * f64::from(all), "{close} of {all}");
+        }
+    }
+
+    /// Land only round one place: whichever way up the answer was, the way
+    /// north there comes out pointing up the page.
+    #[allow(clippy::many_single_char_names, reason = "coordinates")]
+    #[test]
+    fn the_answer_is_turned_so_that_north_is_up_on_the_land() {
+        let map = TetraRect::new();
+        let samples = Samples::dense(&map);
+        let cap = |at: [f64; 3]| {
+            let land: Vec<bool> = (0..360 * 180)
+                .map(|i| {
+                    let lon = f64::from(i % 360) - 179.5;
+                    let lat = 89.5 - f64::from(i / 360);
+                    dot(crate::vector_from_lonlat(lon, lat), at) > 0.98
+                })
+                .collect();
+            crate::LandMask::from_bools(360, 180, &land).unwrap()
+        };
+        let slide = Slide::new(0.3125).unwrap();
+        let mut turned = [0, 0];
+        for (i, frame) in [Frame::Classic, Frame::Wide(slide)].into_iter().enumerate() {
+            let map = map.clone().with_frame(frame);
+            let e = crate::Projection::extent(&map);
+            // A place of the page well inside a face.
+            let (x, y) = (0.37 * e.x_max, 0.3 * e.y_max);
+            for k in 0..24 {
+                let t = f64::from(k);
+                let q = Orientation::new((t * 0.7).cos(), (t * 1.9).sin(), (t * 1.3).cos(), 0.4)
+                    .unwrap();
+                let shown = |x, y| q.rotate(crate::Projection::inverse(&map, x, y).unwrap());
+                let centre = shown(x, y);
+                // How much higher in latitude a step up the page is, against a
+                // step across it.
+                let lat = |v: [f64; 3]| v[1].asin();
+                let up = lat(shown(x, y + 1e-4)) - lat(shown(x, y - 1e-4));
+                let across = lat(shown(x + 1e-4, y)) - lat(shown(x - 1e-4, y));
+                // Where north is near level or the place near a pole, the
+                // answer is not obvious.
+                if up.abs() < 2.0 * across.abs() || centre[1].abs() > 0.8 {
+                    continue;
+                }
+                let mask = cap(centre);
+                let solver = Solver::new(&mask, &samples).unwrap();
+                let got = solver.right_way_up(q, frame);
+                let want = if up > 0.0 {
+                    turned[0] += 1;
+                    (q, frame)
+                } else {
+                    turned[1] += 1;
+                    turned_over(q, frame)
+                };
+                assert_eq!(got, want, "{i} {k}");
+                assert_eq!(solver.right_way_up(got.0, got.1), got);
+            }
+        }
+        assert!(turned[0] > 3 && turned[1] > 3, "{turned:?}");
+    }
+
+    #[test]
+    fn a_tie_or_samples_of_no_judge_leave_the_answer_as_it_is() {
+        let map = TetraRect::new();
+        let land: Vec<bool> = (0..8).map(|i| i < 4).collect();
+        let mask = crate::LandMask::from_bools(4, 2, &land).unwrap();
+        let mut samples = Samples::classic(&map);
+        // South up, which a judge would turn over.
+        let q = Orientation::new(0.0, 0.0, 0.0, 1.0).unwrap();
+        for samples in [&samples, &Samples::new(&map)] {
+            let solver = Solver::new(&mask, samples).unwrap();
+            assert_eq!(solver.right_way_up(q, Frame::Classic), (q, Frame::Classic));
+            let wide = Frame::Wide(Slide::default());
+            assert_eq!(solver.right_way_up(q, wide), (q, wide));
+        }
+        // Level but for rounding, either side.
+        let north = [0.0, 1.0, 0.0];
+        for (y, turns) in [(0.0, false), (-1e-12, false), (-1e-6, true), (1e-6, false)] {
+            samples.upright = vec![place(north, 1.0, y, 1.0)];
+            let solver = Solver::new(&mask, &samples).unwrap();
+            let got = solver.right_way_up(Orientation::IDENTITY, Frame::Classic);
+            assert_eq!(got.0 != Orientation::IDENTITY, turns, "{y}");
+        }
+    }
+
+    /// Turning an answer over shows the same places on the border and inside,
+    /// so a judge finds it as good. At the turned slide the wide frame's cut is
+    /// the same, and there may be a better slide yet.
+    #[test]
+    fn upside_down_scores_the_same() {
+        let map = TetraRect::new();
+        let samples = Samples::dense(&map);
+        let land: Vec<bool> = (0..96 * 48)
+            .map(|i| (i % 96 / 7 + i / 96 / 5) % 3 == 0)
+            .collect();
+        let mask = crate::LandMask::from_bools(96, 48, &land).unwrap();
+        let solver = Solver::new(&mask, &samples).unwrap();
+        let q = Orientation::new(0.3, -0.5, 0.7, 0.2).unwrap();
+        let (over, _) = turned_over(q, Frame::Classic);
+        let (a, b) = (solver.score(q), solver.score(over));
+        assert!((a.cut - b.cut).abs() < 1e-3, "{a:?} {b:?}");
+        assert!((a.shape_excess - b.shape_excess).abs() < 1e-3);
+        assert!((a.misscaled - b.misscaled).abs() < 1e-3);
+        let (a, slide) = solver.score_wide(q).unwrap();
+        let (over, turned) = turned_over(q, Frame::Wide(slide));
+        let (b, best) = solver.score_wide(over).unwrap();
+        assert!(b.cut <= a.cut + 1e-3, "{a:?} {b:?} {best:?} {turned:?}");
+    }
+
+    /// The search's answer is what a judge with nothing to tell the way up by
+    /// would give, or that turned over: the same winner, score and tier.
+    #[test]
+    fn solving_turns_the_winner_over_and_changes_nothing_else() {
+        let map = TetraRect::new();
+        let samples = Samples::new(&map);
+        let judge = Samples::dense(&map);
+        let mut blind = judge.clone();
+        blind.upright = Vec::new();
+        blind.wide.as_mut().unwrap().upright = Vec::new();
+        let land: Vec<bool> = (0..96 * 48)
+            .map(|i| (i % 96 / 7 + i / 96 / 5) % 3 == 0)
+            .collect();
+        let mask = crate::LandMask::from_bools(96, 48, &land).unwrap();
+        let solver = Solver::new(&mask, &samples).unwrap();
+        let told = Solver::new(&mask, &judge).unwrap();
+        let (mut turned, mut kept) = (0, 0);
+        for seed in 0..10 {
+            let options = crate::SearchOptions {
+                seed,
+                trials: 100,
+                keep: 2,
+                steps: vec![0.05],
+                tries: 8,
+                ..crate::SearchOptions::default()
+            };
+            let as_found = solver.solve(options.clone(), &blind, |_| {}).unwrap();
+            let got = solver.solve(options, &judge, |_| {}).unwrap();
+            assert_eq!(
+                (got.score, got.tier, got.max_missized),
+                (as_found.score, as_found.tier, as_found.max_missized)
+            );
+            let want = told.right_way_up(as_found.orientation, as_found.frame);
+            assert_eq!((got.orientation, got.frame), want);
+            if got.orientation == as_found.orientation {
+                kept += 1;
+            } else {
+                turned += 1;
+            }
+        }
+        assert!(turned > 0 && kept > 0, "{turned} {kept}");
     }
 }

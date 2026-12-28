@@ -3,6 +3,7 @@
   { "name": "off unit length", "text": "{\"version\":1,\"projection\":\"tetra-rect\",\"mesh\":\"n16-w0.5-smooth\",\"quaternion\":[2,-2,2,-2]}", "quaternion": [0.5, -0.5, 0.5, -0.5] },
   { "name": "huge", "text": "{\"version\":1,\"projection\":\"tetra-rect\",\"mesh\":\"n16-w0.5-smooth\",\"quaternion\":[0,3e300,0,4e300]}", "quaternion": [0, 0.6, 0, 0.8] },
   { "name": "extras, score and byte order mark", "text": "\ufeff{\"version\":1,\"projection\":\"tetra-rect\",\"mesh\":\"n16-w0.5-smooth\",\"quaternion\":[1,0,0,0],\"note\":[1],\"score\":{\"cut\":0.25}}", "quaternion": [1, 0, 0, 0] },
+  { "name": "the limit it was solved with", "text": "{\"version\":1,\"projection\":\"tetra-rect\",\"mesh\":\"n16-w0.5-smooth\",\"quaternion\":[1,0,0,0],\"score\":{\"cut\":0,\"shape_excess\":0.25,\"misscaled\":0.009,\"max_missized\":0.01}}", "quaternion": [1, 0, 0, 0] },
   { "name": "null score", "text": "{\"version\":1,\"projection\":\"tetra-rect\",\"mesh\":\"n16-w0.5-smooth\",\"quaternion\":[1,0,0,0],\"score\":null}", "quaternion": [1, 0, 0, 0] },
   { "name": "another version", "text": "{\"version\":2}", "error": "version 2 is not supported" },
   { "name": "version as text", "text": "{\"version\":\"1\"}", "error": "version \"1\"" },

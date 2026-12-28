@@ -36,6 +36,8 @@ const STYLE = `
     border-radius: 6px; min-height: 32px; padding: 0 6px;
   }
   #panel progress { width: 100%; }
+  /* A finger on it slides it, and does not scroll the box. */
+  #panel input[type=range] { display: block; width: 100%; margin: 4px 0; touch-action: none; }
   /* What goes on from here stays in sight, however far the rest is scrolled. */
   #panel .actions {
     position: sticky; bottom: -10px; margin: 0 -12px -10px; padding: 8px 12px 10px;
@@ -118,7 +120,8 @@ export function createDialog(app) {
       mark.classList.toggle('shown', marked);
       layout();
       if (was !== title) heading.focus();
-      else if (focused) document.getElementById(focused)?.focus();
+      // What had the keyboard may be gone.
+      else if (focused) (document.getElementById(focused) ?? heading).focus();
     },
     close() {
       escape = null;

@@ -56,10 +56,11 @@ const OPS = {
     return describe();
   },
   // `frame` is 0 for either frame, 1 for the classic one and 2 for the wide.
-  start(seed, batch, frame = 0) {
+  // `missized` is the most of the land that may be badly mis-sized, a share.
+  start(seed, batch, frame = 0, missized = 0.03) {
     solve?.free();
     solve = null;
-    solve = new wasm.Solve(land, seed, batch, frame);
+    solve = new wasm.Solve(land, seed, batch, frame, missized);
     return {
       bits: land.bits(),
       width: land.width(),
@@ -86,7 +87,10 @@ const OPS = {
     const answer = {
       quaternion: Array.from(found.quaternion),
       slide: found.slide ?? null,
-      score: { cut: found.cut, shape_excess: found.shape_excess, misscaled: found.misscaled },
+      score: {
+        cut: found.cut, shape_excess: found.shape_excess, misscaled: found.misscaled,
+        max_missized: found.max_missized,
+      },
       verdict: found.verdict.split('\n'),
     };
     found.free();

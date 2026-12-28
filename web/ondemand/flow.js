@@ -10,6 +10,12 @@ const TETRA = 'tetra-rect';
 const CHOICES = ['Automatic', 'Classic', 'Wide'];
 // How long the map takes to go, and to come back, for a change of net or frame.
 const FADE = 250;
+// The most of the land that may be badly mis-sized on the tetrahedral map, in
+// percent: where its slider starts, and its ends. The first is the command
+// line's too.
+const MISSIZED = { usual: 3, min: 0.5, max: 6, step: 0.5 };
+// The keys that move a slider.
+const SLIDING = /^(Arrow|Page|Home$|End$)/;
 
 const percent = share => `${(100 * share).toFixed(share < 0.1 ? 1 : 0)}%`;
 const hex = colour => `#${colour.map(c => c.toString(16).padStart(2, '0')).join('')}`;
@@ -37,6 +43,12 @@ export function createFlow(app, parts) {
   // The frames of the tetrahedral map that may be solved for, as an index of
   // CHOICES, and the wide frame's slide when it was last left.
   let choice = 0, slid = 0;
+  // The limit on mis-sized land, in percent, and the answer that a solve with
+  // another one set out from, to go back to if it is cancelled.
+  let limit = MISSIZED.usual, from = null;
+  // Whether the slider is held by a pointer, or moved by a key that is down,
+  // and whether the box is waiting for it to be let go of.
+  let held = false, keyed = false, stale = false;
   // Counts what has been started, so that a cancelled job's answer is dropped.
   let job = 0;
   // Whether the box is showing something else for now.
@@ -156,7 +168,67 @@ export function createFlow(app, parts) {
 
   // The frame of an answer for the tetrahedral map, as the command line says it.
   const framed = slide => slide !== undefined && element('li', {},
-    slide === null ? 'The classic frame' : `The wide frame, slid ${slide}`);
+    slide === null ? 'The classic frame' : 'The wide frame');
+
+  // Solves again if the slider was left somewhere new.
+  function commit() {
+    if (keyed || held) return;
+    const value = +slider.value;
+    if (value !== limit && ['solving', 'turning', 'result'].includes(step)) {
+      limit = value;
+      solve(true);
+    } else if (stale) {
+      render();
+    }
+  }
+
+  function release() {
+    removeEventListener('pointerup', release, true);
+    removeEventListener('pointercancel', release, true);
+    held = false;
+    commit();
+  }
+
+  const shown = element('output', { for: 'missized' });
+  const slider = element('input', {
+    id: 'missized', type: 'range', min: `${MISSIZED.min}`, max: `${MISSIZED.max}`,
+    step: `${MISSIZED.step}`, 'aria-describedby': 'missized-trade',
+    oninput: () => say(+slider.value),
+    // While a key is down or the pointer holds it, it is still on its way.
+    onchange: () => commit(),
+    onkeydown: event => { if (SLIDING.test(event.key)) keyed = true; },
+    onkeyup: event => {
+      if (!SLIDING.test(event.key)) return;
+      keyed = false;
+      commit();
+    },
+    onblur: () => { keyed = false; commit(); },
+    onpointerdown: () => {
+      held = true;
+      addEventListener('pointerup', release, true);
+      addEventListener('pointercancel', release, true);
+    },
+  });
+
+  function say(percentage) {
+    shown.textContent = `${percentage}%`;
+    slider.setAttribute('aria-valuetext', `${percentage} percent`);
+  }
+
+  const limiting = element('div', {},
+    element('p', {}, element('label', { for: 'missized' }, 'Most land badly mis-sized:'),
+      ' ', shown, slider),
+    element('p', {}, element('small', { id: 'missized-trade' },
+      'Less mis-sized land costs more cut land or worse shapes.')));
+
+  // Offered for an answer in the tetrahedral rectangle. The same elements each
+  // time: moved before the box takes note, they would lose the keyboard.
+  function missized() {
+    if (app.map().name !== TETRA) return false;
+    slider.value = `${limit}`;
+    say(limit);
+    return limiting;
+  }
 
   // What the search of the projection being solved for does.
   const trying = () => (solving === TETRA ? 'Trying tens of thousands of ways to turn the globe…'
@@ -222,12 +294,26 @@ export function createFlow(app, parts) {
       element('div', { class: 'actions' },
         failure() || null,
         row(button('solve', land.confident ? 'Find the best view' : 'I have checked it: solve',
-          solve, { class: 'primary' }), button('close', 'Close', close))),
+          () => solve(), { class: 'primary' }), button('close', 'Close', close))),
     ], { flow: true, onEscape: close, marked: true });
   }
 
+  const verdict = busy => element('ul', { id: 'verdict', 'aria-busy': busy ? 'true' : false },
+    framed(answer.slide),
+    ...answer.verdict.map(line => element('li', {}, sentence(line))));
+  const searching = () => [
+    element('p', { role: 'status' }, trying()),
+    element('progress', { id: 'progress', max: '1', value: `${progress}`,
+      'aria-label': 'Solving' }),
+    row(button('cancel', 'Cancel', cancel)),
+  ];
+
   function render() {
     if (hidden) return;
+    // Drawing the box afresh would end a drag of the slider, or put it back
+    // while a key is moving it.
+    stale = held || keyed;
+    if (stale) return;
     if (step === 'looking') {
       dialog.show('Looking for land', [
         element('p', { role: 'status' }, 'Working out what is land and what is sea…'),
@@ -236,19 +322,17 @@ export function createFlow(app, parts) {
       ], { flow: true, onEscape: close });
     } else if (step === 'land') {
       landBox();
+    } else if (step === 'solving' && from) {
+      // Under the same title, so that the slider keeps the keyboard.
+      dialog.show('The best view', [verdict(true), missized(), ...searching()],
+        { flow: true, onEscape: cancel });
     } else if (step === 'solving') {
-      dialog.show('Finding the best view', [
-        element('p', { role: 'status' }, trying()),
-        element('progress', { id: 'progress', max: '1', value: `${progress}`,
-          'aria-label': 'Solving' }),
-        row(button('cancel', 'Cancel', cancel)),
-      ], { flow: true, onEscape: cancel });
+      dialog.show('Finding the best view', searching(), { flow: true, onEscape: cancel });
     } else if (step === 'turning' || step === 'result') {
       dialog.show('The best view', [
         // Busy while the map is on its way there.
-        element('ul', { id: 'verdict', 'aria-busy': step === 'turning' ? 'true' : false },
-          framed(answer.slide),
-          ...answer.verdict.map(line => element('li', {}, sentence(line)))),
+        verdict(step === 'turning'),
+        missized(),
         row(tintToggle()),
         row(button('save-orientation', 'Save orientation', save),
           button('save-picture', 'Save picture', parts.savePicture)),
@@ -336,7 +420,7 @@ export function createFlow(app, parts) {
 
   // The tetrahedral rectangle's search, its batches scored on the card.
   async function scored(cancelled) {
-    const world = await worker.call('start', SEED, batch, choice);
+    const world = await worker.call('start', SEED, batch, choice, limit / 100);
     if (cancelled()) return null;
     const scorer = await createScorer(app.renderer().device, parts.score, world);
     try {
@@ -433,8 +517,25 @@ export function createFlow(app, parts) {
     return other ? reframed(found, cancelled) : turnGlobe(found, cancelled);
   }
 
-  async function solve() {
-    if (busy || step !== 'land') return;
+  // Turns the map to an answer and shows what there is to say of it.
+  async function arrive(name, found, cancelled) {
+    turning = app.state.q;
+    go('turning');
+    const arrived = await goTo(name, found, cancelled);
+    if (cancelled()) return;
+    if (arrived) app.state.score = found.score;
+    // The address follows.
+    app.settle();
+    go('result');
+  }
+
+  // From the land, or `again` from an answer, with another limit: what was
+  // under way is dropped.
+  async function solve(again = false) {
+    if (!again && (busy || step !== 'land')) return;
+    // An answer that the map had not reached is turned to if this is cancelled.
+    const unreached = step === 'turning' || (step === 'solving' && from?.unreached);
+    from = again ? { answer, unreached } : null;
     const mine = ++job;
     const cancelled = () => mine !== job;
     const name = app.map().name;
@@ -449,14 +550,7 @@ export function createFlow(app, parts) {
       viewing = true;
       // The answer is shown bare.
       tinted.result = false;
-      turning = app.state.q;
-      go('turning');
-      const arrived = await goTo(name, found, cancelled);
-      if (cancelled()) return;
-      if (arrived) app.state.score = found.score;
-      // The address follows.
-      app.settle();
-      go('result');
+      await arrive(name, found, cancelled);
     } catch (e) {
       if (cancelled()) return;
       error = `Cannot solve: ${e.message}`;
@@ -464,15 +558,25 @@ export function createFlow(app, parts) {
     }
   }
 
-  function cancel() {
+  // Stops the search. The slider goes back to what the answer shown was for.
+  function stop() {
     job++;
-    go('land');
+    if (from) limit = Math.round(1000 * from.answer.score.max_missized) / 10;
+  }
+
+  function cancel() {
+    stop();
+    if (!from) return go('land');
+    if (!from.unreached) return go('result');
+    const mine = job;
+    arrive(TETRA, from.answer, () => mine !== job);
   }
 
   function close() {
     job++;
     step = 'closed';
     busy = false;
+    held = keyed = stale = false;
     worker?.close();
     worker = null;
     overlay?.destroy();
@@ -493,6 +597,13 @@ export function createFlow(app, parts) {
     hook();
   };
 
+  // Puts the map at an answer at once, unless it has been taken hold of.
+  function take({ quaternion: q, net, score, slide }) {
+    if (app.state.q !== turning) return;
+    Object.assign(app.state, { q, score }, net && { net });
+    if (slide !== undefined) setFrame(app, slide);
+  }
+
   return {
     get step() { return step; },
     // Starts, or comes back to where it was.
@@ -510,15 +621,12 @@ export function createFlow(app, parts) {
     leaving() {
       hidden = false;
       if (step === 'solving') {
-        job++;
+        stop();
+        if (from?.unreached) take(from.answer);
         step = 'land';
       } else if (step === 'turning') {
         job++;
-        if (app.state.q === turning) {
-          const { quaternion: q, net, score, slide } = answer;
-          Object.assign(app.state, { q, score }, net && { net });
-          if (slide !== undefined) setFrame(app, slide);
-        }
+        take(answer);
         app.canvas.style.opacity = '';
         step = 'result';
       }

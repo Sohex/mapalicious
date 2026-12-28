@@ -288,7 +288,7 @@ fn ten_seeds_do_as_well_as_the_python() {
         // What is reported holds on points that neither the search nor the
         // judge used.
         for f in &found {
-            assert_eq!(f.score, judged.score(f.orientation));
+            judged_so(&judged, f);
             let real = truth.score(f.orientation);
             assert!(tier_of(real) <= tier_number(f.tier), "{name}: {real:?}");
             // The mis-sized is a share past a threshold, which a grid of this
@@ -362,6 +362,35 @@ fn ten_seeds_do_as_well_as_the_python() {
     assert!(short.is_empty(), "behind the Python: {short:?}");
 }
 
+/// That an answer has the score its judge gave it. The judge scored it as
+/// found, or upside down from that: half a turn of the globe under the map and,
+/// in the wide frame, another slide. Turned over, its samples are the same to
+/// rounding.
+fn judged_so(judged: &Solver, found: &Solution) {
+    let close = |got: Score| {
+        let want = found.score;
+        (got.cut - want.cut).abs() < 1e-9
+            && (got.shape_excess - want.shape_excess).abs() < 1e-9
+            && (got.misscaled - want.misscaled).abs() < 1e-9
+    };
+    let Frame::Wide(slide) = found.frame else {
+        assert!(close(judged.score(found.orientation)), "{found:?}");
+        return;
+    };
+    let over = (0.5 - slide.get()).rem_euclid(2.0);
+    let (x, y) = if over < 1.0 { (1.0, 0.0) } else { (0.0, 1.0) };
+    let half = Orientation::new(0.0, x, y, 0.0).unwrap();
+    let back = (half.then(found.orientation), over % 1.0);
+    let as_judged = [(found.orientation, slide.get()), back];
+    assert!(
+        as_judged.iter().any(|&(q, slide)| {
+            let (score, best) = judged.score_wide(q).unwrap();
+            close(score) && best.get().to_bits() == slide.to_bits()
+        }),
+        "{found:?}"
+    );
+}
+
 /// The frames whose middle cut is over [`MOST_CUT`], from the answers of
 /// classic, wide and auto.
 fn over_the_most(name: &str, found: [&[Solution]; 3]) -> Vec<String> {
@@ -385,10 +414,7 @@ fn check_wide(name: &str, found: &[Solution], mask: &LandMask, judged: &Solver, 
     let map = TetraRect::new();
     for (i, f) in found.iter().enumerate() {
         assert!(matches!(f.frame, Frame::Wide(_)), "{name}");
-        assert_eq!(Some((f.score, f.frame)), {
-            let framed = judged.score_wide(f.orientation);
-            framed.map(|(score, slide)| (score, Frame::Wide(slide)))
-        });
+        judged_so(judged, f);
         let framed = map.clone().with_frame(f.frame);
         let samples = if i == 0 {
             every_point(&framed)
@@ -537,7 +563,7 @@ fn tier_number(tier: Tier) -> f64 {
 /// The strictest tier whose limits a score is within, from 1.
 fn tier_of(score: Score) -> f64 {
     let at = Tier::ALL.iter().position(|tier| {
-        let (cut, misscaled) = tier.limits();
+        let (cut, misscaled) = tier.limits(0.03);
         score.cut <= cut && score.misscaled <= misscaled
     });
     f64::from(u8::try_from(at.unwrap()).unwrap() + 1)

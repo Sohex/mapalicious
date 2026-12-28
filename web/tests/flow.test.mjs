@@ -405,7 +405,9 @@ gpuTest('solving, cancelling, and saving the orientation and the picture', async
   assert.ok(solved.score.cut <= 0.11 && solved.score.misscaled <= 0.03, JSON.stringify(solved.score));
   // Earth is one of the worlds that the wide frame suits.
   assert.equal(solved.frame, 'wide');
-  assert.match(verdict, new RegExp(`^The wide frame, slid ${solved.slide}`));
+  // Named without its slide, which the file has.
+  assert.match(verdict, /^The wide frame\d/);
+  assert.equal(solved.score.max_missized, 0.03);
   const native = spawnSync(binary, ['solve', join(files, 'earth-blue-marble.jpg'),
     '-o', join(files, 'native.json')], { encoding: 'utf8' });
   assert.equal(native.status, 0, native.stderr);
@@ -565,8 +567,7 @@ gpuTest('the frame is chosen, shown, solved for, saved, linked and reopened', as
     const cli = JSON.parse(await readFile(out, 'utf8'));
     assert.equal(ours.frame, cli.frame, frame);
     assert.equal('slide' in ours, ours.frame === 'wide');
-    assert.equal(first, ours.frame === 'wide' ? `The wide frame, slid ${ours.slide}`
-      : 'The classic frame');
+    assert.equal(first, ours.frame === 'wide' ? 'The wide frame' : 'The classic frame');
     const [merit, theirs] = [ours, cli].map(o => o.score.shape_excess + 0.1 * o.score.cut);
     t.diagnostic(`${frame}: ${ours.frame ?? 'classic'} shape ${ours.score.shape_excess.toFixed(5)} `
       + `cut ${ours.score.cut.toFixed(4)}, the command line's `
@@ -625,6 +626,211 @@ gpuTest('the frame is chosen, shown, solved for, saved, linked and reopened', as
   t.diagnostic(`a wide link against the command line: mean ${against.mean.toFixed(3)}, over 8 `
     + `levels ${(100 * against.over).toFixed(3)}%`);
   assert.ok(against.mean < 0.6 && against.over < 0.01, JSON.stringify(against));
+});
+
+// The slider of the most land that may be badly mis-sized, as it stands: its
+// value, what a screen reader is told, its name and what is said of it.
+const slider = () => run(() => {
+  const input = document.getElementById('missized');
+  return input && [input.value, input.getAttribute('aria-valuetext'),
+    input.labels[0].parentElement.textContent,
+    document.getElementById(input.getAttribute('aria-describedby')).textContent];
+});
+
+// The limits, as shares, that searches have been started with.
+const started = () => run(() => window.starts);
+const counting = () => run(() => {
+  window.starts = [];
+  const post = Worker.prototype.postMessage;
+  Worker.prototype.postMessage = function (message, ...rest) {
+    if (message.op === 'start') window.starts.push(message.args[3]);
+    return post.call(this, message, ...rest);
+  };
+});
+
+const keys = (...actions) => browser.page.act([{ type: 'key', id: 'keys',
+  actions: actions.map(([type, value]) => ({ type, value })) }]);
+const [LEFT, RIGHT] = ['\uE012', '\uE014'];
+
+// The mouse on the slider, a share `at` of the way along it.
+const mouse = async (at, ...types) => {
+  const [x, y] = await run(at => {
+    const box = document.getElementById('missized').getBoundingClientRect();
+    return [Math.round(box.left + 2 + at * (box.width - 4)),
+      Math.round(box.top + box.height / 2)];
+  }, at);
+  await browser.page.act([{ type: 'pointer', id: 'mouse', parameters: { pointerType: 'mouse' },
+    actions: types.map(type => (type === 'pointerMove'
+      ? { type, x, y } : { type, button: 0 })) }]);
+};
+
+// An answer for the limit, a number of percent, with the box done with it.
+const answered = async percent => {
+  await until(share => document.getElementById('verdict')?.textContent.includes(share)
+    && !document.getElementById('progress'), `${percent}% of the land badly mis-sized`);
+  await arrived();
+};
+
+gpuTest('the limit on mis-sized land is set by a slider that solves when let go of', async t => {
+  await browser.page.viewport(1100, 750);
+  await viewer();
+  await picture('earth-blue-marble.jpg');
+  await counting();
+  await click('find');
+  await step('Check the land');
+  // Not before there is an answer.
+  assert.equal(await slider(), null);
+  await click('solve');
+  await arrived();
+  const trade = 'Less mis-sized land costs more cut land or worse shapes.';
+  assert.deepEqual(await slider(),
+    ['3', '3 percent', 'Most land badly mis-sized: 3%', trade]);
+  assert.match(await text('verdict'), /Within the usual limits/);
+  const usual = await saved('usual.json');
+  assert.equal(usual.score.max_missized, 0.03);
+
+  // A key held down moves it, and starts nothing until it is let go of.
+  await run(() => document.getElementById('missized').focus());
+  const before = await text('verdict');
+  await keys(['keyDown', LEFT], ['keyDown', LEFT], ['keyDown', LEFT], ['keyDown', LEFT]);
+  await pause(800);
+  assert.deepEqual(await slider(),
+    ['1', '1 percent', 'Most land badly mis-sized: 1%', trade]);
+  assert.deepEqual(await started(), [0.03]);
+  assert.equal(await text('verdict'), before);
+  assert.equal(await text('progress'), null);
+  await keys(['keyUp', LEFT]);
+  // Under the same heading, with the old answer marked as busy, and the slider
+  // still with the keyboard.
+  await until(() => document.getElementById('progress'));
+  assert.deepEqual(await run(() => [document.querySelector('#panel h2').textContent,
+    document.getElementById('verdict').getAttribute('aria-busy'),
+    document.getElementById('verdict').textContent, document.activeElement.id]),
+  ['The best view', 'true', before, 'missized']);
+  await answered(1);
+  assert.deepEqual(await started(), [0.03, 0.01]);
+  assert.match(await text('verdict'), /limits asked for.*1% of the land badly mis-sized/s);
+  assert.equal(await run(() => document.activeElement.id), 'missized');
+  const tight = await saved('tight.json');
+  assert.equal(tight.score.max_missized, 0.01);
+  assert.ok(tight.score.misscaled <= 0.01, JSON.stringify(tight.score));
+  const out = join(files, 'native-tight.json');
+  const native = spawnSync(binary, ['solve', join(files, 'earth-blue-marble.jpg'),
+    '--max-missized', '1', '-o', out], { encoding: 'utf8' });
+  assert.equal(native.status, 0, native.stderr);
+  const cli = JSON.parse(await readFile(out, 'utf8'));
+  const [ours, theirs] = [tight, cli].map(o => o.score.shape_excess + 0.1 * o.score.cut);
+  t.diagnostic(`at 1%: ${ours.toFixed(5)}, the command line's ${theirs.toFixed(5)}; `
+    + `at 3%: ${(usual.score.shape_excess + 0.1 * usual.score.cut).toFixed(5)}`);
+  assert.ok(ours < theirs + 0.002, `${ours} ${theirs}`);
+
+  // One press there and back again is one search each.
+  await run(() => document.getElementById('missized').focus());
+  await keys(['keyDown', RIGHT], ['keyUp', RIGHT]);
+  // Pressed again while solving: that one is dropped for this one.
+  await until(() => document.getElementById('progress'));
+  await keys(['keyDown', RIGHT], ['keyUp', RIGHT]);
+  await answered(2);
+  assert.deepEqual(await started(), [0.03, 0.01, 0.015, 0.02]);
+  assert.equal((await saved('two.json')).score.max_missized, 0.02);
+
+  // Cancelled, the answer before is still there, and the slider says its limit.
+  const two = await text('verdict');
+  const at = await orientation();
+  await run(() => document.getElementById('missized').focus());
+  await keys(['keyDown', RIGHT], ['keyUp', RIGHT]);
+  await until(() => document.getElementById('cancel'));
+  await click('cancel');
+  await until(() => !document.getElementById('progress'));
+  await pause(3000);
+  assert.equal(await text('verdict'), two);
+  assert.equal(await orientation(), at);
+  assert.equal((await slider())[0], '2');
+  // Escape, on the slider, does the same.
+  await run(() => document.getElementById('missized').focus());
+  await keys(['keyDown', RIGHT], ['keyUp', RIGHT]);
+  await until(() => document.getElementById('progress'));
+  await keys(['keyDown', '\uE00C'], ['keyUp', '\uE00C']);
+  await until(() => !document.getElementById('progress'));
+  assert.equal(await title(), 'The best view');
+  assert.equal((await slider())[0], '2');
+
+  // It keeps its value for a later solve.
+  await click('back');
+  await step('Check the land');
+  await click('solve');
+  await answered(2);
+  assert.equal((await started()).at(-1), 0.02);
+
+  // Another projection has no such limit, and coming back finds it as it was.
+  await choose('lambert');
+  await step('Check the land');
+  await click('solve');
+  await arrived();
+  assert.equal(await slider(), null);
+  await choose('tetra-rect');
+  await arrived();
+  assert.equal((await slider())[0], '2');
+});
+
+gpuTest('the slider can be let go of while a search is under way', async () => {
+  await browser.page.viewport(1100, 750);
+  await viewer();
+  await picture('earth-blue-marble.jpg');
+  await counting();
+  await click('find');
+  await step('Check the land');
+  await click('solve');
+  await arrived();
+
+  // Held while its search ends: the box waits, or the drag would be lost.
+  await run(() => document.getElementById('missized').focus());
+  await keys(['keyDown', RIGHT], ['keyUp', RIGHT]);
+  await until(() => document.getElementById('progress'));
+  await mouse(0.9, 'pointerMove', 'pointerDown');
+  await run(() => { window.held = document.getElementById('missized'); });
+  const value = (await slider())[0];
+  assert.ok(+value >= 5, value);
+  // The map arrives, though the box still shows the search.
+  await until(() => window.starts.length === 2
+    && document.getElementById('progress')?.value > 0);
+  await pause(8000);
+  assert.ok(await run(() => window.held === document.getElementById('missized')
+    && document.getElementById('progress') !== null));
+  assert.equal((await slider())[0], value);
+  assert.deepEqual(await started(), [0.03, 0.035]);
+  await mouse(0.9, 'pointerUp');
+  await answered(value);
+  assert.deepEqual(await started(), [0.03, 0.035, value / 100]);
+  assert.equal((await saved('dragged.json')).score.max_missized, value / 100);
+
+  // Dragged and let go of in the middle of a search, which gives way.
+  await mouse(0.5, 'pointerMove', 'pointerDown', 'pointerUp');
+  await until(() => document.getElementById('progress')?.value > 0);
+  const first = (await started()).at(-1);
+  await mouse(0, 'pointerMove', 'pointerDown');
+  assert.equal((await started()).at(-1), first);
+  await mouse(0, 'pointerUp');
+  await answered(0.5);
+  assert.deepEqual((await started()).slice(-2), [first, 0.005]);
+  assert.equal((await saved('least.json')).score.max_missized, 0.005);
+
+  // Held and let go of where it was: no search, and the box is as it should be.
+  await mouse(0, 'pointerMove', 'pointerDown', 'pointerUp');
+  await pause(1000);
+  assert.equal(await text('progress'), null);
+  assert.equal((await started()).length, 5);
+
+  // Closing stops a search, and the next look starts at the slider's value.
+  await mouse(1, 'pointerMove', 'pointerDown', 'pointerUp');
+  await until(() => document.getElementById('progress'));
+  await run(() => document.getElementById('cancel').click());
+  await click('close');
+  await click('find');
+  await step('Check the land');
+  await click('solve');
+  await arrived();
+  assert.equal((await started()).at(-1), 0.005);
 });
 
 gpuTest('another picture closes the box, and a lost card keeps the land', async () => {

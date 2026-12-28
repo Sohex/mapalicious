@@ -24,7 +24,7 @@ pub(crate) use mesh::support as mesh_support;
 pub(crate) mod smooth;
 pub(crate) mod spline;
 
-use crate::{Cuts, Extent, Projection};
+use crate::{Cuts, Extent, Orientation, Projection};
 
 pub(crate) const SQRT_3: f64 = 1.732_050_807_568_877_2;
 
@@ -64,6 +64,29 @@ impl Slide {
     #[must_use]
     pub fn get(self) -> f64 {
         self.0
+    }
+}
+
+/// The same picture upside down: the orientation and frame of the map that
+/// shows at each point what this one shows at the point as far from the middle
+/// the other way. The tiling has a half turn about every such middle, so it has
+/// the same cuts and shapes.
+pub(crate) fn turned_over(q: Orientation, frame: Frame) -> (Orientation, Frame) {
+    // Half turns of the globe under the map, applied first: each swaps the
+    // tetrahedron's corners in two pairs.
+    let half = |x, y| Orientation::new(0.0, x, y, 0.0).expect("a rotation");
+    match frame {
+        Frame::Classic => (half(1.0, 0.0).then(q), Frame::Classic),
+        Frame::Wide(Slide(slide)) => {
+            // A slide of 1 more is a half turn about another axis, so the
+            // answer's slide is below 1, as a search's is.
+            let over = (0.5 - slide).rem_euclid(WIDE);
+            if over < 1.0 {
+                (half(1.0, 0.0).then(q), Frame::Wide(Slide(over)))
+            } else {
+                (half(0.0, 1.0).then(q), Frame::Wide(Slide(over - 1.0)))
+            }
+        }
     }
 }
 
@@ -523,6 +546,49 @@ mod tests {
         assert_eq!(locate(2.75, -0.5), ((3, 0), -1, (0.25, 0.5)));
         // On the diagonal either would do; it is the lower.
         assert_eq!(locate(2.25, -0.25), ((2, -1), 1, (0.25, 0.75)));
+    }
+
+    /// The expected picture is the map's own, read from the other end: a half
+    /// turn of the page about its middle.
+    #[test]
+    fn turned_over_is_the_same_picture_upside_down() {
+        let map = TetraRect::new();
+        let q = Orientation::new(0.3, -0.5, 0.7, 0.2).unwrap();
+        let slides = [
+            0.0, 0.125, 0.4, 0.5, 0.501, 0.75, 0.999, 1.0, 1.3, 1.5, 1.999,
+        ];
+        let frames = std::iter::once(Frame::Classic)
+            .chain(slides.map(|s| Frame::Wide(Slide::new(s).unwrap())));
+        for frame in frames {
+            let (over, turned) = turned_over(q, frame);
+            assert_ne!(over, q);
+            match (frame, turned) {
+                (Frame::Classic, Frame::Classic) => {}
+                // Below 1, as a search's is, and half past the other way.
+                (Frame::Wide(a), Frame::Wide(b)) => {
+                    assert!((0.0..1.0).contains(&b.get()), "{b:?}");
+                    let sum = (a.get() + b.get() - 0.5).rem_euclid(1.0);
+                    assert!(sum.min(1.0 - sum) < 1e-15, "{a:?} {b:?}");
+                }
+                other => panic!("{other:?}"),
+            }
+            let (here, there) = (
+                map.clone().with_frame(frame),
+                map.clone().with_frame(turned),
+            );
+            let e = here.extent();
+            for i in 0..=40 {
+                for j in 0..=20 {
+                    let x = e.x_max * f64::from(i) / 40.0;
+                    let y = e.y_max * f64::from(j) / 20.0;
+                    let want = q.rotate(here.inverse(e.x_max - x, e.y_max - y).unwrap());
+                    let got = over.rotate(there.inverse(x, y).unwrap());
+                    for (got, want) in got.iter().zip(want) {
+                        assert!((got - want).abs() < 1e-12, "{frame:?} at {x} {y}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

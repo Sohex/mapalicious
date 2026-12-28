@@ -12,7 +12,8 @@ use crate::{Frame, Orientation};
 /// The most of the cut's length that may cross land, and the most of the land,
 /// by its area on the globe, that may be grossly the wrong size, before the
 /// search has to make do. Of the test worlds only Vesper has had nothing within
-/// both: with 3% mis-sized it cuts about 14%, and at 11% it has 4% or so.
+/// both, and that in the classic frame alone. The
+/// second is only the default: see [`SearchOptions::max_missized`].
 const CUT_MAX: f64 = 0.11;
 const MISSCALED_MAX: f64 = 0.03;
 
@@ -20,7 +21,8 @@ const MISSCALED_MAX: f64 = 0.03;
 /// samples flatter it most, and what is over the limit on finer ones is thrown
 /// out. On the test worlds the two differ by about 0.1 of a percent in the
 /// middle of ten seeds. Aiming at the limit itself gained up to 1.2% of shape
-/// and lost up to a point of cut. The cut's limit needs no margin.
+/// and lost up to a point of cut. The cut's limit needs no margin. This is for
+/// the default limit, and another has its margin in proportion.
 const MARGIN: f64 = 0.005;
 
 /// What the share of the cut on land counts for beside the shape, within the
@@ -47,18 +49,19 @@ impl Tier {
     /// The tiers, the strictest first.
     pub const ALL: [Self; 3] = [Self::Usual, Self::Wider, Self::Any];
 
-    /// The most `cut` and `misscaled` this tier allows.
+    /// The most `cut` and `misscaled` this tier allows of a search for at
+    /// most `max_missized`: see [`SearchOptions::max_missized`].
     #[must_use]
-    pub fn limits(self) -> (f64, f64) {
+    pub fn limits(self, max_missized: f64) -> (f64, f64) {
         match self {
-            Self::Usual => (CUT_MAX, MISSCALED_MAX),
-            Self::Wider => (CUT_MAX * 1.3, MISSCALED_MAX * 2.0),
+            Self::Usual => (CUT_MAX, max_missized),
+            Self::Wider => (CUT_MAX * 1.3, max_missized * 2.0),
             Self::Any => (1.0, 1.0),
         }
     }
 
-    fn holds(self, score: Score) -> bool {
-        let (cut, misscaled) = self.limits();
+    fn holds(self, score: Score, max_missized: f64) -> bool {
+        let (cut, misscaled) = self.limits(max_missized);
         score.cut <= cut && score.misscaled <= misscaled
     }
 }
@@ -72,8 +75,10 @@ fn torn(score: Score) -> f64 {
 /// limit. An orientation usually has to pass through forbidden ground to reach
 /// the good. A score of the cut alone, the rest zero, costs no more than the
 /// whole score, which lets a scorer stop early.
-pub(super) fn cost(score: Score) -> f64 {
-    torn(score) + penalised(score, MISSCALED_MAX - MARGIN)
+pub(super) fn cost(score: Score, max_missized: f64) -> f64 {
+    // In this order the default is MISSCALED_MAX - MARGIN to the last bit.
+    let margin = MARGIN * (max_missized / MISSCALED_MAX);
+    torn(score) + penalised(score, max_missized - margin)
 }
 
 /// The shape, and dearly for more cut than allowed or more than
@@ -87,9 +92,9 @@ fn penalised(score: Score, most_misscaled: f64) -> f64 {
 /// The least of shape and cut together among those within the strictest limits
 /// that any are, the first of equals. Returns its place in `scores`, which must
 /// not be empty.
-fn choose(scores: &[Score]) -> (usize, Tier) {
+fn choose(scores: &[Score], max_missized: f64) -> (usize, Tier) {
     for tier in Tier::ALL {
-        let within = scores.iter().enumerate().filter(|(_, s)| tier.holds(**s));
+        let within = (scores.iter().enumerate()).filter(|(_, s)| tier.holds(**s, max_missized));
         let merit = |s: &Score| s.shape_excess + torn(*s);
         let best = within.min_by(|a, b| merit(a.1).total_cmp(&merit(b.1)));
         if let Some((at, _)) = best {
@@ -125,6 +130,10 @@ pub struct SearchOptions {
     pub frame: FrameChoice,
     /// Which random numbers: the same seed gives the same answer.
     pub seed: u64,
+    /// The most of the land, by its area on the globe, that may be grossly the
+    /// wrong size before the search has to make do: a share, more than 0 and at
+    /// most 1. Less of it is bought with more cuts or worse shapes.
+    pub max_missized: f64,
     /// Random orientations to start from.
     pub trials: u32,
     /// How many of the best of them to refine.
@@ -147,6 +156,7 @@ impl Default for SearchOptions {
         Self {
             frame: FrameChoice::Auto,
             seed: 0,
+            max_missized: MISSCALED_MAX,
             trials: 40_000,
             keep: 32,
             steps: [0.06, 0.03, 0.015, 0.007, 0.003]
@@ -168,6 +178,8 @@ pub struct Solution {
     /// Scored exactly.
     pub score: Score,
     pub tier: Tier,
+    /// The limit that was asked for: see [`SearchOptions::max_missized`].
+    pub max_missized: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -218,12 +230,14 @@ impl Search {
     /// # Errors
     ///
     /// [`SolveError::Options`] if `trials`, `keep`, `tries` or `batch` is zero,
-    /// or a step is not a positive number.
+    /// a step is not a positive number, or `max_missized` is not more than 0
+    /// and at most 1.
     pub fn new(options: SearchOptions) -> Result<Self, SolveError> {
         if options.trials == 0 || options.keep == 0 || options.tries == 0 || options.batch == 0 {
             return Err(SolveError::Options);
         }
-        if !options.steps.iter().all(|&s| s > 0.0 && s.is_finite()) {
+        let limit = options.max_missized > 0.0 && options.max_missized <= 1.0;
+        if !limit || !options.steps.iter().all(|&s| s > 0.0 && s.is_finite()) {
             return Err(SolveError::Options);
         }
         Ok(Self {
@@ -384,7 +398,8 @@ impl Search {
                             Some(wide) if frame == 1 => wide[at],
                             _ => score.cut,
                         };
-                        let cost = cost(Score { cut, ..score });
+                        let score = Score { cut, ..score };
+                        let cost = cost(score, self.options.max_missized);
                         // After any that cost the same: the earlier trial wins.
                         let place = best.partition_point(|&(c, _)| c <= cost);
                         if place < keep {
@@ -416,7 +431,8 @@ impl Search {
                 proposals,
                 costs,
             } => {
-                costs.extend(scores.iter().map(|&s| cost(s)));
+                let limit = self.options.max_missized;
+                costs.extend(scores.iter().map(|&s| cost(s, limit)));
                 if costs.len() == proposals.len() {
                     let tries = self.options.tries as usize;
                     let each = proposals.chunks(tries).zip(costs.chunks(tries));
@@ -468,7 +484,9 @@ impl Search {
     /// Scores what the refinement arrived at exactly, and chooses, among both
     /// frames if both were searched. `judge` should be a solver of the same
     /// mask on [`Samples::dense`]: the choice, the slide, the tier and the
-    /// score given are its own. `None` if the search is not over, or if it was
+    /// score given are its own. The answer is then turned upside down, which
+    /// changes none of those, if that puts north more nearly up over the land.
+    /// `None` if the search is not over, or if it was
     /// for the wide frame and `judge` has no samples of it.
     ///
     /// [`Samples::dense`]: super::Samples::dense
@@ -480,12 +498,15 @@ impl Search {
         let each: Vec<(bool, Orientation)> = chains.iter().map(|c| (c.wide, c.best)).collect();
         let found = judge.score_each(&each)?;
         let scores: Vec<Score> = found.iter().map(|&(score, _)| score).collect();
-        let (at, tier) = choose(&scores);
+        let max_missized = self.options.max_missized;
+        let (at, tier) = choose(&scores, max_missized);
+        let (orientation, frame) = judge.right_way_up(each[at].1, found[at].1);
         Some(Solution {
-            orientation: each[at].1,
-            frame: found[at].1,
+            orientation,
+            frame,
             score: scores[at],
             tier,
+            max_missized,
         })
     }
 }
@@ -496,6 +517,8 @@ mod tests {
     use proptest::{prop_assert, proptest};
 
     use super::*;
+    use crate::LandMask;
+    use crate::solve::Samples;
     use crate::tetra::mesh_support::{read_f64, repo_root};
 
     fn score(cut: f64, shape_excess: f64, misscaled: f64) -> Score {
@@ -524,15 +547,15 @@ mod tests {
 
     #[test]
     fn the_cut_always_costs_and_going_over_a_limit_costs_more() {
-        assert_eq!(cost(score(0.0, 0.25, 0.0)), 0.25);
+        assert_eq!(cost(score(0.0, 0.25, 0.0), 0.03), 0.25);
         // A tenth of the cut, within the limit.
-        assert!((cost(score(0.05, 0.25, 0.0)) - 0.255).abs() < 1e-14);
-        assert!((cost(score(0.11, 0.25, 0.0)) - 0.261).abs() < 1e-14);
+        assert!((cost(score(0.05, 0.25, 0.0), 0.03) - 0.255).abs() < 1e-14);
+        assert!((cost(score(0.11, 0.25, 0.0), 0.03) - 0.261).abs() < 1e-14);
         // And 20 for each of what is over it.
-        assert!((cost(score(0.21, 0.25, 0.0)) - 2.271).abs() < 1e-14);
+        assert!((cost(score(0.21, 0.25, 0.0), 0.03) - 2.271).abs() < 1e-14);
         // The mis-sized start to cost half a percent short of their limit.
-        assert!((cost(score(0.0, 0.25, 0.025)) - 0.25).abs() < 1e-14);
-        assert!((cost(score(0.0, 0.25, 0.125)) - 0.85).abs() < 1e-14);
+        assert!((cost(score(0.0, 0.25, 0.025), 0.03) - 0.25).abs() < 1e-14);
+        assert!((cost(score(0.0, 0.25, 0.125), 0.03) - 0.85).abs() < 1e-14);
     }
 
     proptest! {
@@ -544,19 +567,107 @@ mod tests {
             shape in 0.0..10.0_f64,
             misscaled in 0.0..=1.0_f64,
         ) {
-            prop_assert!(cost(score(cut, 0.0, 0.0)) <= cost(score(cut, shape, misscaled)));
+            prop_assert!(cost(score(cut, 0.0, 0.0), 0.03) <= cost(score(cut, shape, misscaled), 0.03));
+        }
+    }
+
+    /// The margin is a sixth of the limit, as half a percent is of 3%.
+    #[test]
+    fn another_limit_has_its_margin_and_wider_tier_in_proportion() {
+        let at = |misscaled, limit| cost(score(0.0, 0.25, misscaled), limit);
+        assert_eq!(at(0.0083, 0.01), 0.25);
+        assert!((at(0.0183, 0.01) - (0.25 + 6.0 * (0.0183 - 0.01 * 5.0 / 6.0))).abs() < 1e-14);
+        assert_eq!(at(0.049, 0.06), 0.25);
+        assert!((at(0.051, 0.06) - 0.256).abs() < 1e-14);
+        // The default's own, to the last bit.
+        let want: f64 = 0.25 + 6.0 * (0.9 - (0.03 - 0.005));
+        assert_eq!(at(0.9, 0.03).to_bits(), want.to_bits());
+        assert_eq!(Tier::Usual.limits(0.01), (0.11, 0.01));
+        assert_eq!(Tier::Wider.limits(0.01).1, 0.02);
+        assert_eq!(Tier::Any.limits(0.01), (1.0, 1.0));
+        // Each tier holds by the limit asked for.
+        let all = [
+            score(0.0, 0.1, 0.025),
+            score(0.0, 0.2, 0.015),
+            score(0.0, 0.3, 0.009),
+        ];
+        assert_eq!(choose(&all, 0.03), (0, Tier::Usual));
+        assert_eq!(choose(&all, 0.01), (2, Tier::Usual));
+        assert_eq!(choose(&all[..2], 0.01), (1, Tier::Wider));
+        assert_eq!(choose(&all[..1], 0.01), (0, Tier::Any));
+    }
+
+    /// Where being near the target costs mis-sized land, a search held to less
+    /// of it stops further off, and every chain within its limit.
+    #[test]
+    fn a_tighter_limit_is_searched_for() {
+        let near = |q: Orientation| {
+            let off = towards(q).shape_excess;
+            score(0.0, off, (0.05 - off).max(0.0))
+        };
+        for (limit, within) in [(0.03, 0.025), (0.01, 0.01 * 5.0 / 6.0)] {
+            let options = SearchOptions {
+                max_missized: limit,
+                trials: 2000,
+                steps: vec![0.1, 0.1, 0.03, 0.03, 0.01, 0.003, 0.001, 0.001],
+                ..small()
+            };
+            let (search, _) = run(options, near);
+            let best = chains(&search)
+                .into_iter()
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            let got = near(best.unwrap().0).misscaled;
+            assert!((got - within).abs() < 0.002, "{limit}: {got}");
+        }
+    }
+
+    /// The judge's choice is by the limit that was searched for. The north is
+    /// land, so as they are the first two samples are on it, and turned over
+    /// the last two: with 2% and 1% mis-sized.
+    #[test]
+    fn the_judge_chooses_by_the_limit_asked_for() {
+        let (north, south, side) = ([0.0, 1.0, 0.0], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0]);
+        let samples = Samples::from_parts(
+            vec![side],
+            vec![north, north, south, south],
+            vec![98.0, 2.0, 99.0, 1.0],
+            vec![0.1, 0.1, 0.3, 0.3],
+            vec![false, true, false, true],
+        )
+        .unwrap();
+        // Land north of 45, so that the border, on the equator, is at sea.
+        let land: Vec<bool> = (0..16).map(|i| i < 4).collect();
+        let mask = LandMask::from_bools(4, 4, &land).unwrap();
+        let judge = Solver::new(&mask, &samples).unwrap();
+        let over = Orientation::new(0.0, 1.0, 0.0, 0.0).unwrap();
+        for (max_missized, want) in [(0.03, Orientation::IDENTITY), (0.015, over)] {
+            let options = SearchOptions {
+                max_missized,
+                ..small()
+            };
+            let mut search = Search::new(options).unwrap();
+            let chains = [Orientation::IDENTITY, over].map(|best| Chain {
+                wide: false,
+                best,
+                cost: 0.0,
+                rng: Rng::stream(0, Purpose::Chain, 0),
+            });
+            search.stage = Stage::Done(chains.to_vec());
+            let found = search.finish(&judge).unwrap();
+            assert_eq!((found.orientation, found.tier), (want, Tier::Usual));
+            assert_eq!(found.max_missized.to_bits(), max_missized.to_bits());
         }
     }
 
     #[test]
     fn a_little_shape_is_given_for_fewer_cuts() {
-        let chosen = |shape| choose(&[score(0.10, 0.300, 0.0), score(0.05, shape, 0.0)]).0;
+        let chosen = |shape| choose(&[score(0.10, 0.300, 0.0), score(0.05, shape, 0.0)], 0.03).0;
         // Half the cut less is worth up to 0.005 of shape.
         assert_eq!(chosen(0.3049), 1);
         assert_eq!(chosen(0.3051), 0);
         // The limits still come first.
         let all = [score(0.12, 0.2, 0.0), score(0.11, 0.3, 0.0)];
-        assert_eq!(choose(&all), (1, Tier::Usual));
+        assert_eq!(choose(&all, 0.03), (1, Tier::Usual));
     }
 
     /// The Python takes the best shape within its limits, here its row 3, with
@@ -570,53 +681,54 @@ mod tests {
         let text = std::fs::read_to_string(repo_root().join("fixtures/solver/manifest.json"));
         let manifest: serde_json::Value = serde_json::from_str(&text.unwrap()).unwrap();
         let chosen = &manifest["synthetic"]["tetra-rect"];
-        let (at, tier) = choose(&refined);
+        let (at, tier) = choose(&refined, 0.03);
         for (got, want) in quats.data[4 * 3..][..4].iter().zip(0..) {
             assert_eq!(*got, chosen["quaternion"][want].as_f64().unwrap());
         }
         assert_eq!(at, 25);
         let limits = &chosen["limits_used"];
-        assert_eq!(tier.limits().0, limits["cut_max"].as_f64().unwrap());
-        assert_eq!(tier.limits().1, limits["gross_max"].as_f64().unwrap());
+        assert_eq!(tier.limits(0.03).0, limits["cut_max"].as_f64().unwrap());
+        assert_eq!(tier.limits(0.03).1, limits["gross_max"].as_f64().unwrap());
     }
 
     #[test]
     fn the_tiers_are_tried_strictest_first() {
-        assert_eq!(Tier::Usual.limits(), (0.11, 0.03));
-        assert!((Tier::Wider.limits().0 - 0.143).abs() < 1e-15);
-        assert_eq!(Tier::Wider.limits().1, 0.06);
-        assert_eq!(Tier::Any.limits(), (1.0, 1.0));
+        assert_eq!(Tier::Usual.limits(0.03), (0.11, 0.03));
+        assert!((Tier::Wider.limits(0.03).0 - 0.143).abs() < 1e-15);
+        assert_eq!(Tier::Wider.limits(0.03).1, 0.06);
+        assert_eq!(Tier::Any.limits(0.03), (1.0, 1.0));
         // A better shape outside the limits does not win.
         let all = [
             score(0.5, 0.1, 0.0),
             score(0.11, 0.3, 0.03),
             score(0.0, 0.4, 0.0),
         ];
-        assert_eq!(choose(&all), (1, Tier::Usual));
+        assert_eq!(choose(&all, 0.03), (1, Tier::Usual));
         // Both limits must hold.
         let all = [
             score(0.12, 0.1, 0.0),
             score(0.0, 0.1, 0.04),
             score(0.11, 0.3, 0.03),
         ];
-        assert_eq!(choose(&all), (2, Tier::Usual));
+        assert_eq!(choose(&all, 0.03), (2, Tier::Usual));
         let all = [score(0.5, 0.1, 0.0), score(0.12, 0.3, 0.04)];
-        assert_eq!(choose(&all), (1, Tier::Wider));
+        assert_eq!(choose(&all, 0.03), (1, Tier::Wider));
         let all = [score(0.5, 0.2, 0.0), score(0.6, 0.1, 0.9)];
-        assert_eq!(choose(&all), (1, Tier::Any));
+        assert_eq!(choose(&all, 0.03), (1, Tier::Any));
         // The first of equals.
         let all = [
             score(0.0, 0.3, 0.0),
             score(0.0, 0.2, 0.0),
             score(0.0, 0.2, 0.0),
         ];
-        assert_eq!(choose(&all), (1, Tier::Usual));
+        assert_eq!(choose(&all, 0.03), (1, Tier::Usual));
     }
 
     fn small() -> SearchOptions {
         SearchOptions {
             frame: FrameChoice::Classic,
             seed: 3,
+            max_missized: 0.03,
             trials: 200,
             keep: 4,
             steps: vec![0.1, 0.1, 0.03, 0.03, 0.01, 0.003],
@@ -851,6 +963,20 @@ mod tests {
                 "{bad:?}"
             );
         }
+        for (max_missized, ok) in [
+            (0.0, false),
+            (-0.1, false),
+            (f64::NAN, false),
+            (1.000_001, false),
+            (1.0, true),
+            (1e-6, true),
+        ] {
+            let options = SearchOptions {
+                max_missized,
+                ..good.clone()
+            };
+            assert_eq!(Search::new(options).is_ok(), ok, "{max_missized}");
+        }
         assert!(Search::new(good).is_ok());
     }
 
@@ -858,6 +984,7 @@ mod tests {
     fn the_default_is_forty_thousand_trials_and_32_chains() {
         let o = SearchOptions::default();
         assert_eq!((o.seed, o.trials, o.keep), (0, 40_000, 32));
+        assert_eq!(o.max_missized.to_bits(), 0.03_f64.to_bits());
         assert!(Search::new(o).is_ok());
     }
 
@@ -897,7 +1024,7 @@ mod tests {
                 if frames == FrameChoice::Wide {
                     classic.cut = across;
                 }
-                if stop && cost(score(least, 0.0, 0.0)) > ceiling {
+                if stop && cost(score(least, 0.0, 0.0), 0.03) > ceiling {
                     classic = score(classic.cut, 0.0, 0.0);
                 }
                 scores.push(classic);

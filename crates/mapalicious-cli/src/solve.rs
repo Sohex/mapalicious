@@ -52,6 +52,12 @@ pub(crate) fn run(args: &SolveArgs, log: &mut dyn Write) -> Result<(), Failure> 
             kinds[0].name()
         )));
     }
+    if args.max_missized.is_some() && !kinds.contains(&ProjectionKind::TetraRect) {
+        return Err(Failure::Usage(format!(
+            "--max-missized is for tetra-rect; {} is solved by its cuts alone",
+            kinds[0].name()
+        )));
+    }
     let mut jobs = Vec::new();
     for kind in kinds {
         let path = if args.all {
@@ -142,7 +148,9 @@ fn solve(
             if let Frame::Wide(slide) = frame {
                 said.insert(0, format!("the wide frame, slid {}", slide.get()));
             }
-            (found.orientation, recorded(found.score), said)
+            let mut score = recorded(found.score);
+            score.insert("max_missized".to_owned(), found.max_missized.into());
+            (found.orientation, score, said)
         }
         Method::Sweep(sweep) => {
             let found = sweep.best(mask)?;
@@ -177,6 +185,8 @@ fn options(args: &SolveArgs) -> SearchOptions {
         frame: args.frame.map_or(defaults.frame, FrameChoice::from),
         seed: args.seed.unwrap_or(defaults.seed),
         trials: args.trials.unwrap_or(defaults.trials),
+        // From percent to the library's share.
+        max_missized: (args.max_missized).map_or(defaults.max_missized, |n| n / 100.0),
         ..defaults
     }
 }
@@ -230,6 +240,13 @@ mod tests {
             ..SearchOptions::default()
         };
         assert_eq!(parsed(&["--seed", "7", "--trials", "9"]), want);
+        // 3 percent is the default to the last bit.
+        assert_eq!(parsed(&["--max-missized", "3"]), SearchOptions::default());
+        let want = SearchOptions {
+            max_missized: 0.01,
+            ..SearchOptions::default()
+        };
+        assert_eq!(parsed(&["--max-missized", "1"]), want);
         assert_eq!(net_options(&solve_args(&[])), DymaxionOptions::default());
         let want = DymaxionOptions {
             seed: 7,
