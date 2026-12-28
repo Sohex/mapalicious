@@ -4,9 +4,9 @@ use std::io::Write;
 use std::time::Instant;
 
 use mapalicious::{
-    DymaxionOptions, Frame, FrameChoice, LandMask, Method, MissizedOf, ProjectionKind, Samples,
-    Score, SearchOptions, SolveError, Solver, Sweep, TetraRect, net_report, solve_dymaxion,
-    sweep_report, verdict,
+    DymaxionOptions, Frame, FrameChoice, LandMask, Method, MissizedOf, Priority, ProjectionKind,
+    Samples, Score, SearchOptions, SolveError, Solver, Sweep, TetraRect, net_report,
+    solve_dymaxion, sweep_report, verdict,
 };
 use serde_json::{Map, Value};
 
@@ -118,12 +118,13 @@ pub(crate) fn run(args: &SolveArgs, log: &mut dyn Write) -> Result<(), Failure> 
     Ok(())
 }
 
-/// The limit on mis-sized land, and what it is of, are the tetrahedral
-/// rectangle's alone.
+/// The limit on mis-sized land, what it is of, and the priority are the
+/// tetrahedral rectangle's alone.
 fn refuse_limits(args: &SolveArgs, kinds: &[ProjectionKind]) -> Result<(), Failure> {
     let limits = [
         ("--max-missized", args.max_missized.is_some()),
         ("--missized-of", args.missized_of.is_some()),
+        ("--priority", args.priority.is_some()),
     ];
     match limits.iter().find(|limit| limit.1) {
         Some((flag, _)) if !kinds.contains(&ProjectionKind::TetraRect) => {
@@ -168,6 +169,11 @@ fn solve(
                 MissizedOf::Patch => "patch",
             };
             score.insert("missized_of".to_owned(), of.into());
+            let priority = match found.priority {
+                Priority::Shapes => "shapes",
+                Priority::Cuts => "cuts",
+            };
+            score.insert("priority".to_owned(), priority.into());
             (found.orientation, score, said)
         }
         Method::Sweep(sweep) => {
@@ -206,6 +212,7 @@ fn options(args: &SolveArgs) -> SearchOptions {
         // From percent to the library's share.
         max_missized: (args.max_missized).map_or(defaults.max_missized, |n| n / 100.0),
         missized_of: (args.missized_of).map_or(defaults.missized_of, MissizedOf::from),
+        priority: args.priority.map_or(defaults.priority, Priority::from),
         ..defaults
     }
 }
@@ -277,6 +284,12 @@ mod tests {
             parsed(&["--missized-of", "patch", "--max-missized", "4"]),
             want
         );
+        assert_eq!(parsed(&["--priority", "shapes"]), SearchOptions::default());
+        let want = SearchOptions {
+            priority: Priority::Cuts,
+            ..SearchOptions::default()
+        };
+        assert_eq!(parsed(&["--priority", "cuts"]), want);
         assert_eq!(net_options(&solve_args(&[])), DymaxionOptions::default());
         let want = DymaxionOptions {
             seed: 7,

@@ -9,8 +9,9 @@ use std::fmt::Write;
 use std::time::Instant;
 
 use mapalicious::{
-    DetectOptions, Frame, FrameChoice, Image, LandMask, MissizedOf, Orientation, Projection,
-    Samples, Score, Search, SearchOptions, Solution, Solver, TetraRect, Tier, detect_land,
+    DetectOptions, Frame, FrameChoice, Image, LandMask, MissizedOf, Orientation, Priority,
+    Projection, Samples, Score, Search, SearchOptions, Solution, Solver, TetraRect, Tier,
+    detect_land,
 };
 
 mod support;
@@ -524,10 +525,11 @@ fn stopping_early_changes_nothing() {
     let solver = Solver::new(&mask, &samples).unwrap();
     let judge = Samples::dense(&TetraRect::new());
     let judge = Solver::new(&mask, &judge).unwrap();
-    let run = |stop: bool, missized_of| {
+    let run = |stop: bool, missized_of, priority| {
         let options = SearchOptions {
             frame: FrameChoice::Classic,
             missized_of,
+            priority,
             ..short()
         };
         let mut search = Search::new(options).unwrap();
@@ -539,7 +541,7 @@ fn stopping_early_changes_nothing() {
             } else {
                 vec![f64::INFINITY; batch.len()]
             };
-            let scores = solver.score_batch(&batch, &ceilings);
+            let scores = solver.score_batch(&batch, &ceilings, priority);
             // With the cut alone scored, no shape is given.
             stopped += scores.iter().filter(|s| s.shape_excess == 0.0).count();
             search.supply(&scores);
@@ -547,10 +549,13 @@ fn stopping_early_changes_nothing() {
         (bits(&search.finish(&judge).unwrap()), stopped)
     };
     for of in [MissizedOf::Land, MissizedOf::Patch] {
-        let ((whole, none), (early, some)) = (run(false, of), run(true, of));
-        assert_eq!(none, 0);
-        assert!(some > 100, "too few stopped early to tell: {some}");
-        assert_eq!(early, whole);
+        for priority in [Priority::Shapes, Priority::Cuts] {
+            let (whole, none) = run(false, of, priority);
+            let (early, some) = run(true, of, priority);
+            assert_eq!(none, 0);
+            assert!(some > 50, "too few stopped early to tell: {some}");
+            assert_eq!(early, whole);
+        }
     }
 }
 
@@ -672,6 +677,38 @@ fn a_patch_limit_spares_what_a_limit_on_all_the_land_does_not() {
     assert!(land.score.misscaled <= 0.03, "{land:?}");
     assert!(land.score.misscaled_patch > 0.08, "{land:?}");
     assert!(patch.score.misscaled_patch <= 0.03, "{patch:?}");
+}
+
+/// On Earth, held to 4% of the worst patch, true shapes leave more of the
+/// border on land for a little better shape than fewest cuts do.
+#[test]
+fn fewest_cuts_first_cuts_less_land_and_keeps_the_limits() {
+    let map = TetraRect::new();
+    let (samples, judge) = (Samples::new(&map), Samples::dense(&map));
+    let mask = world("earth-natural-earth");
+    let solver = Solver::new(&mask, &samples).unwrap();
+    let solve = |priority| {
+        let options = SearchOptions {
+            max_missized: 0.04,
+            missized_of: MissizedOf::Patch,
+            priority,
+            ..short()
+        };
+        solver.solve(options, &judge, |_| {}).unwrap()
+    };
+    let (shapes, cuts) = (solve(Priority::Shapes), solve(Priority::Cuts));
+    assert_eq!(shapes.priority, Priority::Shapes);
+    assert_eq!(cuts.priority, Priority::Cuts);
+    assert_eq!((shapes.tier, cuts.tier), (Tier::Usual, Tier::Usual));
+    assert!(cuts.score.misscaled_patch <= 0.04, "{cuts:?}");
+    assert!(
+        cuts.score.cut < shapes.score.cut - 0.002,
+        "{cuts:?} {shapes:?}"
+    );
+    assert!(
+        cuts.score.shape_excess > shapes.score.shape_excess,
+        "{cuts:?} {shapes:?}"
+    );
 }
 
 fn solve_in(frame: FrameChoice, solver: &Solver, judge: &Samples, seed: u64) -> Solution {

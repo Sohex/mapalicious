@@ -519,11 +519,49 @@ fn the_limit_can_be_on_the_worst_patch() {
     };
     let drawn = render("patch.json", "new.png");
     let score = file["score"].as_object_mut().unwrap();
-    for name in ["misscaled_patch", "missized_of", "max_missized"] {
+    for name in ["misscaled_patch", "missized_of", "max_missized", "priority"] {
         assert!(score.remove(name).is_some());
     }
     dir.write("old.json", file.to_string());
     assert_eq!(render("old.json", "old.png"), drawn);
+}
+
+/// The priority is said in words and written down, and shapes is the default.
+#[test]
+fn the_priority_can_be_chosen() {
+    let dir = Dir::new("solve-priority");
+    let (world, land) = (fixture(FRAMED_WORLD), fixture(FRAMED_LAND));
+    let solve = |more: &[&str], out: &str| {
+        let args = [
+            &[
+                "solve", &world, "--mask", &land, "--trials", "2000", "-o", out,
+            ][..],
+            more,
+        ]
+        .concat();
+        dir.succeed(&args)
+    };
+    let usual = solve(&[], "usual.json");
+    solve(&["--priority", "shapes"], "shapes.json");
+    let read = |name: &str| fs::read(dir.path(name)).unwrap();
+    assert_eq!(read("usual.json"), read("shapes.json"));
+    assert!(usual.contains("true shapes first"), "{usual}");
+    assert_eq!(value(&dir, "usual.json")["score"]["priority"], "shapes");
+
+    let cuts = solve(&["--priority", "cuts"], "cuts.json");
+    assert!(cuts.contains("fewest cuts first"), "{cuts}");
+    assert!(!cuts.contains("true shapes"), "{cuts}");
+    assert_eq!(value(&dir, "cuts.json")["score"]["priority"], "cuts");
+    dir.succeed(&[
+        "render",
+        &world,
+        "--width",
+        "200",
+        "--orientation",
+        "cuts.json",
+        "-o",
+        "map.png",
+    ]);
 }
 
 /// `--all` gives the limit to the one map that has it, and no other projection
@@ -557,6 +595,10 @@ fn the_limit_is_for_the_tetrahedral_rectangle() {
     refused(
         &["--max-missized", "1", "--projection", "dymaxion"],
         "--max-missized is for tetra-rect",
+    );
+    refused(
+        &["--priority", "cuts", "--projection", "lambert"],
+        "--priority is for tetra-rect",
     );
     refused(
         &["--missized-of", "patch", "--projection", "lambert"],

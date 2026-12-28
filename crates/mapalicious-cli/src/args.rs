@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser};
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use mapalicious::{Frame, FrameChoice, MissizedOf, Orientation, ProjectionKind, Slide};
+use mapalicious::{Frame, FrameChoice, MissizedOf, Orientation, Priority, ProjectionKind, Slide};
 
 use crate::Failure;
 use crate::land_test::LandTest;
@@ -322,6 +322,17 @@ pub(crate) struct SolveArgs {
     #[arg(long, value_name = "NAME")]
     pub(crate) missized_of: Option<MissizedSought>,
 
+    /// What comes first on the tetrahedral rectangle, among answers within the
+    /// limits: shapes is true shapes, and cuts is the fewest cuts across land
+    /// [default: shapes].
+    ///
+    /// The order: what you choose (--frame, --max-missized, --missized-of);
+    /// then the limits, that one and at most 11% of the cut on land, both
+    /// loosened and then dropped if nothing is within them; then this; then
+    /// north up.
+    #[arg(long, value_name = "NAME", verbatim_doc_comment)]
+    pub(crate) priority: Option<PrioritySought>,
+
     #[command(flatten)]
     pub(crate) netcdf: NetcdfArgs,
 }
@@ -338,6 +349,22 @@ impl From<MissizedSought> for MissizedOf {
         match sought {
             MissizedSought::Land => Self::Land,
             MissizedSought::Patch => Self::Patch,
+        }
+    }
+}
+
+/// What `solve --priority` may say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub(crate) enum PrioritySought {
+    Shapes,
+    Cuts,
+}
+
+impl From<PrioritySought> for Priority {
+    fn from(sought: PrioritySought) -> Self {
+        match sought {
+            PrioritySought::Shapes => Self::Shapes,
+            PrioritySought::Cuts => Self::Cuts,
         }
     }
 }

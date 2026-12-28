@@ -2,7 +2,8 @@
 //! web page say the same.
 
 use crate::{
-    CONFIDENT, Doubt, DymaxionSolution, MissizedOf, Score, SearchOptions, Solution, Swept, Tier,
+    CONFIDENT, Doubt, DymaxionSolution, MissizedOf, Priority, Score, SearchOptions, Solution,
+    Swept, Tier,
 };
 
 /// The colours laid half over land and sea to show a mask, and the colour of
@@ -142,6 +143,11 @@ pub fn verdict(found: &Solution) -> Vec<String> {
             fixed(misscaled_patch * 100.0, 1)
         ),
         how,
+        match found.priority {
+            Priority::Shapes => "true shapes first",
+            Priority::Cuts => "fewest cuts first",
+        }
+        .to_owned(),
     ]
 }
 
@@ -291,9 +297,14 @@ mod tests {
     }
 
     fn said_as(tier: Tier, max_missized: f64, missized_of: MissizedOf) -> String {
-        verdict(&Solution {
+        verdict(&found(tier, max_missized, missized_of)).join("\n")
+    }
+
+    fn found(tier: Tier, max_missized: f64, missized_of: MissizedOf) -> Solution {
+        Solution {
             max_missized,
             missized_of,
+            priority: Priority::Shapes,
             frame: crate::Frame::Classic,
             orientation: Orientation::IDENTITY,
             score: Score {
@@ -303,8 +314,7 @@ mod tests {
                 misscaled_patch: 0.1875,
             },
             tier,
-        })
-        .join("\n")
+        }
     }
 
     #[test]
@@ -351,15 +361,32 @@ mod tests {
     /// number is not the usual limit.
     #[test]
     fn the_verdict_names_the_limit_that_applied() {
-        let patch = said_as(Tier::Usual, 0.03, MissizedOf::Patch);
+        // The line on the limits, which the priority's follows.
+        let how = |said: String| said.lines().rev().nth(1).unwrap().to_owned();
+        let patch = how(said_as(Tier::Usual, 0.03, MissizedOf::Patch));
         let want = "within the limits asked for: at most 11% of the cut on land and 3% of the \
                     worst patch badly mis-sized";
         assert!(patch.ends_with(want), "{patch}");
-        let land = said(Tier::Usual);
+        let land = how(said(Tier::Usual));
         let want = "3% of the land badly mis-sized";
         assert!(land.ends_with(want), "{land}");
-        let wider = said_as(Tier::Wider, 0.04, MissizedOf::Patch);
+        let wider = how(said_as(Tier::Wider, 0.04, MissizedOf::Patch));
         assert!(wider.contains("4% of the worst patch badly"), "{wider}");
         assert!(wider.ends_with("loosened to 14.3% and 8%"), "{wider}");
+    }
+
+    /// In words that cannot be read as wanting cuts.
+    #[test]
+    fn the_verdict_names_the_priority() {
+        for (priority, want) in [
+            (Priority::Shapes, "true shapes first"),
+            (Priority::Cuts, "fewest cuts first"),
+        ] {
+            let said = verdict(&Solution {
+                priority,
+                ..found(Tier::Usual, 0.03, MissizedOf::Land)
+            });
+            assert_eq!(said.last().unwrap(), want);
+        }
     }
 }

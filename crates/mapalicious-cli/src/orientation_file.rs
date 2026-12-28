@@ -6,7 +6,7 @@
 //!   "quaternion": [1.0, 0.0, 0.0, 0.0],
 //!   "score": { "cut": 0.0, "shape_excess": 0.0, "misscaled": 0.0,
 //!              "misscaled_patch": 0.0, "max_missized": 0.03,
-//!              "missized_of": "land" } }
+//!              "missized_of": "land", "priority": "shapes" } }
 //! ```
 //!
 //! `mesh` belongs to the tetrahedral rectangle alone, and so do the frame and
@@ -23,7 +23,9 @@
 //! America. `max_missized` is the most that the solver was let mis-size, a
 //! share of what `missized_of` names: `"land"` as `misscaled`, or `"patch"` as
 //! `misscaled_patch`. Files from before these were recorded do without, and
-//! were limited by the land. The score of the other
+//! were limited by the land. `priority` is what came first among answers
+//! within the limits, `"shapes"` or `"cuts"`, and was shapes where it is not
+//! recorded. The score of the other
 //! projections is `{ "cut": 0.0 }`, the share of their cut that is on land.
 //!
 //! The Dymaxion adds its net, without which the standard one is drawn:

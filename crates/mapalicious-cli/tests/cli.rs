@@ -480,6 +480,11 @@ fn help_and_version_go_to_stdout() {
     }
     assert!(run(&["--help"]).contains("render"));
     assert!(run(&["--help"]).contains("info"));
+    // What --priority cuts means is said, in words that cannot be read as
+    // wanting cuts.
+    let help = run(&["solve", "--help"]);
+    assert!(help.contains("the fewest cuts across land"), "{help}");
+    assert!(!help.contains("prefer cuts"), "{help}");
     let help = run(&["info", "--help"]);
     for option in ["--var", "--at", "--lat-var", "--lon-var", "--input-config"] {
         assert!(help.contains(option), "{option}");

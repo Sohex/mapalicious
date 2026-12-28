@@ -1412,9 +1412,11 @@ mod tests {
         let solver = Solver::new(&mask, &samples).unwrap();
         let told = Solver::new(&mask, &judge).unwrap();
         let (mut turned, mut kept) = (0, 0);
-        for seed in 0..10 {
+        let priorities = [crate::Priority::Shapes, crate::Priority::Cuts];
+        for (seed, priority) in (0..10).flat_map(|seed| priorities.map(|p| (seed, p))) {
             let options = crate::SearchOptions {
                 seed,
+                priority,
                 trials: 100,
                 keep: 2,
                 steps: vec![0.05],

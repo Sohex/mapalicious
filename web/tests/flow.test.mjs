@@ -96,10 +96,13 @@ const give = (url, name, id) => run(async (url, name, id) => {
   }
 }, url, name, id ?? null);
 
+// Opens a picture and waits until it is the one drawn. A frame alone does not
+// tell: one asked for earlier may come late.
 async function picture(name) {
   const frames = await run(() => +document.getElementById('map').dataset.frames);
   await give(`/scratch/${name}`, name);
-  await until(n => +document.getElementById('map').dataset.frames > n, frames);
+  await until(n => +document.getElementById('map').dataset.frames > n
+    && !document.getElementById('message').textContent.startsWith('Opening'), frames);
 }
 
 const click = id => run(id => document.getElementById(id).click(), id);

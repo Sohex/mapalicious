@@ -9,7 +9,7 @@
 
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -110,7 +110,11 @@ async function connect(url) {
 async function launch(profile, prefs) {
   await writeFile(join(profile, 'user.js'), Object.entries({ ...PREFS, ...prefs })
     .map(([name, value]) => `user_pref("${name}", ${JSON.stringify(value)});\n`).join(''));
-  const env = { ...process.env, HOME: profile, MOZ_CRASHREPORTER_DISABLE: '1' };
+  // Firefox leaves mozilla-temp files behind, so its temporary folder is one
+  // that goes with the profile.
+  const temp = join(profile, 'tmp');
+  await mkdir(temp);
+  const env = { ...process.env, HOME: profile, TMPDIR: temp, MOZ_CRASHREPORTER_DISABLE: '1' };
   const driver = process.env.MAPALICIOUS_VK_DRIVER;
   if (driver) env.VK_DRIVER_FILES = driver;
   const child = spawn(process.env.MAPALICIOUS_FIREFOX ?? 'firefox',

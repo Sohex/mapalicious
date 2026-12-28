@@ -1018,6 +1018,15 @@ the product changes, and is dropped if it gains too little.
       "fewest cuts first": never "prefer cuts", which reads as wanting them.
       Write the order down once in full, on `SearchOptions`, and in plain words in
       `solve --help` and beside the page's choices. A test holds each step to it.
+
+      The library and the CLI are done. Fewest cuts weighs the cut at 5, where true shapes weigh
+      it at 0.1, and makes land over the mis-sized limit cost ten times as much, or the search
+      goes over that limit to save cut. At 4% of the worst patch Earth's border on land falls
+      from about 1% to 0.2 or 0.3% for 4 to 5% of shape, in the wide frame: Africa pays most
+      (0.18 to 0.33), and the Americas and Europe gain. One Piece falls from 1.1% to 0.2%. The
+      made worlds cut nothing either way, and Vesper hardly changes.
+      Still to do: the page's choice with the order in words beside it, the default of 4% of the
+      worst patch, and the page's files recording the new fields.
 - [x] **1. Another frame for the same map.** The map tiles the plane, so where it is cut is a
       choice. The `sqrt(3)` by 1 frame is fixed: slid sideways it shows some places twice. A 2
       by `sqrt(3)/2` frame (2.31 to 1), its long sides along a tetrahedron's edges, holds
