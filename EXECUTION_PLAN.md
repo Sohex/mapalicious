@@ -27,7 +27,7 @@ below refer to those files.
   write the same orientation file.
 - Vesper and Earth as built-in demo worlds.
 
-**Optional, after v1:** SVG export, and a Rust port of the face-mesh optimiser.
+**Optional, after v1:** SVG export.
 
 **Deferred:** `.nc` files stored per mesh region (see Deferred, near the end).
 
@@ -832,7 +832,8 @@ America: that is where the mis-scaled land comes from. It is still within the 3%
 ### Phase 7: The other six projections
 
 All of these go through the library, CLI and web app. All six are done in the library and
-CLI (7a, and 7b for the butterfly and Dymaxion); the web app (7c) is to do.
+CLI (7a, and 7b for the butterfly and Dymaxion), and the viewer draws them (7c-1). Finding
+land and the best view for them in the browser (7c-2) is to do.
 
 - [x] **Equal Earth and both Lambert plates.** Within 2e-15 of the forward formulas, but for
       2.3e-8 at Equal Earth's poles, which finding a place from its height cannot better.
@@ -860,9 +861,11 @@ CLI (7a, and 7b for the butterfly and Dymaxion); the web app (7c) is to do.
     0.411 to 0.471); a plain port was only level with it.
 - [x] Areas outside the map: background colour, or `--transparent` for PNG.
 - [x] `--projection NAME` and `--all`. The orientation file says which projection it is for.
-- [ ] A picker in the web app. Dragging works in
-      every projection. Load each projection's shader on demand to keep the first
-      download small.
+- [x] A picker in the web app. Dragging, keys, zoom, files, links and saved pictures work in
+      every projection. Everything for the other six is loaded on demand (11.5 KB), and the
+      first download is no larger than before.
+- [ ] In the browser, the land overlay and the searches for the other six. "Find the best
+      view" is off for them until then.
 
 **Done when**
 
@@ -880,8 +883,7 @@ What 7a leaves:
 - by Goldberg and Gott's measures Winkel tripel and Lambert come out as published, but for
   Winkel's skewness (0.377 for 0.34), where a separate sum from the forward formulas agrees
   with ours. Equal Earth's isotropy and skewness come out 0.01 and 0.035 low, because the
-  survey is too coarse at its pole lines;
-- the web app refuses the new orientation files until 7c.
+  survey is too coarse at its pole lines.
 
 What 7b leaves:
 
@@ -890,10 +892,73 @@ What 7b leaves:
   places gains 0.1 to 0.5 points that finer counting does not see (Vesper 9.2% for 9.5%).
   By length on the globe it is about 10.1%;
 - its default net is a level strip with the caps above and below, not Fuller's, which cuts
-  two faces into pieces;
-- the shader needs a wider tolerance than 1e-9 for a point on a side two faces share.
+  two faces into pieces.
 
-### Phase 8: Release v1
+What 7c-1 leaves:
+
+- in 32 bits the shaders are within 4e-6 radians of the Rust, but for Equal Earth's pole
+  lines (1.7e-4). A net's faces need a tolerance of 2e-6: below 5e-7 some points on a side
+  go wrong;
+- touch and pinch are tested on the tetrahedral rectangle only, and only in Firefox;
+- the list of shader breakages takes much longer on the software driver, which matters if
+  CI has no graphics card.
+
+### Phase 8: Optimise the projection and the downloads
+
+After Phase 7, so that everything to be measured exists, and before release, so that the
+shape of the map and its orientation files don't change once people use them. The projection
+comes first: its table is part of the first download.
+
+**8a. A better tetrahedral rectangle.** The shipped map is the Python's face mesh, smoothed.
+Nobody has checked whether it is the best such map. Reasons to think it isn't:
+
+- the mesh was fitted before smoothing was added, so what was optimised is not what is drawn;
+- it was fitted to shape and area only, at one weight (`area_weight = 0.5`). Flexion (0.533)
+  and skewness (0.279) were first measured in Phase 6b, and no fit has used them;
+- it has 30 distinct points, found with approximate gradients and a general-purpose search.
+  A finer mesh or a smooth formula with exact gradients may do better.
+
+To do:
+
+- [ ] Fit the map as it is drawn, smoothing included, with exact gradients. First repeat the
+      present objective, to learn how much was lost to the method alone. This replaces the
+      optional "face-mesh optimiser in Rust"; it is a build-time tool and ships in nothing.
+- [ ] Chart the trade between shape and area, and what each costs in flexion, skewness and
+      distance, with the shipped map marked on it. Compare with known extremes: a conformal
+      map of the tetrahedron, and Snyder's equal-area one.
+- [ ] Try finer meshes and other smooth forms, counting the bytes each adds to the table.
+- [ ] Look at the outline. The map tiles the plane, so other outlines of the same area may
+      move the cuts without changing any shape. Find out which stay rectangles, and whether
+      that gives the solver fewer cuts through land for nothing.
+- [ ] Solve every test world again with each candidate, since what matters is the land on the
+      finished map and not only the average over the globe.
+- [ ] Show the candidates side by side. Which trade looks best is the user's choice.
+
+A new map gets a new `mesh` name. Orientation files for the old one must still draw, or be
+refused with a reason. The Python stays the reference for the old mesh; the new one is
+checked by its own closed formulas and measures, and by the parity test with the shader.
+
+**8b. Smaller downloads and programs.**
+
+- [ ] The first download as one page of at most 13,200 bytes (brotli); it is 18,798 now, in
+      13 files. The limit stays.
+- [ ] The wasm: find what takes the space, before and after `wasm-opt`, and cut it. It is
+      58,574 of 60,000 bytes, so there is almost no room left.
+- [ ] The CLI program (5.2 MB on Linux): see what NetCDF, the image formats and the argument
+      parser cost.
+- [ ] Nothing gets slower than its target for the sake of size without a note of the price.
+
+**8c. Speed left over**, timed on a quiet machine: Winkel tripel (3.5 s at 4000 wide, target
+2 s) and detection (up to a fifth slower since teal seas and ice).
+
+**Done when**
+
+- the shipped map is a better one, with its six measures and the test worlds' scores beside
+  the old, or there is a written finding that none was worth the change;
+- both download limits pass in CI;
+- each speed target is met, or the miss is explained.
+
+### Phase 9: Release v1
 
 - [ ] README leading with a picture and the web link. Move over the Python
       README's explanation of the projection and its limits; it is good and
@@ -948,7 +1013,7 @@ Work can start without these; the default applies unless changed.
 | Question | Default | Needed by |
 |---|---|---|
 | Licence | MIT or Apache-2.0, the usual Rust pairing | first public push |
-| Where the web app is hosted | Any static host with HTTPS; no special headers needed | Phase 8 |
+| Where the web app is hosted | Any static host with HTTPS; no special headers needed | Phase 9 |
 
 ## Start here
 
@@ -981,10 +1046,6 @@ Coastlines and graticule as compact paths that can be pasted into a web page.
 
 For reference, hand-made versions for Vesper came to about 2 KB for recognisable
 coastlines after brotli, plus about 0.8 KB for the graticule.
-
-### Face-mesh optimiser in Rust
-
-Until then, `tools/reference/` can generate meshes for other `area_weight` values.
 
 ### Finding a sea that isn't blue
 
