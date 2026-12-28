@@ -3,7 +3,8 @@
 
 use crate::{Projection, TetraRect};
 
-/// Border samples along each side.
+/// Border samples to a side, on average: a long side has more of them than a
+/// short one, each standing for the same length.
 const SIDE: u16 = 400;
 /// How far inside the border they lie.
 const INSET: f64 = 1e-4;
@@ -15,7 +16,7 @@ const STEP: f64 = 2e-5;
 /// [`GRID`]. It stands for the whole map far more evenly than the same number
 /// of places picked at random.
 const PICK: (u16, u16) = (110, 64);
-/// Border samples along each side for judging.
+/// The same for judging.
 const DENSE_SIDE: u16 = 4000;
 /// An area scale outside these is a gross error of size.
 const SCALES: (f64, f64) = (0.6, 1.67);
@@ -132,16 +133,34 @@ fn grid_median(map: &TetraRect) -> f64 {
     median_area(&mut areas)
 }
 
-/// `side` points just inside each side of the border, corners included.
-fn border_of(map: &TetraRect, side: u16) -> Vec<[f64; 3]> {
+/// `4 * side` points just inside the border, evenly spaced along its length, so
+/// that the share of them on land is the share of the cut that is: the bottom,
+/// the top, the left side and the right.
+fn border_points(map: &TetraRect, side: u16) -> impl Iterator<Item = (f64, f64)> {
     let e = map.extent();
-    let along = |i| spaced(e.x_min, e.x_max, i, side);
-    let up = |i| spaced(e.y_min, e.y_max, i, side);
-    (0..side)
-        .map(|i| seen(map, along(i), e.y_min + INSET))
-        .chain((0..side).map(|i| seen(map, along(i), e.y_max - INSET)))
-        .chain((0..side).map(|i| seen(map, e.x_min + INSET, up(i))))
-        .chain((0..side).map(|i| seen(map, e.x_max - INSET, up(i))))
+    let (width, height) = (e.x_max - e.x_min, e.y_max - e.y_min);
+    // Of the points to a long side and a short one together, the long's part.
+    let long = (2.0 * f64::from(side) * width / (width + height)).round();
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "less than twice the side"
+    )]
+    let long = long as u16;
+    let short = 2 * side - long;
+    let along = move |i| centred(e.x_min, e.x_max, i, long);
+    let up = move |i| centred(e.y_min, e.y_max, i, short);
+    (0..long)
+        .map(move |i| (along(i), e.y_min + INSET))
+        .chain((0..long).map(move |i| (along(i), e.y_max - INSET)))
+        .chain((0..short).map(move |i| (e.x_min + INSET, up(i))))
+        .chain((0..short).map(move |i| (e.x_max - INSET, up(i))))
+}
+
+/// The vectors shown at [`border_points`].
+fn border_of(map: &TetraRect, side: u16) -> Vec<[f64; 3]> {
+    border_points(map, side)
+        .map(|(x, y)| seen(map, x, y))
         .collect()
 }
 
@@ -153,8 +172,8 @@ fn middle(index: u16, count: u16, of: u16) -> u16 {
 }
 
 impl Samples {
-    /// The samples of the tetrahedral rectangle. The border has 400 along each
-    /// side, and the interior is a regular grid weighted by what each place
+    /// The samples of the tetrahedral rectangle. The border has 1600, evenly
+    /// spaced, and the interior is a regular grid weighted by what each place
     /// stands for on the globe. Takes some tens of milliseconds.
     #[must_use]
     pub fn new(map: &TetraRect) -> Self {
@@ -175,7 +194,7 @@ impl Samples {
     /// search ends where its own samples flatter it most, so its scores on them
     /// read low; [`Search::finish`](super::Search::finish) takes these instead.
     /// The interior is the middle of every cell of a 460 by 265 grid, and the
-    /// border has 4000 along each side. Takes some tens of milliseconds.
+    /// border has 16,000. Takes some tens of milliseconds.
     #[must_use]
     pub fn dense(map: &TetraRect) -> Self {
         let e = map.extent();
@@ -210,7 +229,10 @@ impl Samples {
             let s = stretch(map, x, y);
             let scale = s.area / median;
             samples.interior.push(seen(map, x, y));
-            samples.globe.push(1.0 / scale.max(1e-3));
+            // The places are even on the plane, so each stands for as much of
+            // the globe as the map's areas are large there. The Python takes
+            // one over that. Against the median, which changes no share.
+            samples.globe.push(scale);
             samples.excess.push((s.anisotropy - 1.0).max(0.0));
             samples.misscaled.push(grossly(scale));
         }
@@ -342,14 +364,123 @@ mod tests {
         assert_eq!(samples.packed(), want);
     }
 
+    /// The Python's border places, seen here. It has as many on a short side
+    /// as on a long one, so where ours lie is checked by
+    /// `each_border_sample_stands_for_the_same_length` instead.
     #[test]
-    fn the_border_is_the_pythons() {
-        let samples = Samples::new(&TetraRect::new());
-        close(
-            samples.border(),
-            &vectors("solver/samples/border_vectors.npy"),
-            1e-14,
-        );
+    fn the_borders_places_are_seen_as_the_python_sees_them() {
+        let map = TetraRect::new();
+        let points = read_f64("solver/samples/border_points.npy");
+        let got: Vec<_> = points
+            .data
+            .chunks(2)
+            .map(|p| seen(&map, p[0], p[1]))
+            .collect();
+        close(&got, &vectors("solver/samples/border_vectors.npy"), 1e-14);
+    }
+
+    /// The border's length, `2 (sqrt 3 + 1)`, shared out evenly, to the
+    /// rounding of a whole number to a side.
+    #[test]
+    #[allow(clippy::float_cmp, reason = "set to it, not worked out")]
+    fn each_border_sample_stands_for_the_same_length() {
+        let map = TetraRect::new();
+        let e = map.extent();
+        let long = 3.0_f64.sqrt();
+        for side in [400_u16, 4000] {
+            let points: Vec<_> = border_points(&map, side).collect();
+            assert_eq!(points.len(), 4 * usize::from(side));
+            let each = 2.0 * (long + 1.0) / (4.0 * f64::from(side));
+            // The places along each side, by the one coordinate that changes.
+            let along = |low: bool, to: f64| -> Vec<f64> {
+                let on = points
+                    .iter()
+                    .filter(|p| if low { p.1 == to } else { p.0 == to });
+                on.map(|p| if low { p.0 } else { p.1 }).collect()
+            };
+            let sides = [
+                (long, along(true, e.y_min + INSET)),
+                (long, along(true, e.y_max - INSET)),
+                (1.0, along(false, e.x_min + INSET)),
+                (1.0, along(false, e.x_max - INSET)),
+            ];
+            let mut counted = 0;
+            for (length, at) in sides {
+                counted += at.len();
+                #[allow(clippy::cast_precision_loss, reason = "a count")]
+                let step = length / at.len() as f64;
+                assert!((step / each - 1.0).abs() < 1e-3, "{step} {each}");
+                // Half a step from each corner, and a step apart.
+                assert!((at[0] - step / 2.0).abs() < 1e-12);
+                assert!((length - at[at.len() - 1] - step / 2.0).abs() < 1e-12);
+                for two in at.windows(2) {
+                    assert!((two[1] - two[0] - step).abs() < 1e-12);
+                }
+            }
+            assert_eq!(counted, points.len());
+        }
+        let bits = |v: [f64; 3]| v.map(f64::to_bits);
+        for (samples, side) in [(Samples::new(&map), 400), (Samples::dense(&map), 4000)] {
+            let want: Vec<_> = border_points(&map, side).collect();
+            assert_eq!(samples.border().len(), want.len());
+            for (got, (x, y)) in samples.border().iter().zip(want) {
+                assert_eq!(bits(*got), bits(seen(&map, x, y)));
+            }
+        }
+    }
+
+    /// A cap of radius `r` is `(1 - cos r) / 2` of the globe wherever it is,
+    /// however much the map stretches it there: at a corner of the
+    /// tetrahedron, where one over the area scale would give twice as much, in
+    /// the middle of a face and at a place of no account.
+    #[test]
+    fn a_cap_counts_for_its_share_of_the_globe() {
+        let map = TetraRect::new();
+        let c = 1.0 / 3.0_f64.sqrt();
+        let odd = [0.3, 0.8, 0.52];
+        let norm = odd.iter().map(|v| v * v).sum::<f64>().sqrt();
+        let middles = [[c, c, c], [-c, -c, -c], odd.map(|v| v / norm)];
+        // What the grids can find of an edge that crosses their cells.
+        for (samples, within) in [(Samples::new(&map), 1e-3), (Samples::dense(&map), 1e-4)] {
+            let all: f64 = samples.globe().iter().sum();
+            for middle in middles {
+                for radius in [30.0_f64, 50.0] {
+                    let least = radius.to_radians().cos();
+                    let got: f64 = samples
+                        .interior()
+                        .iter()
+                        .zip(samples.globe())
+                        .filter(|(v, _)| {
+                            v.iter().zip(&middle).map(|(a, b)| a * b).sum::<f64>() > least
+                        })
+                        .map(|(_, w)| w)
+                        .sum();
+                    let want = (1.0 - least) / 2.0;
+                    assert!(
+                        (got / all - want).abs() < within,
+                        "{middle:?} {radius}: {} {want}",
+                        got / all
+                    );
+                }
+            }
+        }
+    }
+
+    /// The weights are areas of the globe against the median scale, so all of
+    /// them, each with its part of the plane, are the whole sphere.
+    #[test]
+    fn the_weights_add_up_to_the_whole_globe() {
+        let map = TetraRect::new();
+        let e = map.extent();
+        let plane = (e.x_max - e.x_min) * (e.y_max - e.y_min);
+        let median = grid_median(&map);
+        for (samples, within) in [(Samples::new(&map), 1e-3), (Samples::dense(&map), 1e-6)] {
+            #[allow(clippy::cast_precision_loss, reason = "a count")]
+            let each = plane / samples.globe().len() as f64;
+            let globe = samples.globe().iter().sum::<f64>() * median * each;
+            let sphere = 4.0 * std::f64::consts::PI;
+            assert!((globe / sphere - 1.0).abs() < within, "{globe}");
+        }
     }
 
     /// The Python's own sample places, measured here.
@@ -375,8 +506,10 @@ mod tests {
             // loses digits near the poles.
             1e-13,
         );
-        // The differences lose the digits that the step is short of 1.
-        for (name, got) in [("globe", got.globe()), ("excess", got.excess())] {
+        // The differences lose the digits that the step is short of 1. What a
+        // place stands for is the Python's area scale there, not its `globe`,
+        // which is one over it: see `a_cap_counts_for_its_share_of_the_globe`.
+        for (name, got) in [("scale", got.globe()), ("excess", got.excess())] {
             let want = read_f64(&format!("solver/samples/interior_{name}.npy"));
             assert_eq!(got.len(), want.data.len());
             for (g, w) in got.iter().zip(&want.data) {
@@ -429,8 +562,8 @@ mod tests {
         assert!((globe / sphere - 1.0).abs() < 1e-4, "{globe}");
     }
 
-    /// One sample in the middle of each cell of the grid, so each stands for
-    /// the same area of the plane, and a border ten times as fine.
+    /// One sample in the middle of each cell of the grid, so each has the same
+    /// area of the plane, and a border ten times as fine.
     #[test]
     fn the_dense_samples_are_the_middle_of_every_cell() {
         let map = TetraRect::new();
@@ -455,21 +588,12 @@ mod tests {
             for (got, want) in dense.interior()[i].iter().zip(seen(&map, x, y)) {
                 assert!((got - want).abs() < 1e-13, "{i}");
             }
-            assert!((dense.globe()[i] - median / s.area).abs() < 1e-9, "{i}");
+            assert!((dense.globe()[i] - s.area / median).abs() < 1e-9, "{i}");
             assert!(
                 (dense.excess()[i] - (s.anisotropy - 1.0)).abs() < 1e-9,
                 "{i}"
             );
         }
-        // The border runs from corner to corner, just inside.
-        let bits = |v: [f64; 3]| v.map(f64::to_bits);
-        let corner = |x, y| bits(seen(&map, x, y));
-        assert_eq!(bits(dense.border()[0]), corner(e.x_min, e.y_min + INSET));
-        assert_eq!(bits(dense.border()[3999]), corner(e.x_max, e.y_min + INSET));
-        assert_eq!(
-            bits(dense.border()[15999]),
-            corner(e.x_max - INSET, e.y_max)
-        );
     }
 
     #[test]

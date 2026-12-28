@@ -949,15 +949,31 @@ shapes true, sizes there grow without limit. So a better map is one that chooses
 the damage goes. Four ways, in this order. Each is measured on all the test worlds before
 the product changes, and is dropped if it gains too little.
 
-- [ ] **0. Score orientations rightly.** Found while measuring the frames. Each place inside
+- [x] **0. Score orientations rightly.** Found while measuring the frames. Each place inside
       the map should count for the globe it stands for, its area scale; the Python, and so
       the Rust, counts it for one over that. A cap of 30 degrees round a corner is 6.7% of
       the globe and counts for 13.5%; the other way up it comes to 6.7%. So the solver has
       judged shape and size on the wrong places: "3% of the land badly mis-sized" was
       really about 1%. Right weights lower the true shape by up to 10%. The cut is also
       counted in as many places on a short side as on a long one, so the short sides count
-      for 1.73 times their length. Put both right, then set the limits and the weight of
-      the cut again.
+      for 1.73 times their length. Both are put right.
+
+      The limits and the weight of the cut were tried again over ten seeds and kept. As
+      medians, scored rightly, old and new: Vesper cuts 14.7% and 12.4% and is still the one
+      world with nothing within the limits, Earth 1.1% and 0.6%, synth-height 10.9% and 6.0%,
+      synth-labelled 5.0% and none, synth-parchment 11.8% and 10.9%, synth-political 5.6%
+      and 7.2%. Shape is up to 10% better, but nearly all of that comes from using the 3% of
+      mis-sized land that was meant to be allowed all along; at a true 1% the gain is in
+      cuts. By eye the maps are about as good as before, some better and some worse. The
+      tables of Phases 4 and 6c were measured with the old weights.
+- [ ] **0b. Let the mis-sized limit be chosen** (asked for by the user), after the frame: an
+      option of `solve` and a slider on the page that solves again when let go of, for the
+      tetrahedral rectangle only. The limit is used in the Rust search and its report, not
+      in the shader. It becomes one of `SearchOptions`; the margin and the wider tier must
+      follow it, the verdict must name the limit used, and the orientation file must record
+      it. On the command line it is a plain number of percent, `--max-missized 1`, never with
+      a `%`; one too small to be meant so, such as 0.03, is refused with a hint. Say in the
+      page what it trades: less mis-sized land for more cuts or worse shapes.
 - [ ] **1. Another frame for the same map.** The map tiles the plane, so where it is cut is a
       choice. The `sqrt(3)` by 1 frame is fixed: slid sideways it shows some places twice. A 2
       by `sqrt(3)/2` frame (2.31 to 1), its long sides along a tetrahedron's edges, holds

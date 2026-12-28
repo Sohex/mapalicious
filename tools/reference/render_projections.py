@@ -204,6 +204,10 @@ def best_tetrahedron_attitude(base, trials=40000, samples=1600, grid=7000,
     lon, lat, _ = proj.inverse(gx.ravel()[pick], gy.ravel()[pick])
     interior = np.stack(P.unit(lat, lon), axis=-1)
     scale = area.ravel()[pick]
+    # Wrong, and kept as the record of the original. A sample picked evenly on
+    # the plane stands for `scale` of the globe, not one over it; and the border
+    # above has as many places on a short side as on a long one. The Rust puts
+    # both right (crates/mapalicious/src/solve/samples.rs).
     globe = 1.0 / np.maximum(scale, 1e-3)  # world area each sample stands for
     excess = np.clip(aniso.ravel()[pick] - 1.0, 0.0, None)
     # Only gross size errors are counted. A continent drawn a fifth too large

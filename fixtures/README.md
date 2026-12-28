@@ -222,9 +222,16 @@ random pixels.
 | `samples/interior_vectors.npy` | (7000, 3) | |
 | `samples/interior_anisotropy.npy` | (7000,) | raw, from central differences (h = 2e-5) |
 | `samples/interior_scale.npy` | (7000,) | area scale over the grid's median |
-| `samples/interior_globe.npy` | (7000,) | `1 / max(scale, 1e-3)` |
+| `samples/interior_globe.npy` | (7000,) | `1 / max(scale, 1e-3)`: wrong, see below |
 | `samples/interior_excess.npy` | (7000,) | `max(anisotropy - 1, 0)` |
 | `samples/interior_misscaled.npy` | (7000,) u8 | `scale < 0.6` or `> 1.67` |
+
+The Python weighs these wrongly, and the Rust does not match it: a sample
+picked evenly on the plane stands for `scale` of the globe, not one over it, and
+400 to a side counts a short side of the border for 1.73 times its length. The
+fixtures' scores still hold the Rust's scoring, fed these samples; its own
+weights are checked against caps of known area
+(`crates/mapalicious/src/solve/samples.rs`).
 
 `<world>/`, here `synthetic/`:
 
@@ -315,8 +322,9 @@ graticule, in their chosen orientations.
 Dymaxion attitude search for seeds 20240815 and 1 to 9, with medians. Each
 seed is a different set of interior samples as well as of trials, so each
 tetrahedral result is also scored `on_standard_samples`, those of
-`solver/samples/`: compare a port's answers there. `tier` is 1 if the normal
-limits were met, 2 or 3 if the search had to loosen them.
+`solver/samples/`. `tier` is 1 if the normal limits were met, 2 or 3 if the
+search had to loosen them. All of these are by the Python's weights, which are
+wrong (see solver/): the Rust scores the quaternions again with its own.
 
 ## netcdf/
 

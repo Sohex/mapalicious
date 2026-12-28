@@ -9,21 +9,27 @@ use super::random::{Purpose, Rng};
 use super::{Score, SolveError, Solver};
 use crate::Orientation;
 
-/// The most land a cut may cross, and the most of the land that may be grossly
-/// the wrong size, before the search has to make do.
+/// The most of the cut's length that may cross land, and the most of the land,
+/// by its area on the globe, that may be grossly the wrong size, before the
+/// search has to make do. Of the test worlds only Vesper has had nothing within
+/// both: with 3% mis-sized it cuts about 14%, and at 11% it has 4% or so.
 const CUT_MAX: f64 = 0.11;
 const MISSCALED_MAX: f64 = 0.03;
 
 /// How far within the mis-sized limit the search aims. It ends where its few
-/// samples flatter it most: at the limit on them it is half a percent over on
-/// the map. The cut's limit needs none.
+/// samples flatter it most, and what is over the limit on finer ones is thrown
+/// out. On the test worlds the two differ by about 0.1 of a percent in the
+/// middle of ten seeds. Aiming at the limit itself gained up to 1.2% of shape
+/// and lost up to a point of cut. The cut's limit needs no margin.
 const MARGIN: f64 = 0.005;
 
 /// What the share of the cut on land counts for beside the shape, within the
 /// limits as well as beyond them: a person sees a continent torn in two long
 /// before shapes a little worse. A point of the border taken off land is worth
-/// 0.001 of shape, some 0.4% of it. On the test worlds this buys large drops in
-/// the cut for at most 1.4% of shape; from about 0.11 it pays up to 3%.
+/// 0.001 of shape, some 0.4% of it. On the test worlds, over ten seeds, this
+/// takes the cut from 10% of the border to none on synth-labelled and under 1%
+/// on Earth, and from 11% to 7% on synth-political, for at most 2.6% of shape.
+/// At 0.07 synth-labelled keeps 8%; at 0.15 synth-parchment pays 2% more.
 const CUT_WEIGHT: f64 = 0.1;
 
 /// How far the choice had to go from the usual limits.

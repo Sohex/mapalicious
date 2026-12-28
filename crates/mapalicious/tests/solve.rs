@@ -110,10 +110,12 @@ fn median(values: &[f64]) -> f64 {
     f64::midpoint(values[(n - 1) / 2], values[n / 2])
 }
 
-/// Every point of the grid that the Python takes its samples from, and a border
-/// ten times as fine: what both searches' samples are estimates of.
+/// Every point of the grid that the Python takes its samples from, and 16,000
+/// places along the border, walked round at one pace: what both searches'
+/// samples are estimates of. Each place counts for its area scale.
 fn every_point(map: &TetraRect) -> Samples {
     const STEP: f64 = 2e-5;
+    const ROUND: u32 = 16_000;
     let extent = map.extent();
     let at = |x: f64, y: f64| map.inverse(x, y).unwrap();
     let spread =
@@ -145,26 +147,27 @@ fn every_point(map: &TetraRect) -> Samples {
         .collect();
     let areas: Vec<f64> = stretch.iter().map(|s| s.1).collect();
     let middle = median(&areas);
-    let border = (0..4)
-        .flat_map(|side| (0..4000).map(move |i| (side, i)))
-        .map(|(side, i)| {
-            let t = spread(0.0, 1.0, i, 4000);
-            let along = extent.x_min + t * (extent.x_max - extent.x_min);
-            match side {
-                0 => at(along, extent.y_min + 1e-4),
-                1 => at(along, extent.y_max - 1e-4),
-                2 => at(extent.x_min + 1e-4, t),
-                _ => at(extent.x_max - 1e-4, t),
+    let (width, height) = (extent.x_max - extent.x_min, extent.y_max - extent.y_min);
+    let border = (0..ROUND)
+        .map(|i| {
+            let gone = (f64::from(i) + 0.5) / f64::from(ROUND) * 2.0 * (width + height);
+            let (low, high) = (extent.y_min + 1e-4, extent.y_max - 1e-4);
+            let (left, right) = (extent.x_min + 1e-4, extent.x_max - 1e-4);
+            if gone < width {
+                at(extent.x_min + gone, low)
+            } else if gone < width + height {
+                at(right, extent.y_min + (gone - width))
+            } else if gone < 2.0 * width + height {
+                at(extent.x_max - (gone - width - height), high)
+            } else {
+                at(left, extent.y_max - (gone - 2.0 * width - height))
             }
         })
         .collect();
     Samples::from_parts(
         border,
         points.iter().map(|&(x, y)| at(x, y)).collect(),
-        stretch
-            .iter()
-            .map(|s| 1.0 / (s.1 / middle).max(1e-3))
-            .collect(),
+        stretch.iter().map(|s| s.1 / middle).collect(),
         stretch.iter().map(|s| (s.0 - 1.0).max(0.0)).collect(),
         stretch
             .iter()
@@ -203,40 +206,36 @@ fn medians(scores: &[Score]) -> (f64, Score) {
 /// The most shape given up to the Python for fewer cuts, as a share of its.
 const SHAPE_MARGIN: f64 = 0.015;
 
-/// Where fewer cuts were to be had: the most cut wanted, and the best shape
-/// found before the cut was counted. A separate search, of other code, found
-/// cuts of 0.008, 0.038 and 0.072 at shapes within 1% of those
-/// (`EXECUTION_PLAN.md`, Phase 6c). The shape may give up [`SHAPE_MARGIN`].
-const CUTS_TO_BE_HAD: [(&str, f64, f64); 3] = [
-    ("earth-blue-marble", 0.012, 0.2679),
-    ("synth-labelled", 0.045, 0.2805),
-    ("synth-political", 0.072, 0.2619),
-];
+/// Worlds with cuts to be had for little shape. There the cut wanted is at
+/// most [`FEWER`] of the Python's, which counts no cut.
+const CUTS_TO_BE_HAD: [&str; 3] = ["earth-blue-marble", "synth-labelled", "synth-political"];
+const FEWER: f64 = 2.0 / 3.0;
 
 /// Over ten seeds on every world, the answers do as well as the Python's, which
-/// seeks the best shape within its limits and counts no cut there. No seed may
-/// be in a worse tier. The medians may give up [`SHAPE_MARGIN`] of shape, must
-/// cut no more, and must be as good with shape and cut taken together, the last
-/// two within 0.0005. Both searches steer by some 7000 sample places, different
-/// ones, so the judge is [`every_point`]. The scores on the Python's own
-/// samples, which `seed-stats` records, are printed beside them; they are one
-/// more estimate, some 0.002 either way, and are held to that. A tier better
-/// than the Python's excuses the shape, alone and with the cut, since the
-/// limits come first.
+/// seeks the best shape within its limits and counts no cut there. Both are
+/// scored on [`every_point`], which weighs as the globe has it. The Python does
+/// not (see `solve/samples.rs`), so its own tiers and scores, in `seed-stats`,
+/// are not what its answers are worth, and are not used. No seed may be in a
+/// worse tier than the Python's middle one. The medians may give up
+/// [`SHAPE_MARGIN`] of shape, must cut no more, and must be as good with shape
+/// and cut taken together, the last two within 0.0005. A tier better than the
+/// Python's excuses the shape, alone and with the cut, since the limits come
+/// first.
 #[test]
 #[ignore = "sixty searches: run in release"]
 fn ten_seeds_do_as_well_as_the_python() {
     let map = TetraRect::new();
     let ours = Samples::new(&map);
     let judge = Samples::dense(&map);
-    let theirs = pythons_samples();
     let dense = every_point(&map);
     // The dense samples are measured as the Python's are.
     let picks = read_i32("solver/samples/interior_pick.npy");
+    let excess = read_f64("solver/samples/interior_excess.npy").data;
+    let scale = read_f64("solver/samples/interior_scale.npy").data;
     for (at, &pick) in picks.data.iter().enumerate() {
         let pick = usize::try_from(pick).unwrap();
-        assert!((dense.excess()[pick] - theirs.excess()[at]).abs() < 1e-9);
-        assert!((dense.globe()[pick] - theirs.globe()[at]).abs() < 1e-9);
+        assert!((dense.excess()[pick] - excess[at]).abs() < 1e-9);
+        assert!((dense.globe()[pick] - scale[at]).abs() < 1e-9);
     }
 
     let mut short = Vec::new();
@@ -244,7 +243,6 @@ fn ten_seeds_do_as_well_as_the_python() {
     for name in WORLDS.into_iter().filter(|&n| n != "earth-natural-earth") {
         let mask = world(name);
         let solver = Solver::new(&mask, &ours).unwrap();
-        let standard = Solver::new(&mask, &theirs).unwrap();
         let judged = Solver::new(&mask, &judge).unwrap();
         let truth = Solver::new(&mask, &dense).unwrap();
         let start = Instant::now();
@@ -273,68 +271,39 @@ fn ten_seeds_do_as_well_as_the_python() {
             serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         let python = pythons_answers(&record);
         assert_eq!(python.len(), 10);
-        let pythons_tier = median(
-            &record["tetra-rect"]
-                .as_object()
-                .unwrap()
-                .values()
-                .map(|r| r["tier"].as_f64().unwrap())
-                .collect::<Vec<_>>(),
-        );
         let tiers: Vec<f64> = found.iter().map(|f| tier_number(f.tier)).collect();
 
-        println!("{name}: {seconds:.2} s a search; tier {tiers:?}, Python's median {pythons_tier}");
-        if tiers.iter().any(|&t| t > pythons_tier) {
+        let got: Vec<Score> = found.iter().map(|f| truth.score(f.orientation)).collect();
+        let want: Vec<Score> = python.iter().map(|&q| truth.score(q)).collect();
+        let worst = got.iter().map(|s| s.shape_excess).fold(0.0, f64::max);
+        let merit = |scores: &[Score]| {
+            let each: Vec<f64> = scores
+                .iter()
+                .map(|s| s.shape_excess + CUT_WEIGHT * s.cut)
+                .collect();
+            median(&each)
+        };
+        let (together, theirs) = (merit(&got), merit(&want));
+        let ((tier, got), (their_tier, want)) = (medians(&got), medians(&want));
+        println!("{name}: {seconds:.2} s a search; tier {tiers:?}");
+        println!(
+            "  tier {tier} ({their_tier})  shape {:.5} ({:.5}) worst {worst:.5}  cut {:.4} \
+             ({:.4})  mis-scaled {:.4} ({:.4})",
+            got.shape_excess, want.shape_excess, got.cut, want.cut, got.misscaled, want.misscaled,
+        );
+        println!("  shape and cut {together:.5} ({theirs:.5})");
+        if tiers.iter().any(|&t| t > their_tier) {
             short.push(format!("{name}: tier"));
         }
-        // A stricter tier, on every point, may cost shape.
-        let mut stricter = false;
-        for (judge, label, within) in [
-            (&truth, "every point", 0.0005),
-            (&standard, "the Python's samples", 0.002),
-        ] {
-            let got: Vec<Score> = found.iter().map(|f| judge.score(f.orientation)).collect();
-            let want: Vec<Score> = python.iter().map(|&q| judge.score(q)).collect();
-            let worst = got.iter().map(|s| s.shape_excess).fold(0.0, f64::max);
-            let merit = |scores: &[Score]| {
-                let each: Vec<f64> = scores
-                    .iter()
-                    .map(|s| s.shape_excess + CUT_WEIGHT * s.cut)
-                    .collect();
-                median(&each)
-            };
-            let (together, theirs) = (merit(&got), merit(&want));
-            let ((tier, got), (their_tier, want)) = (medians(&got), medians(&want));
-            println!(
-                "  {label:21} tier {tier} ({their_tier})  shape {:.5} ({:.5}) worst {worst:.5}  \
-                 cut {:.4} ({:.4})  mis-scaled {:.4} ({:.4})",
-                got.shape_excess,
-                want.shape_excess,
-                got.cut,
-                want.cut,
-                got.misscaled,
-                want.misscaled,
-            );
-            println!("  {:21} shape and cut {together:.5} ({theirs:.5})", "");
-            stricter |= label == "every point" && tier < their_tier;
-            let rougher = got.shape_excess > want.shape_excess * (1.0 + SHAPE_MARGIN);
-            let torn = got.cut > want.cut + within;
-            let behind = together > theirs + within;
-            // The cut is never excused: there is none to spare for a tier.
-            if tier > their_tier || torn || ((rougher || behind) && !stricter) {
-                short.push(format!("{name}: {label}"));
-            }
-            if label == "every point" {
-                let had = CUTS_TO_BE_HAD.iter().find(|&&(world, ..)| world == name);
-                if let Some(&(_, most, shape)) = had {
-                    if got.cut > most {
-                        short.push(format!("{name}: cuts left"));
-                    }
-                    if got.shape_excess > shape * (1.0 + SHAPE_MARGIN) {
-                        short.push(format!("{name}: shape paid"));
-                    }
-                }
-            }
+        let rougher = got.shape_excess > want.shape_excess * (1.0 + SHAPE_MARGIN);
+        let torn = got.cut > want.cut + 0.0005;
+        let behind = together > theirs + 0.0005;
+        // The cut is never excused: there is none to spare for a tier.
+        if tier > their_tier || torn || ((rougher || behind) && tier >= their_tier) {
+            short.push(format!("{name}: worse"));
+        }
+        if CUTS_TO_BE_HAD.contains(&name) && got.cut > want.cut * FEWER {
+            short.push(format!("{name}: cuts left"));
         }
     }
     assert!(short.is_empty(), "behind the Python: {short:?}");
