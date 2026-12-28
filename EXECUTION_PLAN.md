@@ -1091,7 +1091,7 @@ coastlines after brotli, plus about 0.8 KB for the graticule.
 
 ### Finding a sea that isn't blue
 
-Detection leans on blue hues, so it misreads painted and fantasy maps. There are 21 in
+Detection leans on blue hues, so it misreads painted and fantasy maps. There are 22 in
 `refs/fantasy-maps/` (git-ignored, licence unknown, so never commit them or anything made
 from them). At first it used one, which looks right, and refused the other 20 with a
 confidence of 0.00. Now it uses six:
@@ -1104,6 +1104,11 @@ confidence of 0.00. Now it uses six:
 | Alien colours: purple or dark green sea | crater-seas, red-rock-isles | refused: sea is land |
 | Political, cream sea, blue rivers | dozen-realms, river-leagues | refused: all land but the rivers |
 | Black and white ink | broken-coast, circle-of-five, five-regions, lands-end, serpent-coast | refused: patches of both |
+| Blue sea darkened towards the corners | onepiece (added later) | refused: the darkened sea is land, up to a hard line where the shading crosses over |
+
+`onepiece` also has a band of land right round the globe through both poles, so there is no
+one ocean, and it is lettered all over. `--sea-color` does no better on it, the sea varying
+too much for one colour. Its mask was made from colour alone and has some lettering as land.
 
 Done:
 
