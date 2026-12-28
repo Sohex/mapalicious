@@ -956,6 +956,8 @@ the product changes, and is dropped if it gains too little.
       choose, and no shape changes. Its cuts are 5% longer in all (2.87 for 2.73 in face
       sides), so compare lengths of cut land and not only shares. Solve with each frame and
       with the better of the two.
+      Decided by the user: the solver may pick the frame for each world, and there is an
+      option, in the CLI and the page, to hold it to one or the other.
 - [ ] **2 and 3. A new fit.** One build-time tool, which ships in nothing and replaces the
       optional "face-mesh optimiser in Rust":
   - [ ] fit the map as it is drawn, smoothing included, with exact gradients. First repeat
