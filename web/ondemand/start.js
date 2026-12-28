@@ -39,8 +39,6 @@ export async function start(app) {
   const read = async file => (await app.readPicture(file, app.renderer().maxSide, null)).canvas;
   const { createDialog, element } = await import(FILES.dialog);
   const dialog = createDialog(app);
-  // Its WIDTH by its height, which is 1.
-  const across = app.geometry.HOME.x * 2;
   let flow = null, save = null;
 
   async function loadFlow() {
@@ -72,16 +70,26 @@ export async function start(app) {
     const [{ createSave }, { drawPng, WIDTHS }] =
       await Promise.all([import(FILES.save), import(FILES.export)]);
     return createSave(app, {
-      dialog, element, format, drawPng, widths: WIDTHS, geometry: app.geometry, across,
+      dialog, element, format, drawPng, widths: WIDTHS, geometry: app.geometry,
       back: () => (flow ? flow.show() : dialog.close()),
     });
   }
 
+  // Another projection is shown: the box goes, and finding waits where it was.
+  app.hooks.switched = () => {
+    flow?.leave();
+    save?.leave();
+    dialog.close();
+  };
+
+  // Finding the best view is for the one projection, so far.
+  const tetra = () => app.map().name === 'tetra-rect';
+
   const api = {
     async find() {
-      if (!app.renderer()) return;
+      if (!app.renderer() || !tetra()) return;
       flow ??= await loadFlow();
-      flow.open();
+      if (tetra()) flow.open();
     },
     async export() {
       if (!app.renderer()) return;

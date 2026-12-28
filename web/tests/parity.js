@@ -4,14 +4,17 @@
 
 import { createRenderer } from '../renderer.js';
 import { readPicture } from '../picture.js';
-import { parseOrientation } from '../orientation.js';
-import { GRID, IDENTITY, gridPoints, lookup, matrix } from '../geometry.js';
+import { library } from '../projections/start.js';
+import * as geometry from '../geometry.js';
 import { WIDTH } from '../generated.js';
 import { parseNpy } from './npy.js';
 import { connect } from '../ondemand/calls.js';
 import { createScorer } from '../ondemand/scorer.js';
 import { drawTiles } from '../ondemand/export.js';
 import { BATCH, drive } from '../ondemand/search.js';
+
+const { GRID, IDENTITY, TETRA, gridPoints, lookup, matrix } = geometry;
+const projections = await library(geometry);
 
 const fixture = async name =>
   parseNpy(await (await fetch(`/fixtures/points/tetra-rect_${name}.npy`)).arrayBuffer());
@@ -147,14 +150,25 @@ function compare(got, want, width) {
   return { mean: sum / (0.75 * want.length), max, flatMax, over: over / (want.length / 4) };
 }
 
+// The renderer's view and box of the map an orientation file asks for.
+async function asked(gpu, orientation) {
+  const { projection, quaternion, net } = projections.parse(orientation);
+  const map = projection === 'tetra-rect' ? null : await projections.load(projection, net, gpu);
+  return { kind: map?.kind, box: map?.box ?? TETRA, rotation: matrix(quaternion) };
+}
+
+// The view that shows a map's box and nothing else, as the command line draws.
+const whole = ({ box: [x0, y0, across, up], ...rest }, width, height, graticule) => ({
+  ...rest, graticule, dpr: 1, origin: [x0, y0 + up], step: [across / width, -up / height], dim: 0.6,
+});
+
 // Draws `picture` as `cli`, the command line's map of it, was drawn, and says
 // how they differ.
 export async function against({ picture, cli, orientation, graticule }) {
   await load(picture);
   const want = await decoded(cli);
-  const rotation = matrix(parseOrientation(orientation).quaternion);
-  const got = await draw(want.width, want.height,
-    exactly(want.width, want.height, rotation, graticule));
+  const map = await asked(await renderer(), orientation);
+  const got = await draw(want.width, want.height, whole(map, want.width, want.height, graticule));
   return compare(got, want.data, want.width);
 }
 
@@ -339,12 +353,12 @@ export async function exported({ picture, cli, orientation, graticule, side }) {
   await gpu.setPicture(canvas);
   const want = await decoded(cli);
   const { width, height } = want;
-  const rotation = matrix(parseOrientation(orientation).quaternion);
+  const { kind, box, rotation } = await asked(gpu, orientation);
   const drawn = async side => {
     const pixels = new Uint8ClampedArray(4 * width * height);
     await drawTiles({
-      renderer: gpu, format, width, height, across: WIDTH, side,
-      view: { rotation, graticule, dpr: 1, dim: 0.6 },
+      renderer: gpu, format, width, height, box, side,
+      view: { kind, rotation, graticule, dpr: 1, dim: 0.6 },
       put: (from, tile) => {
         for (let y = 0; y < tile.height; y++) {
           pixels.set(from.subarray(4 * y * tile.width, 4 * (y + 1) * tile.width),
@@ -404,4 +418,109 @@ export async function solves({ mask, seeds }) {
   } finally {
     worker.close();
   }
+}
+
+// --- The other projections -------------------------------------------------
+
+const array_ = async path => parseNpy(await (await fetch(path)).arrayBuffer());
+
+// The most a map's shader is off the Python's inverse, and where the two differ
+// over what is on the map. `net` is the Dymaxion's.
+export async function projected({ name, net, quaternion }) {
+  const gpu = await renderer();
+  const map = await projections.load(name, net, gpu);
+  const stem = `/fixtures/points/${name}_rest`;
+  const [points, vectors, valid, classes, manifest] = await Promise.all([
+    ...['points', 'vectors', 'valid', 'class'].map(part => array_(`${stem}_${part}.npy`)),
+    fetch('/fixtures/points/manifest.json').then(r => r.json()),
+  ]);
+  const rotation = matrix(quaternion);
+  const got = await gpu.inverse(Float32Array.from(points.data), rotation, map.kind);
+  const names = manifest[name].classes;
+  const found = { count: points.shape[0], on: 0, worst: {}, differ: {}, edge: 0 };
+  for (let i = 0; i < points.shape[0]; i++) {
+    const kind = names[classes.data[i]], edge = got[4 * i + 3];
+    const inside = edge >= 0;
+    if (inside !== Boolean(valid.data[i])) {
+      found.differ[kind] = (found.differ[kind] ?? 0) + 1;
+      found.edge = Math.max(found.edge, Math.abs(edge));
+    } else if (inside) {
+      const v = [0, 1, 2].map(k => vectors.data[3 * i + k]);
+      const want = rotation.map(row => row[0] * v[0] + row[1] * v[1] + row[2] * v[2]);
+      found.on++;
+      found.worst[kind] = Math.max(found.worst[kind] ?? 0, distance(got, 4 * i, want, 0));
+    }
+  }
+  return found;
+}
+
+// The shader's vectors at, and beside, every side of a net, against the Rust's
+// in nets.json; and whether there is a crack anywhere along its folds.
+export async function sides() {
+  const gpu = await renderer();
+  const nets = await (await fetch(new URL('./nets.json', import.meta.url))).json();
+  const found = [];
+  for (const { name, tree_parent, angle, faces, cuts, points } of nets) {
+    const map = await projections.load(name, tree_parent && { tree_parent, angle }, gpu);
+    const got = await gpu.inverse(
+      Float32Array.from(points.flatMap(p => [p[0], p[1]])), matrix(IDENTITY), map.kind);
+    let worst = 0, wrong = 0;
+    points.forEach(([, , , want], i) => {
+      if ((got[4 * i + 3] >= 0) !== (want !== null)) wrong++;
+      else if (want) worst = Math.max(worst, distance(got, 4 * i, want, 0));
+    });
+    // Each side that no cut runs along, thick with points: all are on the map.
+    const corners = faces.map(({ origin, rows: [[a, b], [c, d]] }) => {
+      const det = a * d - b * c;
+      return [[origin[0] + d / det, origin[1] - c / det], [origin[0] - b / det, origin[1] + a / det],
+        origin];
+    });
+    const near = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-9;
+    const along = [];
+    for (const plane of corners) {
+      for (const [i, j] of [[0, 1], [1, 2], [2, 0]]) {
+        const [p, q] = [plane[i], plane[j]];
+        if (cuts.some(([x0, y0, x1, y1]) =>
+          (near(p, [x0, y0]) && near(q, [x1, y1])) || (near(p, [x1, y1]) && near(q, [x0, y0])))) {
+          continue;
+        }
+        for (let k = 1; k < 4000; k++) along.push(...p.map((c, a) => c + (q[a] - c) * k / 4000));
+      }
+    }
+    const folds = await gpu.inverse(Float32Array.from(along), matrix(IDENTITY), map.kind);
+    let cracks = 0;
+    for (let i = 3; i < folds.length; i += 4) cracks += !(folds[i] >= 0);
+    found.push({ name, points: points.length, worst, wrong, folds: along.length / 2, cracks });
+  }
+  return found;
+}
+
+// How far the looking up that dragging does is from the shader's own answer.
+export async function lookups({ name }) {
+  const count = 20000;
+  const gpu = await renderer();
+  const map = await projections.load(name, null, gpu);
+  const [x0, y0, across, up] = map.box;
+  const points = new Float32Array(2 * count);
+  for (let i = 0; i < count; i++) {
+    points[2 * i] = x0 + ((i * 0.754877666) % 1) * across;
+    points[2 * i + 1] = y0 + ((i * 0.569840296) % 1) * up;
+  }
+  const want = await gpu.inverse(points, matrix(IDENTITY), map.kind);
+  const errors = [];
+  let differ = 0;
+  for (let i = 0; i < count; i++) {
+    const got = map.rest(points[2 * i], points[2 * i + 1]);
+    const inside = want[4 * i + 3] >= 0;
+    if (Boolean(got) !== inside) differ++;
+    else if (got) errors.push(distance(got, 0, want, 4 * i));
+  }
+  errors.sort((a, b) => a - b);
+  return {
+    on: errors.length,
+    differ: differ / count,
+    median: errors[errors.length >> 1],
+    most: errors[Math.floor(errors.length * 0.999)],
+    max: errors.at(-1),
+  };
 }

@@ -10,6 +10,8 @@
 //!
 //! It is compiled for tests only, so the library itself still does no file I/O.
 
+mod projections;
+
 use std::fmt::Write as _;
 use std::path::PathBuf;
 

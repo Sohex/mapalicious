@@ -22,9 +22,14 @@ const WITHOUT_WASM = {
   from: '../pkg/mapalicious_wasm.js', to: '../pkg/missing.js',
 };
 
+const WITHOUT_PROJECTIONS = {
+  file: 'main.js', name: 'no projections',
+  from: './projections/start.js', to: './projections/missing.js',
+};
+
 before(async () => {
   files = await scratch();
-  browser = await open({ files, breakages: [WITHOUT_WASM] });
+  browser = await open({ files, breakages: [WITHOUT_WASM, WITHOUT_PROJECTIONS] });
   if (browser.skip) return;
   // Builds the command line and what the page loads.
   ({ binary } = await prepare(files));
@@ -396,6 +401,8 @@ gpuTest('solving, cancelling, and saving the orientation and the picture', async
 
   // The orientation saved holds the score, and the command line gets the same.
   await click('save-orientation');
+  // What writes it is loaded when first asked for.
+  await until(() => window.saved.length > 0);
   assert.equal(await lastSaved('solved.json'), 'orientation.json');
   const solved = JSON.parse(await readFile(join(files, 'solved.json'), 'utf8'));
   assert.ok(solved.score.cut <= 0.11 && solved.score.misscaled <= 0.03, JSON.stringify(solved.score));
@@ -519,6 +526,120 @@ gpuTest('another picture closes the box, and a lost card keeps the land', async 
   await until(() => !document.querySelector('#panel h2'));
 });
 
+const choose = async name => {
+  await run(name => {
+    const select = document.getElementById('projection');
+    select.value = name;
+    select.dispatchEvent(new Event('change'));
+  }, name);
+  await until(name => document.getElementById('map').dataset.projection === name, name);
+};
+
+gpuTest('each projection saves its picture, as the command line draws it', async t => {
+  await browser.page.viewport(1100, 750);
+  await viewer();
+  await picture('earth-blue-marble.jpg');
+  for (const name of ['equal-earth', 'lambert', 'lambert-polar', 'winkel-tripel', 'butterfly',
+    'dymaxion']) {
+    await choose(name);
+    await click('export');
+    await step('Save a picture');
+    await run(() => { document.getElementById('width').value = '2000';
+      document.getElementById('width').dispatchEvent(new Event('change')); });
+    const offered = await run(() => document.getElementById('width').selectedOptions[0].text);
+    await run(() => { window.saved = []; });
+    await click('save-png');
+    await until(() => window.saved.length > 0);
+    await lastSaved(`${name}.png`.replace(name, 'map'));
+    await copyFile(join(files, 'map.png'), join(files, `page-${name}.png`));
+    await writeFile(join(files, `${name}.json`),
+      JSON.stringify({ version: 1, projection: name, quaternion: [1, 0, 0, 0] }));
+    execFileSync(binary, ['render', join(files, 'earth-blue-marble.jpg'), '--orientation',
+      join(files, `${name}.json`), '--width', '2000', '-o', join(files, `cli-${name}.png`)],
+    { stdio: 'ignore' });
+    const against = await differ(`/scratch/page-${name}.png`, `/scratch/cli-${name}.png`);
+    t.diagnostic(`${offered}: mean ${against.mean?.toFixed(3)}, over 8 levels `
+      + `${(100 * against.over).toFixed(3)}%`);
+    assert.ok(against.mean < 0.6 && against.over < 0.01, `${name} ${JSON.stringify(against)}`);
+    await click('done');
+    assert.equal(await title(), null);
+  }
+});
+
+// The size of the last thing saved, a PNG.
+const sizeSaved = () => run(async () => {
+  const bitmap = await createImageBitmap(window.saved.at(-1).blob);
+  return [bitmap.width, bitmap.height];
+});
+
+gpuTest('another projection can be chosen at any step, and finding waits', async () => {
+  await browser.page.viewport(1100, 750);
+  await viewer();
+  await picture('earth-blue-marble.jpg');
+  const [tinted, plain] = ['mapped.png', 'bare.png'];
+  await click('find');
+  await step('Check the land');
+  await mend('invert');
+  const inverted = await share();
+
+  // While the land is shown: the box goes, and no tint is drawn over another.
+  await choose('winkel-tripel');
+  assert.equal(await title(), null);
+  assert.equal(await run(() => document.getElementById('find').disabled), true);
+  const drawn = await screenshot(tinted);
+  await viewer('', '#p=winkel-tripel&q=1,0,0,0');
+  await picture('earth-blue-marble.jpg');
+  const bare = await differ(drawn, await screenshot(plain));
+  assert.ok(bare.mean < 0.5, JSON.stringify(bare));
+
+  // What was mended is there on coming back.
+  await viewer();
+  await picture('earth-blue-marble.jpg');
+  await click('find');
+  await step('Check the land');
+  await mend('invert');
+  await choose('dymaxion');
+  await choose('tetra-rect');
+  assert.equal(await title(), null);
+  await click('find');
+  await step('Check the land');
+  assert.equal(await share(), inverted);
+  await mend('invert');
+
+  // While solving: the solve stops, and the other globe is not turned.
+  const before = await orientation();
+  await click('solve');
+  await step('Finding the best view');
+  await choose('butterfly');
+  await pause(4000);
+  assert.equal(await title(), null);
+  assert.equal(await orientation(), '#p=butterfly&q=1,0,0,0');
+  await choose('tetra-rect');
+  assert.equal(await orientation(), before);
+  await click('find');
+  await step('Check the land');
+
+  // While turning to the answer, and from the answer.
+  await click('solve');
+  await step('The best view');
+  await choose('equal-earth');
+  await pause(2000);
+  assert.equal(await orientation(), '#p=equal-earth&q=1,0,0,0');
+  await choose('tetra-rect');
+  await click('find');
+  await step('The best view');
+
+  // While saving: the box goes, and the picture is of what was asked for.
+  await click('save-picture');
+  await step('Save a picture');
+  await run(() => { window.saved = []; document.getElementById('save-png').click(); });
+  await choose('lambert');
+  await until(() => window.saved.length > 0);
+  await pause(500);
+  assert.equal(await title(), null);
+  assert.deepEqual(await sizeSaved(), [4000, 2309]);
+});
+
 gpuTest('the console is quiet', async () => {
   const errors = browser.page.log().filter(line => /^(error|warn)/.test(line));
   assert.deepEqual(errors, []);
@@ -539,4 +660,19 @@ gpuTest('without the wasm the viewer still works, and says what cannot be had', 
   await step('Save a picture');
   await click('save-png');
   await until(() => /Saved map.png/.test(document.getElementById('save-status').textContent));
+});
+
+gpuTest('without the other projections the viewer still works, and says what cannot be had', async () => {
+  await browser.page.viewport(900, 600);
+  await viewer('/broken/1');
+  await run(() => {
+    const select = document.getElementById('projection');
+    select.value = 'lambert';
+    select.dispatchEvent(new Event('change'));
+  });
+  await until(() => /could not be loaded/.test(document.getElementById('message').textContent));
+  const before = await orientation();
+  await run(() => document.getElementById('map').dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'ArrowRight' })));
+  assert.notEqual(await orientation(), before);
 });

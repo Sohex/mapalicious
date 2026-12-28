@@ -1,8 +1,8 @@
 // Rotations, the view of the plane and the drag, as plain functions.
 //
 // Quaternions are [w, x, y, z] and act actively. Plane coordinates have y up and
-// the map is the rectangle 0..WIDTH by 0..1; the plane beyond it repeats. Screen
-// coordinates have y down.
+// screen coordinates y down. A map's box is [left, bottom, width, height]; TETRA's
+// plane repeats beyond it.
 
 import { WIDTH } from './generated.js';
 
@@ -55,44 +55,51 @@ export function drag(q, grabbed, rest) {
   return compose(q, between(rotate(q, rest), grabbed));
 }
 
+export const TETRA = [0, 0, WIDTH, 1];
+
 // A view is { zoom, x, y }: the plane point at the middle of the canvas, and the
 // magnification over the zoom at which the whole map just fits.
-export const HOME = { zoom: 1, x: WIDTH / 2, y: 0.5 };
+export const home = ([x0, y0, w, h]) => ({ zoom: 1, x: x0 + w / 2, y: y0 + h / 2 });
+
+export const HOME = home(TETRA);
 
 // Pixels to a plane unit.
-export const scale = (view, width, height) => view.zoom * Math.min(width / WIDTH, height);
+export const scale = (view, width, height, box = TETRA) =>
+  view.zoom * Math.min(width / box[2], height / box[3]);
 
-export function toPlane(view, width, height, px, py) {
-  const s = scale(view, width, height);
+export function toPlane(view, width, height, px, py, box) {
+  const s = scale(view, width, height, box);
   return [view.x + (px - width / 2) / s, view.y - (py - height / 2) / s];
 }
 
 // Keeps the view on the map: it may show beyond an edge only where the map is
 // narrower than the canvas, and then it is centred.
-export function clampView({ zoom, x, y }, width, height) {
+export function clampView({ zoom, x, y }, width, height, box = TETRA) {
   zoom = Math.min(Math.max(zoom, 1), MAX_ZOOM);
-  const s = scale({ zoom }, width, height);
-  const within = (centre, size, extent) => {
+  const s = scale({ zoom }, width, height, box);
+  const within = (centre, size, low, extent) => {
     const half = size / s / 2;
-    return 2 * half >= extent ? extent / 2 : Math.min(Math.max(centre, half), extent - half);
+    return low + (2 * half >= extent
+      ? extent / 2 : Math.min(Math.max(centre - low, half), extent - half));
   };
-  return { zoom, x: within(x, width, WIDTH), y: within(y, height, 1) };
+  return { zoom, x: within(x, width, box[0], box[2]), y: within(y, height, box[1], box[3]) };
 }
 
 // Zooms by `factor` keeping what is under pixel (px, py) there, as far as the
 // limits and the edges of the map allow.
-export function zoomAt(view, width, height, px, py, factor) {
-  const [x, y] = toPlane(view, width, height, px, py);
+export function zoomAt(view, width, height, px, py, factor, box) {
+  const [x, y] = toPlane(view, width, height, px, py, box);
   const zoom = Math.min(Math.max(view.zoom * factor, 1), MAX_ZOOM);
-  const s = scale({ zoom }, width, height);
+  const s = scale({ zoom }, width, height, box);
   return clampView(
-    { zoom, x: x - (px - width / 2) / s, y: y + (py - height / 2) / s }, width, height);
+    { zoom, x: x - (px - width / 2) / s, y: y + (py - height / 2) / s }, width, height, box);
 }
 
 // Moves the map with the pointer by (dx, dy) pixels.
-export function pan(view, width, height, dx, dy) {
-  const s = scale(view, width, height);
-  return clampView({ zoom: view.zoom, x: view.x - dx / s, y: view.y + dy / s }, width, height);
+export function pan(view, width, height, dx, dy, box) {
+  const s = scale(view, width, height, box);
+  return clampView(
+    { zoom: view.zoom, x: view.x - dx / s, y: view.y + dy / s }, width, height, box);
 }
 
 // The rest vectors at the nodes of a grid over one period of the plane, which is
@@ -137,4 +144,20 @@ export function lookup(vectors, x, y, { columns, rows, width, height } = GRID) {
 export function matrix(q) {
   const columns = [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map(axis => rotate(q, axis));
   return [0, 1, 2].map(row => columns.map(column => column[row]));
+}
+
+// From a quaternion of any length, or null from zeros.
+export function rotationOf(numbers) {
+  const largest = Math.max(...numbers.map(Math.abs));
+  if (largest === 0) return null;
+  // Dividing first keeps the squares from overflowing.
+  return normalise(numbers.map(c => c / largest));
+}
+
+export const formatHash = q => `#q=${q.map(c => +c.toFixed(6)).join(',')}`;
+
+// The rotation in an address's hash, or null if it has none.
+export function parseHash(hash) {
+  const parts = /^#q=([^,]+),([^,]+),([^,]+),([^,]+)$/.exec(hash)?.slice(1).map(Number);
+  return parts?.every(Number.isFinite) ? rotationOf(parts) : null;
 }

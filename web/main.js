@@ -2,7 +2,6 @@
 
 import { createRenderer } from './renderer.js';
 import { readPicture, sampleWorld } from './picture.js';
-import { parseOrientation, formatOrientation, parseHash, formatHash } from './orientation.js';
 import * as g from './geometry.js';
 
 // How far the repeats beyond the map's edges fade into the background.
@@ -11,8 +10,17 @@ const DIM = 0.6;
 const $ = id => document.getElementById(id);
 const canvas = $('map');
 
+// As projections/start.js makes the others.
+const TETRA = {
+  name: 'tetra-rect',
+  box: g.TETRA,
+  rest: (x, y) => vectors && g.lookup(vectors, x, y),
+  hash: g.formatHash,
+};
+
 const state = {
-  q: parseHash(location.hash) ?? g.IDENTITY,
+  q: g.parseHash(location.hash) ?? g.IDENTITY,
+  net: null, // the Dymaxion's
   score: null, // of the orientation, if it came from a file and has not moved
   view: g.HOME,
   graticule: true,
@@ -21,6 +29,7 @@ const state = {
 // What is loaded on demand sets these: see Loaded on demand, below.
 const hooks = {};
 let renderer = null, context = null, vectors = null, pending = false;
+let map = TETRA;
 
 const say = message => { $('message').textContent = message; };
 
@@ -31,11 +40,12 @@ function redraw() {
     pending = false;
     if (!renderer) return;
     const { width, height } = canvas;
-    const step = 1 / g.scale(state.view, width, height);
+    const step = 1 / g.scale(state.view, width, height, map.box);
     const target = context.getCurrentTexture().createView();
     renderer.draw(target, {
       rotation: g.matrix(state.q),
-      origin: g.toPlane(state.view, width, height, 0, 0),
+      kind: map.kind,
+      origin: g.toPlane(state.view, width, height, 0, 0, map.box),
       step: [step, -step],
       dpr: devicePixelRatio,
       graticule: state.graticule,
@@ -63,8 +73,18 @@ let settling = 0;
 // The address follows the orientation once it has stopped moving.
 function settle() {
   clearTimeout(settling);
-  settling = setTimeout(() => history.replaceState(null, '', formatHash(state.q)), 300);
+  settling = setTimeout(() => history.replaceState(null, '', map.hash(state.q)), 300);
 }
+
+// --- Projections -----------------------------------------------------------
+
+let more = null;
+const projections = () => more ??= import('./projections/start.js')
+  .then(m => m.start(app))
+  .catch(e => { more = null; throw e; });
+
+const unloaded = e => say(`That needs files that could not be loaded: ${e.message}`);
+const withProjections = act => projections().then(act).catch(unloaded);
 
 // --- Pointer ---------------------------------------------------------------
 
@@ -79,16 +99,18 @@ function place(event) {
   ];
 }
 
-const restAt = ([px, py]) =>
-  g.lookup(vectors, ...g.toPlane(state.view, canvas.width, canvas.height, px, py));
+const planeAt = ([px, py]) =>
+  g.toPlane(state.view, canvas.width, canvas.height, px, py, map.box);
+// Null off the map.
+const restAt = at => map.rest(...planeAt(at));
 
 const pointers = new Map(); // id to place
 let grabbed = null; // the point of the globe under the one pointer
 let pressed = null; // where a press that may be only a tap started
 
 function grab() {
-  grabbed = vectors && pointers.size === 1
-    ? g.rotate(state.q, restAt(pointers.values().next().value)) : null;
+  const at = pointers.size === 1 && restAt(pointers.values().next().value);
+  grabbed = at ? g.rotate(state.q, at) : null;
 }
 
 const pinch = () => {
@@ -111,6 +133,7 @@ canvas.addEventListener('pointerdown', event => {
 canvas.addEventListener('pointermove', event => {
   if (!pointers.has(event.pointerId)) return;
   const before = pointers.size === 2 ? pinch() : null;
+  const was = pointers.get(event.pointerId);
   pointers.set(event.pointerId, place(event));
   // A shaking finger or hand still taps.
   if (pressed && Math.hypot(...place(event).map((v, i) => v - pressed[i])) > 6 * devicePixelRatio) {
@@ -120,20 +143,27 @@ canvas.addEventListener('pointermove', event => {
     const after = pinch();
     const { width, height } = canvas;
     let view = g.pan(state.view, width, height,
-      after.middle[0] - before.middle[0], after.middle[1] - before.middle[1]);
+      after.middle[0] - before.middle[0], after.middle[1] - before.middle[1], map.box);
     if (before.span > 0) {
-      view = g.zoomAt(view, width, height, ...after.middle, after.span / before.span);
+      view = g.zoomAt(view, width, height, ...after.middle, after.span / before.span, map.box);
     }
     look(view);
-  } else if (grabbed) {
-    turn(g.drag(state.q, grabbed, restAt(pointers.get(event.pointerId))));
+  } else if (pointers.size === 1) {
+    const now = pointers.get(event.pointerId);
+    const at = restAt(now);
+    // Off the map or across a cut, take hold afresh.
+    if (grabbed && at && (map.joined?.(planeAt(was), planeAt(now)) ?? true)) {
+      turn(g.drag(state.q, grabbed, at));
+    } else {
+      grab();
+    }
   }
 });
 
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
   canvas.addEventListener(type, event => {
     if (!pointers.delete(event.pointerId)) return;
-    if (type === 'pointerup' && pressed && vectors) tap(pressed);
+    if (type === 'pointerup' && pressed) tap(pressed);
     pressed = null;
     grab();
     settle();
@@ -146,33 +176,43 @@ canvas.addEventListener('wheel', event => {
   // small steps.
   const unit = [1, 40, 800][event.deltaMode];
   const factor = Math.exp(-event.deltaY * unit * (event.ctrlKey ? 0.01 : 0.002));
-  look(g.zoomAt(state.view, canvas.width, canvas.height, ...place(event), factor));
+  look(g.zoomAt(state.view, canvas.width, canvas.height, ...place(event), factor, map.box));
   grab();
 }, { passive: false });
 
-const tap = at => hooks.tapped?.(g.rotate(state.q, restAt(at)));
+function tap(place) {
+  const at = restAt(place);
+  if (at) hooks.tapped?.(g.rotate(state.q, at));
+}
 
 // --- Keys ------------------------------------------------------------------
 
 const middle = () => [canvas.width / 2, canvas.height / 2];
 
-// Drags the middle of the view by this many CSS pixels.
+// The rest vectors to drag between, for (dx, dy) CSS pixels at the middle.
+function stroke(dx, dy) {
+  const [x, y] = planeAt(middle());
+  const s = g.scale(state.view, canvas.width, canvas.height, map.box) / devicePixelRatio;
+  const to = [x + dx / s, y - dy / s];
+  return map.stroke?.([x, y], to, 40 / s) ?? [map.rest(x, y), map.rest(...to)];
+}
+
 function nudge(dx, dy) {
-  if (!vectors) return;
-  const [x, y] = middle();
-  const to = [x + dx * devicePixelRatio, y + dy * devicePixelRatio];
-  turn(g.drag(state.q, g.rotate(state.q, restAt(middle())), restAt(to)));
+  const [from, to] = stroke(dx, dy);
+  if (!from || !to) return;
+  turn(g.drag(state.q, g.rotate(state.q, from), to));
   settle();
 }
 
 function spin(radians) {
-  if (!vectors) return;
-  turn(g.compose(state.q, g.axisAngle(g.rotate(state.q, restAt(middle())), radians)));
+  const [at] = stroke(0, 0);
+  if (!at) return;
+  turn(g.compose(state.q, g.axisAngle(g.rotate(state.q, at), radians)));
   settle();
 }
 
 const zoomMiddle = factor =>
-  look(g.zoomAt(state.view, canvas.width, canvas.height, ...middle(), factor));
+  look(g.zoomAt(state.view, canvas.width, canvas.height, ...middle(), factor, map.box));
 
 function toggle(on = !state.graticule) {
   state.graticule = $('graticule').checked = on;
@@ -192,9 +232,9 @@ canvas.addEventListener('keydown', event => {
     '+': () => zoomMiddle(1.25),
     '=': () => zoomMiddle(1.25),
     '-': () => zoomMiddle(0.8),
-    0: () => look(g.HOME),
+    0: () => look(g.home(map.box)),
     g: () => toggle(),
-    Enter: () => { if (vectors) tap(middle()); },
+    Enter: () => tap(middle()),
   }[event.key];
   if (act) {
     event.preventDefault();
@@ -221,12 +261,8 @@ async function openPicture(file) {
 
 async function openOrientation(file) {
   try {
-    if (file.size > 1 << 20) throw new Error('too big to be an orientation file');
-    const { quaternion, score } = parseOrientation(await file.text());
-    turn(quaternion);
-    state.score = score;
+    await (await projections()).open(file);
     say('');
-    settle();
   } catch (e) {
     say(`Cannot open ${file.name}: ${e.message}`);
   }
@@ -258,21 +294,23 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
-$('save').addEventListener('click', () => download(
-  new Blob([formatOrientation(state.q, state.score)], { type: 'application/json' }),
-  'orientation.json'));
+$('save').addEventListener('click', () => withProjections(p => p.save()));
 
 $('graticule').addEventListener('change', event => toggle(event.target.checked));
 
+$('projection').addEventListener('change', event =>
+  withProjections(p => p.show(event.target.value)));
+
 $('reset').addEventListener('click', () => {
   turn(g.IDENTITY);
-  look(g.HOME);
+  look(g.home(map.box));
   settle();
 });
 
 addEventListener('hashchange', () => {
-  const q = parseHash(location.hash);
-  if (q) turn(q);
+  const q = g.parseHash(location.hash);
+  if (q && map === TETRA) turn(q);
+  else if (q || location.hash.startsWith('#p=')) withProjections(p => p.follow());
 });
 
 // --- Loaded on demand ------------------------------------------------------
@@ -282,7 +320,14 @@ addEventListener('hashchange', () => {
 // handed to them here.
 const app = {
   canvas, state, hooks, say, redraw, turn, settle, download, readPicture, sampleWorld,
-  geometry: g, dim: DIM, renderer: () => renderer,
+  geometry: g, dim: DIM, renderer: () => renderer, map: () => map, tetra: TETRA,
+  put(next) {
+    map = next;
+    state.view = g.clampView(state.view, canvas.width, canvas.height, map.box);
+    grab();
+    redraw();
+    settle();
+  },
 };
 
 let later = null;
@@ -294,7 +339,7 @@ for (const id of ['find', 'export']) {
         .catch(e => { later = null; throw e; });
       await (await later)[id]();
     } catch (e) {
-      say(`That needs files that could not be loaded: ${e.message}`);
+      unloaded(e);
     }
   });
 }
@@ -307,7 +352,7 @@ const resized = new ResizeObserver(([entry]) => {
   const pixels = box ? [box.inlineSize, box.blockSize]
     : [entry.contentRect.width, entry.contentRect.height].map(v => v * devicePixelRatio);
   [canvas.width, canvas.height] = pixels.map(v => Math.min(Math.max(1, Math.round(v)), largest));
-  state.view = g.clampView(state.view, canvas.width, canvas.height);
+  state.view = g.clampView(state.view, canvas.width, canvas.height, map.box);
   redraw();
 });
 // Watching device pixels also tells of a move to a screen of another density.
@@ -339,12 +384,15 @@ async function start() {
     const source = state.picture
       ? (await readPicture(state.picture, made.maxSide)).canvas : sampleWorld();
     await made.setPicture(source);
+    if (map !== TETRA) await (await projections()).show(map.name, {}, made);
     renderer = made;
     redraw();
     // Dragging starts to work when this arrives.
     vectors ??= await made.inverse(g.gridPoints(), g.matrix(g.IDENTITY));
+    if (map === TETRA && location.hash.startsWith('#p=')) await withProjections(p => p.follow());
     canvas.dataset.ready = '';
-    $('find').disabled = $('export').disabled = false;
+    $('find').disabled = map !== TETRA;
+    $('export').disabled = false;
     hooks.replaced?.();
     // For the tests, to take the device away.
     canvas.loseDevice = () => made.device.destroy();

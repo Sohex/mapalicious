@@ -13,6 +13,12 @@ const one = (file, name, from, to) => ({ file, name, from, to });
 const score = (name, from, to) => one('ondemand/score.wgsl', name, from, to);
 const map = (name, from, to) => one('map.wgsl', name, from, to);
 const picture = (name, from, to) => one('picture.wgsl', name, from, to);
+const projected = file => (name, from, to) => one(`projections/${file}`, name, from, to);
+const bounded = projected('bounded.wgsl');
+const equalEarth = projected('equal-earth.wgsl');
+const lambert = projected('lambert.wgsl');
+const winkel = projected('winkel.wgsl');
+const net = projected('net.wgsl');
 
 const BREAKAGES = [
   // The inverse.
@@ -34,11 +40,11 @@ const BREAKAGES = [
   map('cone not drawn in to the vertex', 'tip + out * (', 'tip + ('),
   map('vertex table point', 'vec2i(vertex) * TABLE_N', 'vec2i(vertex)'),
   map('not normalised', 'return normalize(smoothed);', 'return smoothed;'),
-  map('rotation transposed, computing', 'view.rotation * inverse(points[i])',
-    'inverse(points[i]) * view.rotation'),
+  map('rotation transposed, computing', 'view.rotation * at.xyz, at.w',
+    'at.xyz * view.rotation, at.w'),
   // The picture.
-  map('rotation transposed, drawing', 'view.rotation * inverse(point);',
-    'inverse(point) * view.rotation;'),
+  map('rotation transposed, drawing', 'let v = view.rotation * at.xyz;',
+    'let v = at.xyz * view.rotation;'),
   map('atan2 arguments swapped', 'atan2(east, v.z)', 'atan2(v.z, east)'),
   map('picture upside down', '0.5 - sample.y / 180.0', '0.5 + sample.y / 180.0'),
   map('one sample a pixel', '- 0.5) / SUPERSAMPLE;', '- 0.5) * 0.0;'),
@@ -66,6 +72,38 @@ const BREAKAGES = [
   // Beyond the edges.
   map('repeats not faded', 'mix(colour, BACKGROUND, view.dim)', 'colour'),
   map('edge in the wrong place', 'SQRT_3 - point.x', '1.0 - point.x'),
+  // A map with a border.
+  bounded('drawn beyond the border', 'edge < 0.0', 'edge < -1e9'),
+  bounded('no outline', 'edge < a_step(rise)', 'false'),
+  bounded('outline too wide', 'return 0.5 * view.dpr', 'return view.dpr'),
+  bounded('grid lines run into the border', '2.0 * CLEARANCE * a_step(rise)', '0.0'),
+  // The other inverses.
+  equalEarth('one step of Newton', 'i < EE_STEPS', 'i < 1u'),
+  equalEarth('wrong derivative', '7.0 * EE_A.z', '5.0 * EE_A.z'),
+  equalEarth('no pole lines', 'min(EE_TOP - abs(point.y),', 'min(1e3,'),
+  lambert('discs swapped', 'frames[u32(right)]', 'frames[1u - u32(right)]'),
+  lambert('height on the disc', '1.0 - r2 / 2.0', '1.0 - r2 / 4.0'),
+  lambert('discs too large', 'LAMBERT_RADIUS - sqrt(r2)', 'LAMBERT_RADIUS + 0.1 - sqrt(r2)'),
+  one('projections/start.js', 'polar plate in the other\'s frames',
+    'FRAMES = LAMBERT_POLAR', 'FRAMES = LAMBERT'),
+  winkel('one step of Newton, Winkel', 'i < WINKEL_STEPS', 'i < 1u'),
+  winkel('derivative by longitude halved', 'cos_lat * sin_half / 2.0;', 'cos_lat * sin_half / 4.0;'),
+  winkel('no arc over its sine', 'ratio = a / sin_a;', 'ratio = 1.0;'),
+  winkel('no end at the antimeridian', 'PI - abs(lon)', '4.0 - abs(lon)'),
+  net('first face only', 'low > most', 'i == 0u'),
+  net('third weight', '1.0 - w.x - w.y', 'w.x - w.y'),
+  net('rows of the face swapped', 'dot(net.faces[i].row0, p), dot(net.faces[i].row1, p)',
+    'dot(net.faces[i].row1, p), dot(net.faces[i].row0, p)'),
+  net('cracks along folds', 'most >= -NET_EDGE', 'most >= 1e-7'),
+  net('overrun at cuts', 'most >= -NET_EDGE', 'most >= -0.01'),
+  net('no distance to the cuts', 'min(far, length(past - h * along))', 'min(far, 1.0)'),
+  net('cuts taken as whole lines', 'clamp(dot(past, along) / dot(along, along), 0.0, 1.0)',
+    'dot(past, along) / dot(along, along)'),
+  net('on the sphere without normalising', 'let v = normalize(', 'let v = 1.001 * ('),
+  one('projections/net.js', 'net turned the wrong way', 'sin * x + cos * y', 'cos * y - sin * x'),
+  one('projections/net.js', 'cuts packed short', 'cutsAt + 4 * i', 'cutsAt + 2 * i'),
+  one('projections/lookup.js', 'looked up without slopes',
+    'c + across[k] * (u - ci) + along[k] * (v - cj)', 'c'),
   // The levels of detail.
   picture('halving off by half a texel', 'pixel.xy / size, 0.0', '(pixel.xy + 0.5) / size, 0.0'),
   picture('rows not averaged', 'clamp(size.x / (2.0 * size.y * cos(latitude)), 1.0, size.x)', '1.0'),
@@ -93,7 +131,7 @@ const BREAKAGES = [
     'Math.ceil(length / 64)', 'Math.floor(length / 64)'),
   // Saving a picture.
   one('ondemand/export.js', 'every tile drawn as the first row',
-    '1 - tile.y / height', '1'),
+    'up - tile.y / height * up', 'up'),
   one('ondemand/export.js', 'every tile drawn as the first column',
     'tile.x * across / width', '0'),
   one('ondemand/export.js', 'part tiles left out', 'x < width; x += side', 'x + side < width; x += side'),
@@ -119,7 +157,8 @@ try {
   const firstFailure = async (prefix, file = '') => {
     await browser.page.goto('/web/tests/blank.html');
     const call = caller(browser.page, prefix);
-    const own = file.includes('export') ? 'saved' : file.includes('scor') ? 'scores' : 'vectors';
+    const own = file.includes('export') ? 'saved' : file.includes('scor') ? 'scores'
+      : file.includes('lookup') ? 'looking' : file.includes('bounded') ? 'picture: ' : 'vectors';
     const ordered = [...list].sort((a, b) => b[0].startsWith(own) - a[0].startsWith(own));
     for (const [name, check] of ordered) {
       try {

@@ -19,6 +19,9 @@ pub const MOST_FACES: usize = 20;
 /// triangle, so that no point of a shared side falls between its two faces.
 const EDGE: f64 = 1e-9;
 
+/// The spare left round a net, as a share of its width.
+pub(crate) const PAD: f64 = 0.02;
+
 /// One triangle of a net: all that inverting it takes.
 ///
 /// A plane point `p` has the weights `w0 = rows[0] . (p - origin)`,
@@ -183,7 +186,7 @@ fn seam(line: [[f64; 2]; 2], folded: bool) -> Seam {
     }
 }
 
-/// The box round a net, with a fiftieth of its width to spare on every side.
+/// The box round a net, with [`PAD`] of its width to spare on every side.
 fn padded(plane: &[[[f64; 2]; 3]]) -> Extent {
     let (mut low, mut high) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
     for corner in plane.iter().flatten() {
@@ -192,7 +195,7 @@ fn padded(plane: &[[[f64; 2]; 3]]) -> Extent {
             high[i] = high[i].max(corner[i]);
         }
     }
-    let pad = 0.02 * (high[0] - low[0]);
+    let pad = PAD * (high[0] - low[0]);
     Extent {
         x_min: low[0] - pad,
         x_max: high[0] + pad,

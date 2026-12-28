@@ -7,10 +7,10 @@
 //! and no parameter of the projection.
 
 pub(crate) mod dymaxion;
-mod equal_earth;
-mod lambert;
-mod net;
-mod winkel;
+pub(crate) mod equal_earth;
+pub(crate) mod lambert;
+pub(crate) mod net;
+pub(crate) mod winkel;
 
 pub use dymaxion::{DymaxionNet, NetError};
 pub use equal_earth::EqualEarth;

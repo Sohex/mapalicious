@@ -1,7 +1,7 @@
 // What the page downloads, each file compressed with brotli on its own as a
 // server would. Two limits, from the plan: the viewer's first download, every
 // file in web/ but those below, and the wasm that finding the land and solving
-// load. ondemand/ is only reported. Run it with node, after
+// load. ondemand/ and projections/ are only reported. Run it with node, after
 // scripts/build-web.sh; it fails over either limit.
 //
 //   node web/tests/size.mjs          both
@@ -50,11 +50,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (only !== 'wasm') {
     // package.json only tells node what the .js files are.
     const first = report('the first download',
-      measure(web, ['tests', 'package.json', 'ondemand', 'pkg']));
+      measure(web, ['tests', 'package.json', 'ondemand', 'projections', 'pkg']));
     over('the first download', first, LIMIT);
   }
   if (only !== 'first') {
     report('on demand, without the wasm', measure(`${web}/ondemand`));
+    report('on demand, for the other projections', measure(`${web}/projections`));
     if (!existsSync(`${web}/pkg`)) {
       console.error('web/pkg/ is not built: run scripts/build-web.sh');
       process.exitCode = 1;

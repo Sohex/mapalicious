@@ -371,7 +371,7 @@ impl Scene<'_> {
     /// How far from the edge of the map the graticule stops, in samples. This
     /// is also the furthest a sample looks, so tiles overlap by as much.
     fn margin(&self) -> usize {
-        2 * self.supersample
+        lines::CLEARANCE * self.supersample
     }
 
     /// `range` of the `count` sample rows or columns, and the margin about it.

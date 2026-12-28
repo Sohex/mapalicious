@@ -81,6 +81,21 @@ async function pictures(files) {
   }
 }
 
+// The other projections, each drawn turned: coastlines and grid lines, and flat
+// colours, where an edge or an outline a pixel out shows. They are wide enough for
+// the command line to take 2 x 2 samples to a pixel, as the page does.
+const OTHERS = ['equal-earth', 'lambert', 'lambert-polar', 'winkel-tripel', 'butterfly',
+  'dymaxion'];
+const DRAWN = [
+  { name: 'graticule', source: 'waves', width: 1400, graticule: true,
+    mean: 0.18, flat: 4, max: 140, over: 1.2e-3 },
+  { name: 'flat colours', source: 'political', width: 1400, graticule: false,
+    mean: 0.05, flat: 2, max: 140, over: 1.2e-3 },
+];
+
+const projected = (projection, quaternion, net) => JSON.stringify(
+  { version: 1, projection, quaternion, net });
+
 // Writes the test pictures into `files` and has the command line draw its maps
 // of them there. Returns the cases.
 export async function prepare(files) {
@@ -114,7 +129,46 @@ export async function prepare(files) {
       });
     }
   }
+  const nets = JSON.parse(await readFile(join(root, 'web/tests/nets.json'), 'utf8'));
+  // A haphazard net, so that not only the standard one is drawn.
+  const { tree_parent, angle } = nets[2];
+  const others = [
+    ...OTHERS.map(name => [name, name]), ['dymaxion, its own net', 'dymaxion', { tree_parent, angle }],
+  ];
+  for (const [label, projection, net] of others) {
+    for (const picture of DRAWN) {
+      const file = `${cases.length}`;
+      const orientation = projected(projection, [0.7933533, 0.2126311, 0.5533, -0.1394], net);
+      await writeFile(join(files, `${file}.json`), orientation);
+      execFileSync(binary, ['render', join(files, `${picture.source}.png`),
+        '--orientation', join(files, `${file}.json`), '--width', `${picture.width}`,
+        ...picture.graticule ? [] : ['--no-graticule'], '-o', join(files, `cli-${file}.png`)],
+      { stdio: ['ignore', 'ignore', 'pipe'] });
+      cases.push({
+        ...picture,
+        name: `${label}, ${picture.name}`,
+        args: {
+          picture: `/scratch/${picture.source}.png`, cli: `/scratch/cli-${file}.png`,
+          orientation, graticule: picture.graticule,
+        },
+      });
+    }
+  }
   return { cases, binary };
+}
+
+// How near the border, in plane units, the shaders may differ from the Python
+// about what is on a map.
+const BORDER = 2e-6;
+// Where 32 bits cannot be as near as elsewhere: at Equal Earth's pole lines the
+// latitude changes without limit with the height.
+const LOOSER = { 'equal-earth': { near_pole: 3e-4, just_inside: 6e-5 } };
+
+// The net the Python's Dymaxion fixtures were made with.
+async function dymaxionNet() {
+  const manifest = JSON.parse(await readFile(join(root, 'fixtures/points/manifest.json'), 'utf8'));
+  const { tree_parent, angle } = manifest.dymaxion.configurations.rest;
+  return { tree_parent, angle };
 }
 
 // Each check measures in the page and then asserts. `call` runs a function of
@@ -135,14 +189,19 @@ export function checks({ cases }) {
       assert.equal(got.none, 0);
     }],
     // Small tiles, so that there are many of them and many edges.
-    ...cases.filter(c => c.name === 'graticule, turned' || c.name === 'smooth, turned')
+    ...cases.filter(c => c.name === 'graticule, turned' || c.name === 'smooth, turned'
+      || c.name === 'lambert, graticule' || c.name === 'dymaxion, its own net, graticule')
       .map(c => [`saved in tiles: ${c.name}`, async (call, report) => {
         const got = await call('exported', { ...c.args, side: 130 });
         report(`against the command line: mean ${got.against.mean.toFixed(3)}, worst `
           + `${got.against.max}; against one drawing: worst ${got.seams.max}`);
         assert.ok(got.against.mean <= c.mean && got.against.flatMax <= c.flat
           && got.against.max <= c.max && got.against.over <= c.over, JSON.stringify(got));
-        assert.ok(got.seams.max <= 1 && got.seams.mean < 0.01, JSON.stringify(got));
+        // At a map's edge a sample all but on it may fall either side, by the
+        // rounding of its place in another tile.
+        const stray = c.name.includes('lambert') || c.name.includes('dymaxion') ? 4e-6 : 0;
+        assert.ok(got.seams.over <= stray && (stray || got.seams.max <= 1)
+          && got.seams.mean < 0.01, JSON.stringify(got));
       }]),
     ['vectors', async (call, report) => {
       const got = await call('vectors');
@@ -166,6 +225,40 @@ export function checks({ cases }) {
         + `${(100 * got.over).toFixed(3)}%`);
       assert.ok(got.mean <= c.mean && got.flatMax <= c.flat && got.max <= c.max && got.over <= c.over,
         `${c.name}: ${JSON.stringify(got)}`);
+    }]),
+    ...OTHERS.map(name => [`vectors: ${name}`, async (call, report) => {
+      const net = name === 'dymaxion' ? await dymaxionNet() : null;
+      const [loose, near] = [6e-6, BORDER];
+      for (const quaternion of [[1, 0, 0, 0], [0.5, -0.5, 0.5, 0.5]]) {
+        const got = await call('projected', { name, net, quaternion });
+        report(`${got.on} of ${got.count} points on the map, worst ${Object.entries(got.worst)
+          .map(([kind, off]) => `${kind} ${off.toExponential(1)}`).join(', ')}; `
+          + `${JSON.stringify(got.differ)} on the other side of the border, by up to `
+          + `${got.edge.toExponential(1)}`);
+        assert.ok(got.on > 5000, JSON.stringify(got));
+        for (const [kind, off] of Object.entries(got.worst)) {
+          assert.ok(off < (LOOSER[name]?.[kind] ?? loose), `${name} ${kind}: ${off}`);
+        }
+        // Inside and outside agree, but for points all but on the border.
+        assert.ok(got.edge <= near, JSON.stringify(got));
+        for (const kind of ['uniform', 'special']) assert.ok(!got.differ[kind], JSON.stringify(got));
+      }
+    }]),
+    ['nets: sides and folds', async (call, report) => {
+      for (const got of await call('sides')) {
+        report(`${got.name}: ${got.points} points at the sides, worst ${got.worst.toExponential(1)}, `
+          + `${got.wrong} wrong; ${got.cracks} cracks in ${got.folds} points along folds`);
+        assert.ok(got.worst < 2e-6 && got.wrong === 0 && got.cracks === 0 && got.folds > 40_000,
+          JSON.stringify(got));
+      }
+    }],
+    ...OTHERS.map(name => [`looking up for dragging: ${name}`, async (call, report) => {
+      const got = await call('lookups', { name });
+      report(`${got.on} points: median ${got.median.toExponential(1)}, 999 in 1000 within `
+        + `${got.most.toExponential(1)}, worst ${got.max.toExponential(1)} radians; `
+        + `${(100 * got.differ).toFixed(3)}% on the other side of the border`);
+      assert.ok(got.on > 8000 && got.median < 2e-5 && got.most < 1e-3 && got.max < 3e-3
+        && got.differ < 1e-3, JSON.stringify(got));
     }]),
     ['no aliasing when shrunk', async (call, report) => {
       // A one texel chequer drawn small is an even grey.

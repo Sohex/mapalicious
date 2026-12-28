@@ -27,11 +27,12 @@
     margin: 0; background: var(--panel); border: 1px solid var(--rule); border-radius: 10px;
   }
   nav { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; padding: 6px; }
-  button, label {
+  button, label, select {
     font: inherit; color: inherit; background: transparent; border: 1px solid var(--rule);
     border-radius: 6px; padding: 5px 10px; min-height: 32px; box-sizing: border-box;
     cursor: pointer;
   }
+  select { background: Canvas; }
   label { display: flex; align-items: center; gap: 6px; }
   p { padding: 4px 10px; }
   p:empty { display: none; }
@@ -48,6 +49,15 @@
 <footer>
   <p id="message" role="status"></p>
   <nav aria-label="Map controls">
+    <select id="projection" aria-label="Projection">
+      <option value=tetra-rect>Tetrahedral rectangle
+      <option value=equal-earth>Equal Earth
+      <option value=lambert>Lambert equal-area hemispheres
+      <option value=lambert-polar>Lambert equal-area hemispheres, polar
+      <option value=winkel-tripel>Winkel tripel
+      <option value=butterfly>Cahill butterfly
+      <option value=dymaxion>Dymaxion
+    </select>
     <button id="open-picture">Open picture</button>
     <button id="open-orientation">Open orientation</button>
     <button id="find" disabled>Find the best view</button>
@@ -56,7 +66,7 @@
     <label><input type="checkbox" id="graticule" checked> Grid lines</label>
     <button id="reset">Reset</button>
   </nav>
-  <p><small>Tetrahedral rectangle, inspired by the AuthaGraph map.</small></p>
+  <p><small id="about">Tetrahedral rectangle, inspired by the AuthaGraph map.</small></p>
   <input type="file" id="picture-file" accept="image/png,image/jpeg" hidden>
   <input type="file" id="orientation-file" accept=".json,application/json" hidden>
 </footer>

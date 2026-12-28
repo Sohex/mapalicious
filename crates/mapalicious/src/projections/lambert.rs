@@ -12,11 +12,11 @@ use super::{CORNERS, SLACK};
 use crate::{Cuts, Extent, Projection};
 
 /// The discs' radius.
-const RADIUS: f64 = SQRT_2;
+pub(crate) const RADIUS: f64 = SQRT_2;
 /// Between the discs.
 const GAP: f64 = 0.12 * RADIUS;
 /// The middle of the right-hand disc; the left-hand one is as far the other way.
-const MIDDLE: f64 = RADIUS + GAP / 2.0;
+pub(crate) const MIDDLE: f64 = RADIUS + GAP / 2.0;
 
 /// Where a disc's right, up and middle point on the globe.
 type Frame = [[f64; 3]; 3];
@@ -25,7 +25,7 @@ type Frame = [[f64; 3]; 3];
 #[derive(Clone, Copy, Debug)]
 pub struct Lambert {
     /// The left disc's and the right's.
-    frames: [Frame; 2],
+    pub(crate) frames: [Frame; 2],
 }
 
 impl Lambert {

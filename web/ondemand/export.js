@@ -20,18 +20,18 @@ export function tiles(width, height, side = TILE) {
   return made;
 }
 
-// The view that draws `tile` of a map `width` by `height` pixels of the
-// rectangle `across` wide and 1 high, and nothing else.
-export function tileView(tile, width, height, across) {
+// The view that draws `tile` of a map `width` by `height` pixels of the box
+// [left, bottom, width, height], and nothing else.
+export function tileView(tile, width, height, [x0, y0, across, up]) {
   return {
-    origin: [tile.x * across / width, 1 - tile.y / height],
-    step: [across / width, -1 / height],
+    origin: [x0 + tile.x * across / width, y0 + up - tile.y / height * up],
+    step: [across / width, -up / height],
   };
 }
 
 // The map's pixels, red, green, blue and alpha, handed a tile at a time to
 // `put(pixels, tile)`. `view` is what renderer.draw takes, less origin and step.
-export async function drawTiles({ renderer, format, view, width, height, across, put, side = TILE }) {
+export async function drawTiles({ renderer, format, view, width, height, box, put, side = TILE }) {
   const { device } = renderer;
   const all = tiles(width, height, side);
   for (let first = 0; first < all.length; first += AT_ONCE) {
@@ -43,7 +43,7 @@ export async function drawTiles({ renderer, format, view, width, height, across,
       const stride = Math.ceil(tile.width / 64) * 256;
       const read = device.createBuffer(
         { size: stride * tile.height, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
-      renderer.draw(target.createView(), { ...view, ...tileView(tile, width, height, across) });
+      renderer.draw(target.createView(), { ...view, ...tileView(tile, width, height, box) });
       const encoder = device.createCommandEncoder();
       encoder.copyTextureToBuffer({ texture: target }, { buffer: read, bytesPerRow: stride },
         [tile.width, tile.height]);
@@ -70,12 +70,12 @@ export async function drawTiles({ renderer, format, view, width, height, across,
 }
 
 // A PNG of the map, `width` pixels wide. The rest is as drawTiles takes.
-export async function drawPng({ width, across, ...rest }) {
-  const height = Math.round(width / across);
+export async function drawPng({ width, box, ...rest }) {
+  const height = Math.round(width * box[3] / box[2]);
   const canvas = new OffscreenCanvas(width, height);
   const paint = canvas.getContext('2d');
   await drawTiles({
-    ...rest, width, height, across,
+    ...rest, width, height, box,
     put: (pixels, tile) => paint.putImageData(
       new ImageData(pixels, tile.width, tile.height), tile.x, tile.y),
   });

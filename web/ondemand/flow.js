@@ -302,6 +302,17 @@ export function createFlow(app, parts) {
       if (step === 'closed' || app.state.picture !== picture) look();
       else go(step);
     },
+    // Another projection is shown, which has no land to show or globe to turn
+    // to an answer. What was found is kept.
+    leave() {
+      hidden = true;
+      if (step === 'solving') cancel();
+      if (step === 'turning') {
+        job++;
+        step = 'result';
+      }
+      hook();
+    },
     // Lets the box show something else.
     hide() {
       hidden = true;

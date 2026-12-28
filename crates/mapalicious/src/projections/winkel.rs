@@ -15,7 +15,7 @@ use super::{SLACK, side, vector};
 use crate::{Cuts, Extent, Projection};
 
 /// The cosine of the standard parallel.
-const COS_STANDARD: f64 = FRAC_2_PI;
+pub(crate) const COS_STANDARD: f64 = FRAC_2_PI;
 /// Half the map's width: the equator's end, `(pi + 2) / 2`.
 const HALF_WIDTH: f64 = FRAC_PI_2 + 1.0;
 /// The most Newton steps, one more than any point of the map needs from the
@@ -23,7 +23,7 @@ const HALF_WIDTH: f64 = FRAC_PI_2 + 1.0;
 const STEPS: usize = 7;
 /// How far past the antimeridian the steps may wander, so that a point off the
 /// map is solved for and then seen to be off it.
-const BEYOND: f64 = PI + 0.5;
+pub(crate) const BEYOND: f64 = PI + 0.5;
 /// How near, squared, a place has to come to the point for the step from it to
 /// be the last: Newton's steps square the miss, to rounding.
 const CLOSE: f64 = 1e-16;

@@ -262,16 +262,19 @@ gpuTest('pictures and orientations are opened and saved', async () => {
 
   // What Save gives, the command line reads.
   const saved = await page.run(async () => {
-    let link;
     const click = HTMLAnchorElement.prototype.click;
-    HTMLAnchorElement.prototype.click = function () { link = this; };
+    // What writes it is loaded when first asked for.
+    const link = new Promise(done => {
+      HTMLAnchorElement.prototype.click = function () { done(this); };
+    });
     const got = new Promise(done => {
       const make = URL.createObjectURL;
       URL.createObjectURL = blob => { blob.text().then(done); return make(blob); };
     });
     document.getElementById('save').click();
+    const { download } = await link;
     HTMLAnchorElement.prototype.click = click;
-    return { name: link.download, text: await got };
+    return { name: download, text: await got };
   });
   assert.equal(saved.name, 'orientation.json');
   assert.deepEqual(JSON.parse(saved.text).quaternion, chosen);
@@ -306,6 +309,303 @@ gpuTest('a lost device is replaced, with the same picture and view', async () =>
     return Math.min(...data);
   });
   assert.ok(middle > 150, `${middle}`);
+});
+
+// --- The other projections -------------------------------------------------
+
+const OTHERS = ['equal-earth', 'lambert', 'lambert-polar', 'winkel-tripel', 'butterfly',
+  'dymaxion'];
+// Two places of the map at rest in a window 1100 by 750, with the map between.
+const PLACES = {
+  'tetra-rect': [[400, 300], [650, 420]],
+  'equal-earth': [[400, 300], [650, 420]],
+  lambert: [[230, 340], [330, 430]],
+  'lambert-polar': [[760, 340], [880, 420]],
+  'winkel-tripel': [[400, 300], [650, 420]],
+  butterfly: [[250, 330], [180, 420]],
+  dymaxion: [[300, 340], [700, 410]],
+};
+
+const shown = (page, name) => until(page,
+  name => document.getElementById('map').dataset.projection === name, [name]);
+
+async function choose(page, name) {
+  await page.run(name => {
+    const select = document.getElementById('projection');
+    select.value = name;
+    select.dispatchEvent(new Event('change'));
+  }, [name]);
+  await shown(page, name);
+}
+
+// What the address holds, once it has settled.
+async function address(page) {
+  await pause(page, 700);
+  const { hash } = await state(page);
+  const q = /[#&]q=([^&]+)/.exec(hash)[1].split(',').map(Number);
+  return { hash, q };
+}
+
+// The point of the globe at CSS pixel (x, y) of the page in projection `name`
+// turned by q, worked out with its shader, and how far inside the border it is.
+const pointAt = (page, name, q, x, y) => page.run(async (name, q, x, y) => {
+  const { createRenderer } = await import('/web/renderer.js');
+  const { library } = await import('/web/projections/start.js');
+  const g = await import('/web/geometry.js');
+  window.testRenderer ??= await createRenderer('rgba8unorm', () => {});
+  const map = name === 'tetra-rect' ? null
+    : await (window.testLibrary ??= await library(g)).load(name, null, window.testRenderer);
+  const canvas = document.getElementById('map');
+  const view = JSON.parse(canvas.dataset.view);
+  const point = g.toPlane(view, canvas.width, canvas.height,
+    x * devicePixelRatio, y * devicePixelRatio, map?.box);
+  const got = await window.testRenderer.inverse(
+    Float32Array.from(point), g.matrix(q), map?.kind);
+  return [...got];
+}, [name, q, x, y]);
+const globe = async (...args) => (await pointAt(...args)).slice(0, 3);
+
+// What is on the map's canvas, read in the frame that draws it: see
+// flow.test.mjs.
+const pixels = page => page.run(() => new Promise(done => {
+  const canvas = document.getElementById('map');
+  for (const key of 'gg') canvas.dispatchEvent(new KeyboardEvent('keydown', { key }));
+  requestAnimationFrame(() => done(canvas.toDataURL()));
+}));
+
+const drag = (page, ...places) => mouse(page, ['pointerMove', ...places[0]], ['pointerDown'],
+  ...places.slice(1).map(place => ['pointerMove', ...place]), ['pointerUp']);
+
+gpuTest('the picker is worked by keyboard, and says what each map is', async () => {
+  const { page } = browser;
+  await page.viewport(1100, 750);
+  await viewer(page);
+  const options = await page.run(() =>
+    [...document.getElementById('projection').options].map(o => [o.value, o.text]));
+  assert.deepEqual(options.map(([name]) => name), ['tetra-rect', ...OTHERS]);
+  const about = () => page.run(() => [document.getElementById('about').textContent,
+    document.getElementById('find').disabled, document.getElementById('export').disabled,
+    document.getElementById('projection').getAttribute('aria-label')]);
+  const [first] = await about();
+  assert.match(first, /inspired by the AuthaGraph/);
+  await page.run(() => document.getElementById('projection').focus());
+  for (const [name, title] of options.slice(1)) {
+    await page.act([{ type: 'key', id: 'keys',
+      actions: [{ type: 'keyDown', value: '\uE015' }, { type: 'keyUp', value: '\uE015' }] }]);
+    await shown(page, name);
+    const [line, find, save, label] = await about();
+    assert.equal(line,
+      `${title}. Finding the best view works only for the tetrahedral rectangle so far.`);
+    assert.deepEqual([find, save, label], [true, false, 'Projection']);
+    assert.equal((await address(page)).hash, `#p=${name}&q=1,0,0,0`);
+  }
+  await choose(page, 'tetra-rect');
+  assert.deepEqual(await about(), [first, false, false, 'Projection']);
+});
+
+for (const name of ['tetra-rect', ...OTHERS]) {
+  gpuTest(`${name}: a drag keeps the grabbed point under the cursor, and the keys work`, async () => {
+    const { page } = browser;
+    await page.viewport(1100, 750);
+    await viewer(page, `#p=${name}&q=1,0,0,0`);
+    const [from, to] = PLACES[name];
+    const rest = [1, 0, 0, 0];
+    for (const place of [from, to]) assert.ok((await pointAt(page, name, rest, ...place))[3] >= 0);
+    const grabbed = await globe(page, name, rest, ...from);
+    await drag(page, from, to.map((v, i) => (v + from[i]) / 2), to);
+    const { q } = await address(page);
+    assert.ok(Math.abs(q[0]) < 0.999, `the globe did not turn: ${q}`);
+    const under = await globe(page, name, q, ...to);
+    // A pixel here is about 6e-3 radians.
+    assert.ok(apart(grabbed, under) < 2e-3, `${grabbed} is now ${under}`);
+
+    // Zoomed about the cursor, and dragged there.
+    await page.act([{ type: 'wheel', id: 'wheel', actions: [
+      { type: 'scroll', x: from[0], y: from[1], deltaX: 0, deltaY: -500 }] }]);
+    await until(page, () => JSON.parse(document.getElementById('map').dataset.view).zoom > 2);
+    const zoomed = await globe(page, name, q, ...from);
+    const near = from.map(v => v + 40);
+    await drag(page, from, near);
+    const turned = (await address(page)).q;
+    const now = await globe(page, name, turned, ...near);
+    assert.ok(apart(zoomed, now) < 2e-3, `${zoomed} is now ${now}`);
+
+    await press(page, '0');
+    await until(page, () => JSON.parse(document.getElementById('map').dataset.view).zoom === 1);
+    let last = turned;
+    for (const key of ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', '[', ']']) {
+      await press(page, key);
+      const next = (await address(page)).q;
+      const turn = 2 * Math.acos(Math.min(1, Math.abs(next.reduce((s, v, i) => s + v * last[i], 0))));
+      // 40 pixels of a map a few units wide, or five degrees.
+      assert.ok(turn > 0.02 && turn < 0.6, `${key} turned ${turn}`);
+      last = next;
+    }
+  });
+}
+
+gpuTest('a drag from outside, off the map or across a gap does not jump', async () => {
+  const { page } = browser;
+  await page.viewport(1100, 750);
+  const [name, rest] = ['lambert', [1, 0, 0, 0]];
+  const [a, near, b, c] = [[230, 340], [260, 360], [800, 420], [850, 360]];
+  const outside = [550, 130];
+  const after = async (...places) => {
+    await viewer(page, `#p=${name}&q=1,0,0,0`);
+    await drag(page, ...places);
+    return address(page);
+  };
+  await viewer(page, `#p=${name}&q=1,0,0,0`);
+  assert.ok((await pointAt(page, name, rest, ...outside))[3] < 0);
+  // Outside all the way: nothing turns.
+  assert.deepEqual((await after(outside, [550, 600], [20, 100])).q, rest);
+  const once = await after(a, near);
+  assert.notDeepEqual(once.q, rest);
+  // Off the map and on again, far off: as if the pointer had stopped before.
+  assert.equal((await after(a, near, outside, b)).hash, once.hash);
+  // In one step from one disc to the other.
+  assert.equal((await after(a, near, b)).hash, once.hash);
+  // And from there on the globe is held again.
+  const grabbed = await globe(page, name, once.q, ...b);
+  const last = await after(a, near, outside, b, c);
+  assert.ok(apart(grabbed, await globe(page, name, last.q, ...c)) < 2e-3);
+  // Begun outside, it takes hold on coming in.
+  const entered = await globe(page, name, rest, ...a);
+  const came = await after(outside, a, near);
+  assert.ok(apart(entered, await globe(page, name, came.q, ...near)) < 2e-3);
+});
+
+gpuTest('each projection keeps its own turn and view', async () => {
+  const { page } = browser;
+  await page.viewport(900, 600);
+  await viewer(page, '#q=0.5,-0.5,0.5,-0.5');
+  await choose(page, 'winkel-tripel');
+  assert.equal((await address(page)).hash, '#p=winkel-tripel&q=1,0,0,0');
+  await press(page, '+', '+', 'ArrowRight');
+  const turned = await address(page);
+  const { view } = await state(page);
+  assert.ok(view.zoom > 1.5);
+  await choose(page, 'butterfly');
+  assert.equal((await state(page)).view.zoom, 1);
+  assert.deepEqual((await address(page)).q, [1, 0, 0, 0]);
+  await choose(page, 'winkel-tripel');
+  assert.equal((await address(page)).hash, turned.hash);
+  assert.deepEqual((await state(page)).view, view);
+  await choose(page, 'tetra-rect');
+  assert.equal((await address(page)).hash, '#q=0.5,-0.5,0.5,-0.5');
+  assert.equal((await state(page)).view.zoom, 1);
+
+  // A resize keeps it, and Reset returns to rest.
+  await choose(page, 'winkel-tripel');
+  await page.viewport(1200, 800);
+  await until(page, () => document.getElementById('map').width === 1200);
+  await pause(page, 200);
+  assert.deepEqual((await state(page)).view, view);
+  await page.run(() => document.getElementById('reset').click());
+  assert.equal((await address(page)).hash, '#p=winkel-tripel&q=1,0,0,0');
+  assert.equal((await state(page)).view.zoom, 1);
+
+  // A lost card gives it back.
+  await press(page, 'ArrowUp', '+');
+  const before = await address(page);
+  const drawn = await pixels(page);
+  const kept = await state(page);
+  await page.run(() => document.getElementById('map').loseDevice());
+  await until(page, n => +document.getElementById('map').dataset.frames > n
+    && document.getElementById('map').dataset.ready !== undefined, [kept.frames]);
+  await shown(page, 'winkel-tripel');
+  assert.equal((await address(page)).hash, before.hash);
+  assert.deepEqual((await state(page)).view, kept.view);
+  assert.equal(await pixels(page), drawn);
+});
+
+gpuTest('the address carries the projection and the net', async () => {
+  const { page } = browser;
+  await page.viewport(900, 600);
+  const tree = [-1, 0, 3, 4, 0, 0, 10, 11, 13, 4, 5, 16, 7, 18, 5, 10, 15, 16, 17, 15];
+  const link = `#p=dymaxion&q=0.5,-0.5,0.5,-0.5&net=2.0943951023931953,${tree}`;
+  await viewer(page, link);
+  await shown(page, 'dymaxion');
+  assert.equal((await address(page)).hash, link);
+  await press(page, 'ArrowRight');
+  const turned = await address(page);
+  assert.ok(turned.hash.endsWith(`&net=2.0943951023931953,${tree}`), turned.hash);
+  // The link shows the same again.
+  await viewer(page, turned.hash);
+  await shown(page, 'dymaxion');
+  assert.equal((await address(page)).hash, turned.hash);
+  // An old link is the tetrahedral rectangle's, whatever is shown.
+  await page.run(() => { location.hash = '#q=0,0.6,0,0.8'; });
+  await shown(page, 'tetra-rect');
+  assert.equal((await address(page)).hash, '#q=0,0.6,0,0.8');
+  await page.run(() => { location.hash = '#p=lambert-polar&q=0,1,0,0'; });
+  await shown(page, 'lambert-polar');
+  assert.equal((await address(page)).hash, '#p=lambert-polar&q=0,1,0,0');
+  // Nonsense changes nothing.
+  await page.run(() => { location.hash = '#p=mollweide&q=1,0,0,0'; });
+  await pause(page, 300);
+  assert.equal((await state(page)).hash, '#p=mollweide&q=1,0,0,0');
+  assert.equal(await page.run(() => document.getElementById('map').dataset.projection),
+    'lambert-polar');
+});
+
+// Presses Save and gives what would have been downloaded.
+const saved = page => page.run(async () => {
+  const click = HTMLAnchorElement.prototype.click;
+  const link = new Promise(done => {
+    HTMLAnchorElement.prototype.click = function () { done(this); };
+  });
+  const make = URL.createObjectURL;
+  const got = new Promise(done => {
+    URL.createObjectURL = blob => { blob.text().then(done); return make(blob); };
+  });
+  document.getElementById('save').click();
+  const { download } = await link;
+  HTMLAnchorElement.prototype.click = click;
+  URL.createObjectURL = make;
+  return { name: download, text: await got };
+});
+
+gpuTest('orientation files of every projection are opened, kept and saved', async () => {
+  const { page } = browser;
+  await page.viewport(900, 600);
+  await viewer(page);
+  const chosen = [0.5, -0.5, 0.5, -0.5];
+  const net = { tree_parent: [-1, 0, 3, 4, 0, 0, 10, 11, 13, 4, 5, 16, 7, 18, 5, 10, 15, 16, 17, 15],
+    angle: 1.25 };
+  for (const name of [...OTHERS, 'tetra-rect']) {
+    const file = { version: 1, projection: name, ...name === 'tetra-rect' && { mesh: 'n16-w0.5-smooth' },
+      quaternion: chosen, ...name === 'dymaxion' && { net }, score: { cut: 0.25 } };
+    await writeFile(join(files, `${name}.json`), JSON.stringify(file));
+    await drop(page, `/scratch/${name}.json`, `${name}.json`);
+    await shown(page, name);
+    assert.equal(await page.run(() => document.getElementById('projection').value), name);
+    const { name: called, text } = await saved(page);
+    assert.equal(called, 'orientation.json');
+    assert.deepEqual(JSON.parse(text), file);
+    await writeFile(join(files, `saved-${name}.json`), text);
+    execFileSync(made.binary, ['render', join(files, 'waves.png'), '--orientation',
+      join(files, `saved-${name}.json`), '--width', '100', '-o', join(files, 'saved.png')],
+    { stdio: 'ignore' });
+  }
+  // The Dymaxion's net is kept while another is shown, and a file without one
+  // is drawn in the standard one.
+  await choose(page, 'dymaxion');
+  assert.deepEqual(JSON.parse((await saved(page)).text).net, net);
+  assert.match((await address(page)).hash, /&net=1\.25,-1,0,3,/);
+  await writeFile(join(files, 'plain.json'),
+    JSON.stringify({ version: 1, projection: 'dymaxion', quaternion: chosen }));
+  await drop(page, '/scratch/plain.json', 'plain.json');
+  await until(page, () => !location.hash.includes('net='));
+  assert.equal(JSON.parse((await saved(page)).text).net, undefined);
+  // A bad net is refused, and what was shown stays.
+  await writeFile(join(files, 'bad-net.json'), JSON.stringify({ version: 1, projection: 'dymaxion',
+    quaternion: chosen, net: { ...net, tree_parent: net.tree_parent.map(() => -1) } }));
+  await choose(page, 'lambert');
+  await drop(page, '/scratch/bad-net.json', 'bad-net.json');
+  await until(page, () => /Cannot open bad-net.json: "net": .*not 20/
+    .test(document.getElementById('message').textContent));
+  assert.equal(await page.run(() => document.getElementById('map').dataset.projection), 'lambert');
 });
 
 gpuTest('the console is quiet', async () => {

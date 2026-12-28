@@ -120,9 +120,13 @@ test('tiles cover the picture once, and start where pairs of pixels do', () => {
 });
 
 test('a tile is drawn from its own corner of the map', () => {
-  const view = tileView({ x: 100, y: 50 }, 400, 200, 3);
+  const view = tileView({ x: 100, y: 50 }, 400, 200, [0, 0, 3, 1]);
   near(view.origin, [0.75, 0.75]);
   near(view.step, [0.0075, -0.005]);
+  // A box of another height, about the origin.
+  const about = tileView({ x: 100, y: 50 }, 400, 200, [-3, -1, 6, 2]);
+  near(about.origin, [-1.5, 0.5]);
+  near(about.step, [0.015, -0.01]);
 });
 
 test('jobs for the card start where a part of a buffer may', () => {

@@ -11,11 +11,11 @@ use super::{SLACK, side, vector};
 use crate::{Cuts, Extent, Projection};
 
 /// The polynomial's coefficients, of `t`, `t^3`, `t^7` and `t^9`.
-const A: [f64; 4] = [1.340_264, -0.081_106, 0.000_893, 0.003_796];
+pub(crate) const A: [f64; 4] = [1.340_264, -0.081_106, 0.000_893, 0.003_796];
 /// `sqrt 3 / 2`, the sine of the `t` at a pole.
-const M: f64 = 0.866_025_403_784_438_6;
+pub(crate) const M: f64 = 0.866_025_403_784_438_6;
 /// Newton steps, enough for every height from the start below.
-const STEPS: usize = 6;
+pub(crate) const STEPS: usize = 6;
 
 /// The Equal Earth projection, with the central meridian in the middle.
 #[derive(Clone, Copy, Debug, Default)]

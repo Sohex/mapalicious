@@ -438,6 +438,10 @@ mod tests {
                         let off = got - want.as_f64().unwrap();
                         assert!(off.abs() < 1e-15, "{name}: {off}");
                     }
+                    let projection = case["projection"].as_str().unwrap_or("tetra-rect");
+                    assert_eq!(file.projection.name(), projection, "{name}");
+                    let net = file.net.as_ref().map(written);
+                    assert_eq!(net.as_ref(), case.get("net"), "{name}");
                 }
                 (Err(got), Some(want)) => assert!(got.contains(want), "{name}: {got}"),
                 (got, _) => panic!("{name}: {got:?}"),
@@ -449,16 +453,17 @@ mod tests {
     /// `MAPALICIOUS_WRITE_WEB=1 cargo test -p mapalicious-cli web`.
     #[test]
     fn the_web_viewers_format_is_up_to_date() {
-        // The viewer draws this one projection.
-        let projection = ProjectionKind::TetraRect.name();
+        let names = ProjectionKind::ALL
+            .map(|kind| format!("{:?}", kind.name()))
+            .join(", ");
         let want = format!(
             "// Written by crates/mapalicious-cli/src/orientation_file.rs. Do not edit.\n\
              export const VERSION = {VERSION};\n\
-             export const PROJECTION = {projection:?};\n\
+             export const PROJECTIONS = [{names}];\n\
              export const MESH = {MESH:?};\n\
              export const UNSMOOTHED_MESH = {UNSMOOTHED_MESH:?};\n"
         );
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/format.js");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/projections/format.js");
         if std::env::var_os("MAPALICIOUS_WRITE_WEB").is_some() {
             std::fs::write(&path, &want).unwrap();
         }
@@ -466,7 +471,7 @@ mod tests {
         assert_eq!(
             got.replace("\r\n", "\n"),
             want,
-            "web/format.js is out of date: run MAPALICIOUS_WRITE_WEB=1 cargo test -p mapalicious-cli web"
+            "web/projections/format.js is out of date: run MAPALICIOUS_WRITE_WEB=1 cargo test -p mapalicious-cli web"
         );
     }
 

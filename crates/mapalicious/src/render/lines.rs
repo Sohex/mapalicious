@@ -3,7 +3,11 @@
 
 pub(crate) const BACKGROUND_HALO: [f64; 3] = [6.0, 10.0, 16.0];
 const WHITE: [f64; 3] = [255.0, 255.0, 255.0];
-const OUTLINE: [f64; 3] = [196.0, 204.0, 214.0];
+pub(crate) const OUTLINE: [f64; 3] = [196.0, 204.0, 214.0];
+/// How much of a sample on the edge of the map the outline covers.
+pub(crate) const OUTLINE_ALPHA: f64 = 0.55;
+/// How near the edge of the map, in output pixels, the graticule stops.
+pub(crate) const CLEARANCE: usize = 2;
 
 /// A step between neighbouring samples this many times the next one along is a
 /// cut. A continuous map changes its scale gradually, a cut does not, and the
@@ -196,7 +200,7 @@ pub(super) fn graticule(
 
 /// Draws the outline over a sample on the edge of the map.
 pub(super) fn outline(colour: [f64; 3]) -> [f64; 3] {
-    blend(colour, OUTLINE, 0.55)
+    blend(colour, OUTLINE, OUTLINE_ALPHA)
 }
 
 #[cfg(test)]
