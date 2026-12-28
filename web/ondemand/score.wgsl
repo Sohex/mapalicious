@@ -4,8 +4,14 @@
 // together. A change to one needs the same change in the other. The samples and
 // what they count for come from the Rust.
 
-// The mask's sides in pixels.
-@group(0) @binding(0) var<uniform> size: vec2u;
+struct World {
+  size: vec2u,     // the mask's sides in pixels
+  each: u32,       // points of `banks` to a slide
+  long_share: f32, // the part of the wide frame's cut that its long sides are
+  frames: u32,     // whose cuts are wanted: 1 the classic frame, 2 the wide
+}
+
+@group(0) @binding(0) var<uniform> world: World;
 // A bit for each pixel, set for land, row by row from the north, each row
 // running from longitude -180 to 180.
 @group(0) @binding(1) var<storage, read> land: array<u32>;
@@ -16,8 +22,13 @@
 @group(0) @binding(4) var<storage, read> marks: array<vec2f>;
 // Quaternions, w first.
 @group(0) @binding(5) var<storage, read> turns: array<vec4f>;
-// Cut, shape excess and mis-scaled share.
+// The classic frame's cut, shape excess, mis-scaled share and the wide frame's
+// cut.
 @group(0) @binding(6) var<storage, read_write> scores: array<vec4f>;
+// The wide frame's long sides, which show the same at any slide, and both banks
+// of its short side at each slide tried.
+@group(0) @binding(7) var<storage, read> sides: array<vec4f>;
+@group(0) @binding(8) var<storage, read> banks: array<vec4f>;
 
 const PI: f32 = 3.141592653589793;
 
@@ -31,9 +42,9 @@ fn is_land(v: vec3f) -> bool {
   let east = select(v.x, 1e-20, v.x == 0.0 && v.z == 0.0);
   let lon = atan2(east, v.z);
   let lat = atan2(v.y, length(v.xz));
-  let column = u32(floor((lon / (2.0 * PI) + 0.5) * f32(size.x))) % size.x;
-  let row = min(u32(max(floor((0.5 - lat / PI) * f32(size.y)), 0.0)), size.y - 1u);
-  let at = row * size.x + column;
+  let column = u32(floor((lon / (2.0 * PI) + 0.5) * f32(world.size.x))) % world.size.x;
+  let row = min(u32(max(floor((0.5 - lat / PI) * f32(world.size.y)), 0.0)), world.size.y - 1u);
+  let at = row * world.size.x + column;
   return (land[at / 32u] >> (at % 32u) & 1u) == 1u;
 }
 
@@ -42,11 +53,31 @@ fn is_land(v: vec3f) -> bool {
     return;
   }
   let q = turns[id.x];
-  var torn = 0u;
-  for (var i = 0u; i < arrayLength(&border); i++) {
-    if (is_land(turned(q, border[i].xyz))) {
-      torn++;
+  var cut = 0.0;
+  if ((world.frames & 1u) != 0u) {
+    var torn = 0u;
+    for (var i = 0u; i < arrayLength(&border); i++) {
+      torn += u32(is_land(turned(q, border[i].xyz)));
     }
+    cut = f32(torn) / f32(arrayLength(&border));
+  }
+  // At whichever slide cuts through least land.
+  var wide = 0.0;
+  if ((world.frames & 2u) != 0u) {
+    var long = 0u;
+    for (var i = 0u; i < arrayLength(&sides); i++) {
+      long += u32(is_land(turned(q, sides[i].xyz)));
+    }
+    var least = world.each;
+    for (var at = 0u; at < arrayLength(&banks); at += world.each) {
+      var torn = 0u;
+      for (var i = at; i < at + world.each; i++) {
+        torn += u32(is_land(turned(q, banks[i].xyz)));
+      }
+      least = min(least, torn);
+    }
+    wide = world.long_share * f32(long) / f32(arrayLength(&sides))
+      + (1.0 - world.long_share) * f32(least) / f32(world.each);
   }
   var area = 0.0;
   var shape = 0.0;
@@ -61,5 +92,5 @@ fn is_land(v: vec3f) -> bool {
   }
   // Islands can fall between all the samples: then none of them is distorted.
   let per = select(0.0, 1.0 / area, area > 0.0);
-  scores[id.x] = vec4f(f32(torn) / f32(arrayLength(&border)), shape * per, wrong * per, 0.0);
+  scores[id.x] = vec4f(cut, shape * per, wrong * per, wide);
 }

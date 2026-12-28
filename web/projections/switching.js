@@ -1,7 +1,7 @@
 // Going from one projection to another, each keeping its own orientation and
 // view, and what brings one up: the picker, an orientation file, the address.
 
-export function switching(app, { load, parse, format, parseHash }) {
+export function switching(app, { load, parse, format, parseHash, wideFrame }) {
   const { state, hooks, say, download, canvas, geometry: g, tetra } = app;
   const $ = id => document.getElementById(id);
   const described = $('about').textContent; // the tetrahedral rectangle's line
@@ -23,12 +23,15 @@ export function switching(app, { load, parse, format, parseHash }) {
       if (mine !== asked) return;
       if (!same()) {
         hooks.leaving?.();
-        const { q, view, score, net } = state;
-        kept[app.map().name] = { q, view, score, net };
+        const { q, view, score, net, frame } = state;
+        kept[app.map().name] = { q, view, score, net, frame };
         Object.assign(state, kept[name]
-          ?? { q: g.IDENTITY, view: g.home(next.box), score: null, net: null });
+          ?? { q: g.IDENTITY, view: g.home(next.box), score: null, net: null, frame: null });
       }
+      const before = state.frame;
       Object.assign(state, set);
+      // A change of frame shows the whole of the new one.
+      if ((state.frame === null) !== (before === null)) state.view = g.home(next.box);
       $('about').textContent = next === tetra ? described
         : `${$('projection').selectedOptions[0].text}.`;
       canvas.dataset.projection = name;
@@ -39,24 +42,31 @@ export function switching(app, { load, parse, format, parseHash }) {
     }
   }
 
+  // The tetrahedral map's frame, from a slide or null.
+  const framed = slide => (slide === null ? null : wideFrame(slide, g));
+
   return {
     show,
     // What the address asks for.
     async follow() {
       const q = g.parseHash(location.hash);
-      if (q) return show(tetra.name, { q, score: null });
+      if (q) return show(tetra.name, { q, frame: null, score: null });
       const found = parseHash(location.hash);
-      if (found) await show(found.projection, { q: found.quaternion, net: found.net, score: null });
+      if (found) {
+        const { projection, quaternion, net, slide } = found;
+        await show(projection, { q: quaternion, net, frame: framed(slide), score: null });
+      }
     },
     // An orientation file.
     async open(file) {
       if (file.size > 1 << 20) throw new Error('too big to be an orientation file');
-      const { projection, quaternion, score, net } = parse(await file.text());
-      await show(projection, { q: quaternion, score, net });
+      const { projection, quaternion, score, net, slide } = parse(await file.text());
+      await show(projection, { q: quaternion, score, net, frame: framed(slide) });
     },
     save() {
       try {
-        const text = format(app.map().name, state.q, state.score, state.net);
+        const text = format(
+          app.map().name, state.q, state.score, state.net, state.frame?.slide ?? null);
         download(new Blob([text], { type: 'application/json' }), 'orientation.json');
       } catch (e) {
         say(`Cannot save the orientation: ${e.message}`);

@@ -55,10 +55,11 @@ const OPS = {
     land.undo();
     return describe();
   },
-  start(seed, batch) {
+  // `frame` is 0 for either frame, 1 for the classic one and 2 for the wide.
+  start(seed, batch, frame = 0) {
     solve?.free();
     solve = null;
-    solve = new wasm.Solve(land, seed, batch);
+    solve = new wasm.Solve(land, seed, batch, frame);
     return {
       bits: land.bits(),
       width: land.width(),
@@ -66,12 +67,17 @@ const OPS = {
       border: solve.border(),
       interior: solve.interior(),
       marks: solve.marks(),
+      sides: solve.sides(),
+      banks: solve.banks(),
+      each: solve.each(),
+      longShare: solve.long_share(),
       batch: solve.next_batch(),
+      wants: solve.wants(),
     };
   },
   step(scores) {
     solve.supply(scores);
-    return { batch: solve.next_batch(), progress: solve.progress() };
+    return { batch: solve.next_batch(), wants: solve.wants(), progress: solve.progress() };
   },
   finish() {
     // It gives up its memory.
@@ -79,6 +85,7 @@ const OPS = {
     solve = null;
     const answer = {
       quaternion: Array.from(found.quaternion),
+      slide: found.slide ?? null,
       score: { cut: found.cut, shape_excess: found.shape_excess, misscaled: found.misscaled },
       verdict: found.verdict.split('\n'),
     };

@@ -974,7 +974,7 @@ the product changes, and is dropped if it gains too little.
       it. On the command line it is a plain number of percent, `--max-missized 1`, never with
       a `%`; one too small to be meant so, such as 0.03, is refused with a hint. Say in the
       page what it trades: less mis-sized land for more cuts or worse shapes.
-- [ ] **1. Another frame for the same map.** The map tiles the plane, so where it is cut is a
+- [x] **1. Another frame for the same map.** The map tiles the plane, so where it is cut is a
       choice. The `sqrt(3)` by 1 frame is fixed: slid sideways it shows some places twice. A 2
       by `sqrt(3)/2` frame (2.31 to 1), its long sides along a tetrahedron's edges, holds
       everything once wherever it is slid to. That gives the solver one more thing to
@@ -996,7 +996,12 @@ the product changes, and is dropped if it gains too little.
       all but One Piece. Vesper comes within the usual limits for the first time, and Indonesia
       is whole. In Goldberg and Gott's measures the wide frame is worse on distance, about 0.45
       for 0.40, and otherwise the same.
-      Left: the page. Its wasm is at 59,854 of 60,000 bytes, so it needs room first.
+      The page too: it solves as the command line does (ten seeds on six worlds: the same
+      scores, and wide every time), draws either frame, and reads, writes and links the slide.
+      Radio buttons beside the land hold it to one frame. Room in the main wasm came from a
+      heap for two sorts, marks for a third, and the grid's median area as a constant: 59,854
+      to 51,955 bytes, then 55,874 with the wide frame. `score.wgsl` now binds eight storage
+      buffers, the most that every device has, so new samples must share one.
 - [ ] **1b. The right way up.** The map tiles by half turns, so any solved map can be turned
       upside down for nothing: the same cuts and shapes, with a half turn added to the
       orientation, `q * (0, 1, 0, 0)`, and in the wide frame the slide `s` made `0.5 - s`
@@ -1027,12 +1032,12 @@ checked by its own closed formulas and measures, and by the parity test with the
 
 **8b. Smaller downloads and programs.**
 
-- [ ] The first download as one page of at most 13,200 bytes (brotli); it is 18,683 now, in
+- [ ] The first download as one page of at most 13,200 bytes (brotli); it is 18,961 now, in
       13 files. The limit stays.
 - [ ] The wasm: find what takes the space, before and after `wasm-opt`, and cut it. It is
-      59,854 of 60,000 bytes, so there is almost no room left. The other projections'
-      searches are a second file of 30,836 bytes that has no limit yet: give it one, or join
-      the two if they come to fit.
+      55,874 of 60,000 bytes. Sorts of different types are what costs most. The other
+      projections' searches are a second file of 30,836 bytes that has no limit yet: give it
+      one, or join the two if they come to fit.
 - [ ] The CLI program (5.2 MB on Linux): see what NetCDF, the image formats and the argument
       parser cost.
 - [ ] Nothing gets slower than its target for the sake of size without a note of the price.

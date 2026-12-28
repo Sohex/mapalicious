@@ -138,6 +138,9 @@ impl Grid {
             })
             .collect();
         let mut edge: Vec<usize> = (0..self.len()).collect();
+        // Met once: a pixel in the next ring has a filled neighbour, so it is
+        // filled there.
+        let mut queued = vec![false; self.len()];
         loop {
             // All of a ring at once, so that the order of the pixels does not
             // matter.
@@ -163,10 +166,8 @@ impl Grid {
             edge = grown
                 .iter()
                 .flat_map(|&(i, _)| self.beside(i))
-                .filter(|&n| out[n] == OPEN)
+                .filter(|&n| out[n] == OPEN && !std::mem::replace(&mut queued[n], true))
                 .collect();
-            edge.sort_unstable();
-            edge.dedup();
         }
         // Nothing was wide enough to keep.
         for (kept, &class) in out.iter_mut().zip(classes) {

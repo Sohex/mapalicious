@@ -495,10 +495,6 @@ mod tests {
         for case in cases {
             let name = case["name"].as_str().unwrap();
             let got = OrientationFile::parse(case["text"].as_str().unwrap().as_bytes());
-            // The viewer reads some files that it cannot draw, and says so.
-            if case.get("viewer_error").is_some() {
-                assert!(case["error"].is_null(), "{name}");
-            }
             match (got, case["error"].as_str()) {
                 (Ok(file), None) => {
                     let want = case["quaternion"].as_array().unwrap();
@@ -510,6 +506,11 @@ mod tests {
                     assert_eq!(file.projection.name(), projection, "{name}");
                     let net = file.net.as_ref().map(written);
                     assert_eq!(net.as_ref(), case.get("net"), "{name}");
+                    let slide = match file.frame {
+                        Frame::Classic => None,
+                        Frame::Wide(slide) => Some(slide.get()),
+                    };
+                    assert_eq!(slide, case["slide"].as_f64(), "{name}");
                 }
                 (Err(got), Some(want)) => assert!(got.contains(want), "{name}: {got}"),
                 (got, _) => panic!("{name}: {got:?}"),

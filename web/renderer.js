@@ -3,7 +3,7 @@
 
 import { unpackTable } from './table.js';
 
-// The bytes of the shader's View: a mat3x3f, two vec2f and three f32.
+// The bytes of the shader's View: a mat3x3f, two vec2f and four f32.
 const UNIFORM_BYTES = 80;
 
 async function fetched(name) {
@@ -72,15 +72,16 @@ export async function createRenderer(format, onLost) {
       ({ binding: +binding, resource })),
   });
 
-  // `rotation` is a matrix by rows.
+  // `rotation` is a matrix by rows. `slide` is of the tetrahedral map's wide
+  // frame, or null for its classic one.
   function setView({ rotation, origin = [0, 0], step = [1, 1], dpr = 1,
-    graticule = false, dim = 0 }) {
+    graticule = false, dim = 0, slide = null }) {
     const data = new Float32Array(UNIFORM_BYTES / 4);
     // WGSL takes the columns, each padded to four.
     for (let column = 0; column < 3; column++) {
       data.set(rotation.map(row => row[column]), 4 * column);
     }
-    data.set([...origin, ...step, dpr, graticule ? 1 : 0, dim], 12);
+    data.set([...origin, ...step, dpr, graticule ? 1 : 0, dim, slide ?? -1], 12);
     device.queue.writeBuffer(uniform, 0, data);
   }
 
@@ -147,14 +148,14 @@ export async function createRenderer(format, onLost) {
 
   // The oriented vector at each plane point of `points`, x and y in turn, four
   // numbers to each.
-  async function inverse(points, rotation, { many, own } = tetra) {
+  async function inverse(points, rotation, { many, own } = tetra, slide = null) {
     const count = points.length / 2;
     const buffer = (size, usage) => device.createBuffer({ size, usage });
     const input = buffer(8 * count, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
     const output = buffer(16 * count, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
     const read = buffer(16 * count, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
     device.queue.writeBuffer(input, 0, points);
-    setView({ rotation });
+    setView({ rotation, slide });
     const encoder = device.createCommandEncoder();
     const compute = encoder.beginComputePass();
     compute.setPipeline(many);

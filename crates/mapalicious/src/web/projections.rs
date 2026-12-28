@@ -1,7 +1,8 @@
 //! What the viewer gets for the projections besides the tetrahedral rectangle:
 //! `web/projections/generated.js` and `generated.wgsl`, the picker's options in
-//! `web/index.html`, and `web/tests/nets.json`, which holds the page's unfolding
-//! of the Dymaxion to the library's.
+//! `web/index.html`, `web/tests/nets.json`, which holds the page's unfolding of
+//! the Dymaxion to the library's, and `web/tests/frames.json`, which holds its
+//! drawing of the tetrahedral rectangle's wide frame to the library's.
 
 use std::f64::consts::TAU;
 use std::fmt::Write as _;
@@ -13,7 +14,11 @@ use crate::projections::lambert::{MIDDLE, RADIUS};
 use crate::projections::net::PAD;
 use crate::projections::winkel::{BEYOND, COS_STANDARD};
 use crate::render::lines::{CLEARANCE, OUTLINE, OUTLINE_ALPHA};
-use crate::{DymaxionNet, Extent, Lambert, MOST_FACES, PolyhedralNet, Projection, ProjectionKind};
+use crate::tetra::{ROW, WIDE};
+use crate::{
+    DymaxionNet, Extent, Frame, Lambert, MOST_FACES, PolyhedralNet, Projection, ProjectionKind,
+    Slide, TetraRect,
+};
 
 /// The Newton steps the shader takes for Winkel tripel, enough in 32 bits.
 const WINKEL_STEPS: u32 = 4;
@@ -215,6 +220,30 @@ fn nets() -> String {
     format!("[\n{}\n]\n", entries.join(",\n"))
 }
 
+/// What the wide frame shows at a few slides: at its corners, the middles of
+/// its sides, and places haphazard over it and round it.
+fn slid() -> String {
+    let map = TetraRect::new();
+    let (width, height) = (WIDE, ROW);
+    let entries = [0.0, 0.3125, 1.0, 1.7, 1.996_093_75].map(|at| {
+        let slide = Slide::new(at).expect("a slide");
+        let map = map.clone().with_frame(Frame::Wide(slide));
+        let corners = [0.0, 0.5, 1.0]
+            .into_iter()
+            .flat_map(|x| [0.0, 0.5, 1.0].map(|y| [x * width, y * height]));
+        let inside = (0..120_u32).map(|i| {
+            let [x, y] = [0.754_877_666, 0.569_840_296].map(|by| (f64::from(i) * by).fract());
+            [x * width, y * height]
+        });
+        let points = list(corners.chain(inside).map(|[x, y]| {
+            let v = map.inverse(x, y).expect("inside");
+            numbers(&[x, y, v[0], v[1], v[2]])
+        }));
+        format!("{{\"slide\": {at}, \"points\": [{points}]}}")
+    });
+    format!("[\n{}\n]\n", entries.join(",\n"))
+}
+
 /// The picker's options, one a projection.
 fn options() -> String {
     ProjectionKind::ALL
@@ -269,6 +298,7 @@ fn the_projections_files_are_up_to_date() {
         ("projections/generated.js", script()),
         ("projections/generated.wgsl", shader()),
         ("tests/nets.json", nets()),
+        ("tests/frames.json", slid()),
     ] {
         if write {
             std::fs::write(web(name), &text).unwrap();

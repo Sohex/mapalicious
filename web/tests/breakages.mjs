@@ -72,7 +72,21 @@ const BREAKAGES = [
   map('pixel ratio ignored', 'SUPERSAMPLE * view.dpr * sqrt', 'SUPERSAMPLE * sqrt'),
   // Beyond the edges.
   map('repeats not faded', 'mix(colour, BACKGROUND, view.dim)', 'colour'),
-  map('edge in the wrong place', 'SQRT_3 - point.x', '1.0 - point.x'),
+  map('edge in the wrong place', 'vec2f(SQRT_3, 1.0)', 'vec2f(1.0, 1.0)'),
+  // The wide frame.
+  map('wide frame drawn as the classic', 'if (view.slide >= 0.0) {', 'if (false) {'),
+  map('slide backwards', 'point.x + view.slide', 'point.x - view.slide'),
+  map('wide rows mirrored', 'view.slide - p / 2.0', 'view.slide + p / 2.0'),
+  map('wide coordinates swapped', 'pq = vec2f(p, point.x + view.slide - p / 2.0);',
+    'pq = vec2f(point.x + view.slide - p / 2.0, p);'),
+  map('wide frame as high as the classic', 'vec2f(2.0, SQRT_3 / 2.0)', 'vec2f(2.0, 1.0)'),
+  map('wide frame as narrow as the classic', 'vec2f(2.0, SQRT_3 / 2.0)',
+    'vec2f(SQRT_3, SQRT_3 / 2.0)'),
+  map('lines of the wide frame by the classic width', 'select(MAP_WIDTH, 2.0, view.slide >= 0.0)',
+    'MAP_WIDTH'),
+  one('renderer.js', 'no slide sent', 'slide ?? -1', '-1'),
+  one('projections/frame.js', 'looked up in the classic frame', 'return [(q + 1) * width / 2, p + q / 2];',
+    'return [x, y];'),
   // A map with a border.
   bounded('drawn beyond the border', 'edge < 0.0', 'edge < -1e9'),
   bounded('no outline', 'edge < a_step(rise)', 'false'),
@@ -136,14 +150,23 @@ const BREAKAGES = [
   score('longitude arguments swapped', 'atan2(east, v.z)', 'atan2(v.z, east)'),
   score('mask upside down', '0.5 - lat / PI', '0.5 + lat / PI'),
   score('longitude not measured from the antimeridian', '(2.0 * PI) + 0.5)', '(2.0 * PI))'),
-  score('rows of the wrong length', 'row * size.x', 'row * size.y'),
+  score('rows of the wrong length', 'row * world.size.x', 'row * world.size.y'),
   score('wrong word of the mask', 'at / 32u', 'at / 31u'),
   score('wrong bit of the word', 'at % 32u', 'at % 31u'),
-  score('cut not a share of the border', 'f32(arrayLength(&border))', 'f32(arrayLength(&interior))'),
+  score('cut not a share of the border', 'cut = f32(torn) / f32(arrayLength(&border))',
+    'cut = f32(torn) / f32(arrayLength(&interior))'),
   score('globe weights ignored', 'area += sample.w;', 'area += 1.0;'),
   score('excess taken for mis-scaling', 'sample.w * marks[i].x', 'sample.w * marks[i].y'),
   score('mis-scaling not weighted', 'wrong += sample.w * marks[i].y', 'wrong += marks[i].y'),
   score('no guard for no land', 'select(0.0, 1.0 / area, area > 0.0)', '1.0 / area'),
+  score('long sides alone', '+ (1.0 - world.long_share) * f32(least) / f32(world.each)', ''),
+  score('the last slide, not the least', 'least = min(least, torn);', 'least = torn;'),
+  score('the sides weighted as the banks', 'world.long_share * f32(long)', '0.5 * f32(long)'),
+  score('first slide only', 'at < arrayLength(&banks)', 'at < world.each'),
+  score('wide cut never wanted', '(world.frames & 2u) != 0u', 'false'),
+  score('wide cut in the wrong frame\'s place', 'vec4f(cut, shape * per, wrong * per, wide)',
+    'vec4f(wide, shape * per, wrong * per, cut)'),
+  one('ondemand/scorer.js', 'frames wanted not sent', 'Uint32Array.of(wants)', 'Uint32Array.of(3)'),
   one('ondemand/scorer.js', 'jobs not offset', 'offset: 16 * from', 'offset: 0'),
   one('ondemand/scorer.js', 'last orientations of a job left out',
     'Math.ceil(length / 64)', 'Math.floor(length / 64)'),
@@ -176,7 +199,7 @@ try {
     await browser.page.goto('/web/tests/blank.html');
     const call = caller(browser.page, prefix);
     const own = file.includes('export') ? 'saved' : file.includes('scor') ? 'scores'
-      : file.includes('overlay') ? 'tint' : file.includes('lookup') ? 'looking' : file.includes('bounded') ? 'picture: ' : 'vectors';
+      : file.includes('overlay') ? 'tint' : file.includes('lookup') ? 'looking' : file.includes('frame') ? 'the wide frame' : file.includes('bounded') ? 'picture: ' : 'vectors';
     const ordered = [...list].sort((a, b) => b[0].startsWith(own) - a[0].startsWith(own));
     for (const [name, check] of ordered) {
       try {

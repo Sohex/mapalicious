@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as g from '../../geometry.js';
+import { wideFrame } from '../../projections/frame.js';
 
 const W = Math.sqrt(3);
 const near = (got, want, within = 1e-12) => {
@@ -122,4 +123,17 @@ test('a lookup is bilinear between the nodes', () => {
     near(g.lookup(vectors, x, y, grid), unit(field(x, y)), 1e-6);
     near(g.lookup(vectors, x + 2 * W, y, grid), unit(field(x, y)), 1e-6);
   }
+});
+
+test('the wide frame lies in the plane at 30 degrees, from the middle of the bottom side', () => {
+  near(wideFrame(0, g).box, [0, 0, 2, W / 2]);
+  // Its corner, at no slide, is the lattice point the classic frame has there.
+  near(wideFrame(0, g).classic(0, 0), [W / 2, 0]);
+  // One across and one up, turned a twelfth of a turn anticlockwise.
+  near(wideFrame(0, g).classic(1, 0), [W, 0.5]);
+  near(wideFrame(0, g).classic(0, 1), [W / 2 - 0.5, W / 2]);
+  // A slide is a step across.
+  near(wideFrame(0.75, g).classic(0.25, 0.5), wideFrame(0, g).classic(1, 0.5));
+  assert.equal(wideFrame(0.3125, g).hash([0.5, -0.5, 0.5, -0.5]),
+    '#p=tetra-rect&q=0.5,-0.5,0.5,-0.5&slide=0.3125');
 });

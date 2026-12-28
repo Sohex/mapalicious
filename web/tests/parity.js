@@ -5,6 +5,7 @@
 import { createRenderer } from '../renderer.js';
 import { readPicture } from '../picture.js';
 import { library } from '../projections/start.js';
+import { wideFrame } from '../projections/frame.js';
 import * as geometry from '../geometry.js';
 import { WIDTH } from '../generated.js';
 import { parseNpy } from './npy.js';
@@ -76,6 +77,29 @@ export async function grid() {
   }
   errors.sort((a, b) => a - b);
   return { nodes: (GRID.columns + 1) * (GRID.rows + 1), median: errors[count >> 1], max: errors.at(-1) };
+}
+
+// How far the shader's wide frame is from the library's, at the slides of
+// frames.json, and how far the grid that dragging looks in is, seen through the
+// frame's classic().
+export async function slid() {
+  const gpu = await renderer();
+  const frames = await (await fetch(new URL('./frames.json', import.meta.url))).json();
+  const table = await gpu.inverse(gridPoints(), matrix(IDENTITY));
+  const errors = [];
+  const found = { count: 0, worst: 0 };
+  for (const { slide, points } of frames) {
+    const got = await gpu.inverse(Float32Array.from(points.flatMap(p => [p[0], p[1]])),
+      matrix(IDENTITY), undefined, slide);
+    const frame = wideFrame(slide, geometry);
+    points.forEach(([x, y, ...want], i) => {
+      found.count++;
+      found.worst = Math.max(found.worst, distance(got, 4 * i, want, 0));
+      errors.push(distance(lookup(table, ...frame.classic(x, y)), 0, want, 0));
+    });
+  }
+  errors.sort((a, b) => a - b);
+  return { ...found, median: errors[errors.length >> 1], max: errors.at(-1) };
 }
 
 async function load(url) {
@@ -155,9 +179,10 @@ function compare(got, want, width) {
 
 // The renderer's view and box of the map an orientation file asks for.
 async function asked(gpu, orientation) {
-  const { projection, quaternion, net } = projections.parse(orientation);
+  const { projection, quaternion, net, slide } = projections.parse(orientation);
   const map = projection === 'tetra-rect' ? null : await projections.load(projection, net, gpu);
-  return { kind: map?.kind, box: map?.box ?? TETRA, rotation: matrix(quaternion) };
+  const box = map?.box ?? (slide === null ? TETRA : wideFrame(slide, geometry).box);
+  return { kind: map?.kind, box, rotation: matrix(quaternion), slide };
 }
 
 // The view that shows a map's box and nothing else, as the command line draws.
@@ -215,6 +240,17 @@ export async function beyond({ white, picture, width, height }) {
   const corner = [...around.slice(0, 3)];
   const centre = 4 * (Math.floor(height / 2) * width + Math.floor(width / 2));
 
+  // The wide frame's own edges, 2 across and sqrt(3)/2 up: places just inside
+  // and just beyond them.
+  const view2 = { ...exactly(width, height, matrix(IDENTITY), false), slide: 0.8125,
+    origin: [0, 1], step: [2.2 / width, -1 / height] };
+  const drawn = await draw(width, height, view2);
+  const at = (x, y) => {
+    const i = 4 * (Math.floor((1 - y) * height) * width + Math.floor(x / 2.2 * width));
+    return [...drawn.slice(i, i + 3)];
+  };
+  const edges = { inside: [at(1.9, 0.5), at(1, 0.85)], outside: [at(2.1, 0.5), at(1, 0.9)] };
+
   await load(picture);
   const view = exactly(width, height, matrix(IDENTITY), true);
   view.dim = 0;
@@ -223,6 +259,7 @@ export async function beyond({ white, picture, width, height }) {
   const there = await draw(width, height, { ...view, origin: [-WIDTH, 2] });
   const further = await draw(width, height, { ...view, origin: [WIDTH, 4] });
   return {
+    edges,
     corner,
     centre: [...around.slice(centre, centre + 3)],
     left: compare(there, here, width),
@@ -278,13 +315,13 @@ const pixelsOf = async url => {
 const WORLDS = ['vesper', 'earth-blue-marble', 'earth-natural-earth', 'synth-height',
   'synth-labelled', 'synth-parchment', 'synth-political'];
 
-// The largest of the differences in each of the three scores: of `got`, four
-// numbers to an orientation, from `want`, three.
-function worst(got, want) {
-  const most = [0, 0, 0];
+// The largest of the differences in each score: of `got`, four numbers to an
+// orientation, from `want`, `each` to one.
+function worst(got, want, each = 3) {
+  const most = Array(each).fill(0);
   for (let i = 0; i < want.length; i++) {
-    const off = Math.abs(got[4 * Math.floor(i / 3) + i % 3] - want[i]);
-    most[i % 3] = Math.max(most[i % 3], Number.isNaN(off) ? 1e9 : off);
+    const off = Math.abs(got[4 * Math.floor(i / each) + i % each] - want[i]);
+    most[i % each] = Math.max(most[i % each], Number.isNaN(off) ? 1e9 : off);
   }
   return most;
 }
@@ -322,7 +359,16 @@ export async function scores() {
       for (let c = 0; c < 4; c++) turns[i + c] /= length;
     }
     const scorer = await createScorer(gpu.device, code, world);
-    const rust = worst(await scorer.score(turns), await worker.call('check', turns));
+    const both = await scorer.score(turns);
+    const rust = worst(both, await worker.call('check', turns), 4);
+    // One frame's cut at a time: it is the same, and the other is not worked
+    // out.
+    const alone = [];
+    for (const [wants, wanted, other] of [[1, 0, 3], [2, 3, 0]]) {
+      const got = await scorer.score(turns, wants);
+      alone.push(got.every((v, i) => (i % 4 === other ? v === 0
+        : i % 4 === wanted || i % 4 === 1 || i % 4 === 2 ? v === both[i] : true)));
+    }
     scorer.destroy();
 
     // Nothing is land: nothing is cut, or distorted.
@@ -330,7 +376,7 @@ export async function scores() {
       { ...world, bits: new Uint32Array(world.bits.length) });
     const none = Array.from(await sea.score(turns.slice(0, 16)));
     sea.destroy();
-    return { fixtures, rust, none: Math.max(...none.map(v => (Number.isNaN(v) ? 1e9 : Math.abs(v)))) };
+    return { fixtures, rust, alone, none: Math.max(...none.map(v => (Number.isNaN(v) ? 1e9 : Math.abs(v)))) };
   } finally {
     worker.close();
   }
@@ -356,12 +402,12 @@ export async function exported({ picture, cli, orientation, graticule, side }) {
   await gpu.setPicture(canvas);
   const want = await decoded(cli);
   const { width, height } = want;
-  const { kind, box, rotation } = await asked(gpu, orientation);
+  const { kind, box, rotation, slide } = await asked(gpu, orientation);
   const drawn = async side => {
     const pixels = new Uint8ClampedArray(4 * width * height);
     await drawTiles({
       renderer: gpu, format, width, height, box, side,
-      view: { kind, rotation, graticule, dpr: 1, dim: 0.6 },
+      view: { kind, rotation, graticule, dpr: 1, dim: 0.6, slide },
       put: (from, tile) => {
         for (let y = 0; y < tile.height; y++) {
           pixels.set(from.subarray(4 * y * tile.width, 4 * (y + 1) * tile.width),
@@ -403,19 +449,19 @@ export async function solves({ mask, seeds }) {
           if (op === 'finish') searched = performance.now();
           return worker.call(op, ...args);
         },
-        score: async turns => {
+        score: async (turns, wants) => {
           const began = performance.now();
-          const scores = await scorer.score(turns);
+          const scores = await scorer.score(turns, wants);
           times.score += performance.now() - began;
           times.waits++;
           return scores;
         },
-        batch: world.batch, progress: () => {}, cancelled: () => false,
+        batch: world.batch, wants: world.wants, progress: () => {}, cancelled: () => false,
       });
       scorer.destroy();
       times.finish = performance.now() - searched;
       times.all = performance.now() - start;
-      found.push({ ...answer.score, times });
+      found.push({ ...answer.score, wide: answer.slide !== null, times });
     }
     return found;
   } finally {
@@ -547,8 +593,12 @@ export async function tinted({ grey, mask, cli, orientation, aside = false }) {
   const { width, height } = want;
   const map = await asked(gpu, orientation);
   const view = whole(map, width, height, false);
-  // (WIDTH, 1), which a tetrahedral map repeats by.
-  if (aside) view.origin = [view.origin[0] + map.box[2], view.origin[1] + map.box[3]];
+  // (WIDTH, 1), which a tetrahedral map repeats by, or 2 across for its wide
+  // frame.
+  if (aside) {
+    const up = map.slide === null ? map.box[3] : 0;
+    view.origin = [view.origin[0] + map.box[2], view.origin[1] + up];
+  }
   const [tints, tint] = await Promise.all(['tints', 'overlay'].map(async name =>
     (await fetch(new URL(`../ondemand/${name}.wgsl`, import.meta.url))).text()));
   const overlay = createOverlay(gpu.device, 'rgba8unorm', tints + tint);

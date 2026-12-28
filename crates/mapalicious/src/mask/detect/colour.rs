@@ -1,6 +1,9 @@
 //! The colours of a picture, gathered into cells of near-alike ones, and what
 //! each says about land.
 
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
 use super::ColourGroup;
 use super::grid::Grid;
 use super::steps::{LAND, SEA, UNSURE};
@@ -221,15 +224,23 @@ impl Colours {
         self.of.iter().map(|&c| by_cell[usize::from(c)]).collect()
     }
 
+    /// The cells, to be taken the largest area first, then by colour, then in
+    /// order. A heap, which adds far less to the browser's download than a
+    /// sort.
+    pub(super) fn commonest(&self) -> BinaryHeap<(u64, Reverse<[u8; 3]>, Reverse<usize>)> {
+        (self.cells.iter().enumerate())
+            .map(|(i, c)| (c.area, Reverse(c.rgb), Reverse(i)))
+            .collect()
+    }
+
     /// The cells sorted into a few groups of like colour: the commonest first,
     /// each joining the group it is near or else starting one, while there is
     /// room, and otherwise the nearest.
     fn cluster(&self) -> Vec<usize> {
-        let mut order: Vec<usize> = (0..self.cells.len()).collect();
-        order.sort_by_key(|&i| (std::cmp::Reverse(self.cells[i].area), self.cells[i].rgb));
+        let mut order = self.commonest();
         let mut firsts: Vec<Lab> = Vec::new();
         let mut group = vec![0; self.cells.len()];
-        for i in order {
+        while let Some((_, _, Reverse(i))) = order.pop() {
             let lab = self.cells[i].lab;
             let away = |g: usize| lab.distance(firsts[g]);
             let nearest = (0..firsts.len()).min_by(|&g, &h| away(g).total_cmp(&away(h)));

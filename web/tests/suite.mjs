@@ -8,13 +8,16 @@ import { join } from 'node:path';
 import { root } from './harness.mjs';
 import { writePng } from './png.mjs';
 
-const ORIENTATION = q => JSON.stringify(
-  { version: 1, projection: 'tetra-rect', mesh: 'n16-w0.5-smooth', quaternion: q });
+const ORIENTATION = (q, slide) => JSON.stringify({ version: 1, projection: 'tetra-rect',
+  mesh: 'n16-w0.5-smooth', quaternion: q, ...slide !== undefined && { frame: 'wide', slide } });
 
-// Rest, and an arbitrary turn that shows both poles and the antimeridian.
+// Rest, an arbitrary turn that shows both poles and the antimeridian, and the
+// same in the wide frame.
+const TURNED = [0.7933533, 0.2126311, 0.5533, -0.1394];
 const ORIENTATIONS = {
   rest: ORIENTATION([1, 0, 0, 0]),
-  turned: ORIENTATION([0.7933533, 0.2126311, 0.5533, -0.1394]),
+  turned: ORIENTATION(TURNED),
+  wide: ORIENTATION(TURNED, 0.8125),
 };
 
 // The pictures of the command line that the viewer is compared with, and how far
@@ -55,7 +58,8 @@ const PICTURES = [
     mean: 0.65, flat: 2, max: 40, over: 0.012 },
   // Nine texels to a pixel: the viewer's levels of detail against the command
   // line's averaging, which blur differently.
-  { name: 'shrunk', source: 'ripples', width: 160, graticule: false,
+  // In the wide frame as many pixels to a face side are 2 / sqrt(3) as wide.
+  { name: 'shrunk', source: 'ripples', width: 160, wideWidth: 185, graticule: false,
     mean: 3.5, flat: 26, max: 26, over: 0.25 },
 ];
 
@@ -119,7 +123,8 @@ export async function prepare(files) {
       const file = `${cases.length}`;
       await writeFile(join(files, `${file}.json`), orientation);
       execFileSync(binary, ['render', join(files, `${picture.source}.png`),
-        '--orientation', join(files, `${file}.json`), '--width', `${picture.width}`,
+        '--orientation', join(files, `${file}.json`),
+        '--width', `${turn === 'wide' && picture.wideWidth || picture.width}`,
         ...picture.graticule ? [] : ['--no-graticule'], '-o', join(files, `cli-${file}.png`)],
       { stdio: ['ignore', 'ignore', 'pipe'] });
       cases.push({
@@ -176,8 +181,16 @@ export async function prepare(files) {
       },
     });
   }
+  // And the wide frame's.
+  await writeFile(join(files, 'tint-wide.json'), ORIENTATIONS.wide);
+  execFileSync(binary, ['render', join(files, 'land.png'), '--orientation',
+    join(files, 'tint-wide.json'), '--width', '1400', '--no-graticule',
+    '-o', join(files, 'cli-tint-wide.png')], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const wide = { ...tints[0].args, orientation: ORIENTATIONS.wide, cli: '/scratch/cli-tint-wide.png' };
+  tints.push({ name: 'tetra-rect, wide', args: wide });
   // The repeats beyond the tetrahedral map's edges, a period to the right.
   tints.push({ name: 'tetra-rect, a repeat', args: { ...tints[0].args, aside: true } });
+  tints.push({ name: 'tetra-rect, wide, a repeat', args: { ...wide, aside: true } });
   return { cases, binary, tints };
 }
 
@@ -205,8 +218,10 @@ export function checks({ cases, tints }) {
       for (const [world, worst] of Object.entries(got.fixtures)) {
         report(`${world}: cut, shape, mis-scaled off the fixtures by ${shown(worst)}`);
       }
-      report(`off the Rust on the page's samples by ${shown(got.rust)}`);
+      report(`off the Rust on the page's samples, and the wide cut, by ${shown(got.rust)}`);
       assert.equal(Object.keys(got.fixtures).length, 8);
+      assert.deepEqual(got.alone, [true, true]);
+      assert.equal(got.rust.length, 4);
       for (const worst of [...Object.values(got.fixtures), got.rust]) {
         for (const off of worst) assert.ok(off <= 2e-3, JSON.stringify(got));
       }
@@ -214,7 +229,7 @@ export function checks({ cases, tints }) {
     }],
     // Small tiles, so that there are many of them and many edges.
     ...cases.filter(c => c.name === 'graticule, turned' || c.name === 'smooth, turned'
-      || c.name === 'lambert, graticule' || c.name === 'dymaxion, its own net, graticule')
+      || c.name === 'graticule, wide' || c.name === 'lambert, graticule' || c.name === 'dymaxion, its own net, graticule')
       .map(c => [`saved in tiles: ${c.name}`, async (call, report) => {
         const got = await call('exported', { ...c.args, side: 130 });
         report(`against the command line: mean ${got.against.mean.toFixed(3)}, worst `
@@ -234,6 +249,13 @@ export function checks({ cases, tints }) {
       assert.ok(got.rest < 1e-5, `at rest ${got.rest}`);
       assert.equal(got.turned.length, 5);
       for (const turned of got.turned) assert.ok(turned < 1e-5, `turned ${turned}`);
+    }],
+    ['the wide frame', async (call, report) => {
+      const got = await call('slid');
+      report(`${got.count} points: the shader ${got.worst.toExponential(2)} off the library; `
+        + `looked up, median ${got.median.toExponential(2)}, worst ${got.max.toExponential(2)}`);
+      assert.equal(got.count, 645);
+      assert.ok(got.worst < 1e-5 && got.median < 2e-5 && got.max < 1.5e-3, JSON.stringify(got));
     }],
     ['the grid for dragging', async (call, report) => {
       const got = await call('grid');
@@ -295,7 +317,8 @@ export function checks({ cases, tints }) {
       // Every coast is between land and sea, at the edges and cuts too: but for
       // small islands, and along Equal Earth's pole lines, each of which is
       // one point of the globe drawn out, land and sea by turns.
-      assert.ok(got.alone <= ({ 'tetra-rect': 20, 'equal-earth': 300 }[name] ?? 0),
+      const most = name.startsWith('tetra') && !args.aside ? 20 : { 'equal-earth': 300 }[name] ?? 0;
+      assert.ok(got.alone <= most,
         JSON.stringify(got));
       // The map's outline shows through the tint: 0.45 of the tint on it, less
       // than all where part of a pixel is on it.
@@ -323,6 +346,8 @@ export function checks({ cases, tints }) {
       // White, 0.6 of the way to the background (13, 16, 21).
       assert.deepEqual(got.corner, [110, 112, 115]);
       assert.deepEqual(got.centre, [255, 255, 255]);
+      for (const colour of got.edges.inside) assert.deepEqual(colour, [255, 255, 255]);
+      for (const colour of got.edges.outside) assert.deepEqual(colour, [110, 112, 115]);
       for (const side of [got.left, got.right]) {
         assert.ok(side.mean < 0.05 && side.max <= 4, JSON.stringify(side));
       }

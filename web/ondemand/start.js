@@ -12,6 +12,7 @@ const FILES = {
   flow: at('./flow.js'),
   calls: at('./calls.js'),
   search: at('./search.js'),
+  frame: at('../projections/frame.js'),
   scorer: at('./scorer.js'),
   overlay: at('./overlay.js'),
   worker: at('./worker.js'),
@@ -43,11 +44,12 @@ export async function start(app) {
   let flow = null, save = null;
 
   async function loadFlow() {
-    const [{ createFlow }, { connect }, search, { createScorer }, { createOverlay }, ...texts]
-      = await Promise.all([
-        import(FILES.flow), import(FILES.calls), import(FILES.search), import(FILES.scorer),
-        import(FILES.overlay), text(FILES.score), text(FILES.tints), text(FILES.tint),
-      ]);
+    const [{ createFlow }, { connect }, search, { createScorer }, { createOverlay },
+      { setFrame }, ...texts] = await Promise.all([
+      import(FILES.flow), import(FILES.calls), import(FILES.search), import(FILES.scorer),
+      import(FILES.overlay), import(FILES.frame), text(FILES.score), text(FILES.tints),
+      text(FILES.tint),
+    ]);
     const [score, tints, tint] = texts;
     return createFlow(app, {
       dialog, element, connect, score, format, read, wasm: FILES.wasm, searches: FILES.searches,
@@ -62,6 +64,8 @@ export async function start(app) {
       drive: search.drive,
       pieces: search.pieces,
       turnTo: search.turnTo,
+      slideBetween: search.slideBetween,
+      setFrame,
       batch: search.BATCH,
       savePicture: () => api.export(),
     });

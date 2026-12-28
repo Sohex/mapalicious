@@ -17,8 +17,7 @@ const near = (got, want, within = 1e-15) => {
 };
 
 for (const each of cases) {
-  const { name, text, quaternion, projection = 'tetra-rect', net } = each;
-  const error = each.error ?? each.viewer_error;
+  const { name, text, quaternion, projection = 'tetra-rect', net, slide = null, error } = each;
   test(`orientation file: ${name}`, () => {
     if (error) {
       assert.throws(() => parse(text), e => e.message.includes(error)
@@ -28,6 +27,7 @@ for (const each of cases) {
       near(got.quaternion, quaternion);
       assert.equal(got.projection, projection);
       assert.deepEqual(got.net, net ?? null);
+      assert.equal(got.slide, slide);
     }
   });
 }
@@ -41,11 +41,21 @@ test('what is written is the documented layout, and reads back', () => {
   for (const projection of PROJECTIONS) {
     const net = projection === 'dymaxion' ? STANDARD : null;
     const written = file.formatOrientation(projection, q, { cut: 0.1 }, net);
-    assert.deepEqual(parse(written), { projection, quaternion: q, net, score: { cut: 0.1 } });
+    assert.deepEqual(parse(written),
+      { projection, quaternion: q, net, score: { cut: 0.1 }, slide: null });
     const keys = ['version', 'projection', projection === 'tetra-rect' && 'mesh', 'quaternion',
       net && 'net', 'score'].filter(Boolean);
     assert.deepEqual(Object.keys(JSON.parse(written)), keys);
   }
+  // A wide frame's file is laid out as the command line writes it, and no other
+  // projection has a frame to write.
+  const wide = file.formatOrientation('tetra-rect', q, null, null, 0.3125);
+  assert.deepEqual(Object.keys(JSON.parse(wide)),
+    ['version', 'projection', 'mesh', 'frame', 'slide', 'quaternion']);
+  assert.deepEqual([JSON.parse(wide).frame, parse(wide).slide], ['wide', 0.3125]);
+  // A slide of nothing is still the wide frame.
+  assert.equal(parse(file.formatOrientation('tetra-rect', q, null, null, 0)).slide, 0);
+  assert.ok(!/frame|slide/.test(file.formatOrientation('lambert', q, null, null, 0.5)));
   // Only the Dymaxion has a net.
   assert.ok(!file.formatOrientation('butterfly', q, null, STANDARD).includes('net'));
   assert.ok(!file.formatOrientation('dymaxion', q).includes('net'));
@@ -71,7 +81,15 @@ test('the address carries the projection, and the Dymaxion its net', () => {
   assert.deepEqual([got.projection, got.net], ['dymaxion', net]);
   for (const projection of PROJECTIONS) {
     assert.deepEqual(parseProjected(file.formatHash(projection, [1, 0, 0, 0])),
-      { projection, quaternion: [1, 0, 0, 0], net: null });
+      { projection, quaternion: [1, 0, 0, 0], net: null, slide: null });
+  }
+  // The tetrahedral rectangle's wide frame, which the others have not.
+  for (const slide of [0, 0.3125, 1.999]) {
+    assert.equal(parseProjected(`#p=tetra-rect&q=1,0,0,0&slide=${slide}`).slide, slide);
+  }
+  assert.equal(parseProjected('#p=lambert&q=1,0,0,0&slide=0.5').slide, null);
+  for (const slide of ['2', '-0.5', 'x', 'NaN', '']) {
+    assert.equal(parseProjected(`#p=tetra-rect&q=1,0,0,0&slide=${slide}`), null, slide);
   }
   // A net means nothing to the others.
   assert.equal(parseProjected('#p=lambert&q=1,0,0,0&net=1').net, null);

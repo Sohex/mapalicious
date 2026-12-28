@@ -10,9 +10,9 @@
 )]
 
 use mapalicious::{
-    CONFIDENT, DetectOptions, Detection, FrameChoice, Ice, Image, LandMask, Orientation, Samples,
-    Score, Search, SearchOptions, Solver, TetraRect, confidence_report, detect_land, land_warning,
-    on_white, verdict,
+    CONFIDENT, DetectOptions, Detection, Frame, FrameChoice, Ice, Image, LandMask, Orientation,
+    Samples, Score, Search, SearchOptions, Solver, TetraRect, confidence_report, detect_land,
+    land_warning, on_white, verdict,
 };
 use wasm_bindgen::prelude::*;
 
@@ -259,6 +259,8 @@ pub struct Answer {
     pub cut: f64,
     pub shape_excess: f64,
     pub misscaled: f64,
+    /// The wide frame's slide, or nothing for the classic frame.
+    pub slide: Option<f64>,
     /// What there is to say of it, a line each.
     pub verdict: String,
 }
@@ -272,6 +274,19 @@ pub struct Solve {
     mask: LandMask,
     samples: Samples,
     judge: Option<Samples>,
+    classic_alone: bool,
+}
+
+/// The frames that may be solved for, as the page numbers them.
+const FRAMES: [FrameChoice; 3] = [FrameChoice::Auto, FrameChoice::Classic, FrameChoice::Wide];
+
+/// The frames as bits: 1 for the classic one and 2 for the wide.
+fn bits(frames: FrameChoice) -> u32 {
+    match frames {
+        FrameChoice::Auto => 3,
+        FrameChoice::Classic => 1,
+        FrameChoice::Wide => 2,
+    }
 }
 
 /// Orientations from `w, x, y, z` in turn.
@@ -289,16 +304,17 @@ fn orientations(quaternions: &[f32]) -> Result<Vec<Orientation>, String> {
 
 #[wasm_bindgen]
 impl Solve {
-    /// `batch` is the most orientations to ask for at once.
+    /// `batch` is the most orientations to ask for at once, and `frame` the
+    /// frames to search: either (0), the classic one (1) or the wide one (2).
     #[wasm_bindgen(constructor)]
-    pub fn new(land: &Land, seed: u32, batch: usize) -> Result<Solve, String> {
+    pub fn new(land: &Land, seed: u32, batch: usize, frame: usize) -> Result<Solve, String> {
+        let frame = *FRAMES.get(frame).ok_or("there is no such frame")?;
         let mask = land.mask().clone();
-        let samples = Samples::classic(&TetraRect::new());
+        let samples = Samples::new(&TetraRect::new());
         // Refuses a world with nothing to choose.
         Solver::new(&mask, &samples).map_err(|e| e.to_string())?;
         let options = SearchOptions {
-            // The page draws no other frame yet.
-            frame: FrameChoice::Classic,
+            frame,
             seed: seed.into(),
             batch,
             ..SearchOptions::default()
@@ -308,6 +324,7 @@ impl Solve {
             mask,
             samples,
             judge: None,
+            classic_alone: frame == FrameChoice::Classic,
         })
     }
 
@@ -327,6 +344,33 @@ impl Solve {
         self.samples.packed().marks
     }
 
+    #[must_use]
+    pub fn sides(&self) -> Vec<f32> {
+        self.samples.packed().sides
+    }
+
+    #[must_use]
+    pub fn banks(&self) -> Vec<f32> {
+        self.samples.packed().banks
+    }
+
+    #[must_use]
+    pub fn each(&self) -> usize {
+        self.samples.packed().each
+    }
+
+    #[must_use]
+    pub fn long_share(&self) -> f32 {
+        self.samples.packed().long_share
+    }
+
+    /// The frames the batch that is out is to be scored for: 1 for the classic
+    /// one, 2 for the wide one, or both, 3.
+    #[must_use]
+    pub fn wants(&self) -> u32 {
+        bits(self.search.wants())
+    }
+
     /// The orientations to score next, `w, x, y, z` each.
     #[allow(clippy::cast_possible_truncation, reason = "to the shader's precision")]
     pub fn next_batch(&mut self) -> Option<Vec<f32>> {
@@ -340,22 +384,32 @@ impl Solve {
     }
 
     /// The scores of the batch that is out: cut, shape excess, mis-scaled and
-    /// one number not read, for each.
+    /// the wide frame's cut, for each. A cut that was not
+    /// [`wanted`](Self::wants) is not read.
     pub fn supply(&mut self, scores: &[f32]) -> Result<(), String> {
-        let scores: Vec<Score> = scores
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|s| Score {
-                cut: s[0].into(),
+        let wants = self.search.wants();
+        let (mut all, mut wide) = (Vec::new(), Vec::new());
+        for s in scores.as_chunks::<4>().0 {
+            let cut = if wants == FrameChoice::Wide {
+                s[3]
+            } else {
+                s[0]
+            };
+            all.push(Score {
+                cut: cut.into(),
                 shape_excess: s[1].into(),
                 misscaled: s[2].into(),
-            })
-            .collect();
-        if self.search.next_batch().map(<[_]>::len) != Some(scores.len()) {
+            });
+            wide.push(s[3].into());
+        }
+        if self.search.next_batch().map(<[_]>::len) != Some(all.len()) {
             return Err("a score is wanted for each orientation of the batch".to_owned());
         }
-        self.search.supply(&scores);
+        if wants == FrameChoice::Auto {
+            self.search.supply_both(&all, &wide);
+        } else {
+            self.search.supply(&all);
+        }
         Ok(())
     }
 
@@ -367,16 +421,25 @@ impl Solve {
     /// Works out what [`finish`](Self::finish) judges by, which may be done
     /// while a batch is being scored.
     pub fn prepare(&mut self) {
-        self.judge
-            .get_or_insert_with(|| Samples::dense_classic(&TetraRect::new()));
+        if self.judge.is_none() {
+            self.judge = Some(self.dense());
+        }
+    }
+
+    /// The samples to judge by, with the wide frame's border if it is searched
+    /// for: that takes longer to make than all the rest.
+    fn dense(&self) -> Samples {
+        let map = TetraRect::new();
+        if self.classic_alone {
+            Samples::dense_classic(&map)
+        } else {
+            Samples::dense(&map)
+        }
     }
 
     /// Scores what the search arrived at exactly, and chooses.
     pub fn finish(mut self) -> Result<Answer, String> {
-        let judge = self
-            .judge
-            .take()
-            .unwrap_or_else(|| Samples::dense_classic(&TetraRect::new()));
+        let judge = self.judge.take().unwrap_or_else(|| self.dense());
         let solver = Solver::new(&self.mask, &judge).map_err(|e| e.to_string())?;
         let found = self
             .search
@@ -387,19 +450,26 @@ impl Solve {
             cut: found.score.cut,
             shape_excess: found.score.shape_excess,
             misscaled: found.score.misscaled,
+            slide: match found.frame {
+                Frame::Classic => None,
+                Frame::Wide(slide) => Some(slide.get()),
+            },
             verdict: verdict(&found).join("\n"),
         })
     }
 
-    /// Scores orientations on the CPU on the samples the shader is given, three
-    /// numbers to each. For testing the shader.
+    /// Scores orientations on the CPU on the samples the shader is given, four
+    /// numbers to each, the last the wide frame's cut. For testing the
+    /// shader.
     pub fn score_exactly(&self, quaternions: &[f32]) -> Result<Vec<f64>, String> {
         let solver = Solver::new(&self.mask, &self.samples).map_err(|e| e.to_string())?;
         Ok(orientations(quaternions)?
             .into_iter()
             .flat_map(|q| {
                 let s = solver.score(q);
-                [s.cut, s.shape_excess, s.misscaled]
+                // The samples have a wide border.
+                let wide = solver.score_wide(q).map_or(0.0, |(wide, _)| wide.cut);
+                [s.cut, s.shape_excess, s.misscaled, wide]
             })
             .collect())
     }

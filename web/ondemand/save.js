@@ -18,6 +18,7 @@ export function createSave(app, parts) {
         renderer, format: format(), width: wide, box,
         view: {
           kind, rotation: geometry.matrix(app.state.q), dpr: 1, graticule: grid, dim: app.dim,
+          slide: app.state.frame?.slide,
         },
       });
       app.download(blob, 'map.png');

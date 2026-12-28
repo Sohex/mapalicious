@@ -348,6 +348,7 @@ async function address(page) {
 
 // The point of the globe at CSS pixel (x, y) of the page in projection `name`
 // turned by q, worked out with its shader, and how far inside the border it is.
+// The tetrahedral map is in the frame that the address says.
 const pointAt = (page, name, q, x, y) => page.run(async (name, q, x, y) => {
   const { createRenderer } = await import('/web/renderer.js');
   const { library } = await import('/web/projections/start.js');
@@ -357,10 +358,13 @@ const pointAt = (page, name, q, x, y) => page.run(async (name, q, x, y) => {
     : await (window.testLibrary ??= await library(g)).load(name, null, window.testRenderer);
   const canvas = document.getElementById('map');
   const view = JSON.parse(canvas.dataset.view);
+  const slide = map ? null : /slide=([^&]+)/.exec(location.hash)?.[1] ?? null;
+  const box = slide === null ? map?.box
+    : (await import('/web/projections/frame.js')).wideFrame(+slide, g).box;
   const point = g.toPlane(view, canvas.width, canvas.height,
-    x * devicePixelRatio, y * devicePixelRatio, map?.box);
+    x * devicePixelRatio, y * devicePixelRatio, box);
   const got = await window.testRenderer.inverse(
-    Float32Array.from(point), g.matrix(q), map?.kind);
+    Float32Array.from(point), g.matrix(q), map?.kind, slide === null ? null : +slide);
   return [...got];
 }, [name, q, x, y]);
 const globe = async (...args) => (await pointAt(...args)).slice(0, 3);
@@ -402,11 +406,13 @@ gpuTest('the picker is worked by keyboard, and says what each map is', async () 
   assert.deepEqual(await about(), [first, false, false, 'Projection']);
 });
 
-for (const name of ['tetra-rect', ...OTHERS]) {
-  gpuTest(`${name}: a drag keeps the grabbed point under the cursor, and the keys work`, async () => {
+for (const [name, frame = ''] of [['tetra-rect'], ['tetra-rect', '&slide=0.8125'],
+  ...OTHERS.map(name => [name])]) {
+  const label = frame ? `${name}, wide` : name;
+  gpuTest(`${label}: a drag keeps the grabbed point under the cursor, and the keys work`, async () => {
     const { page } = browser;
     await page.viewport(1100, 750);
-    await viewer(page, `#p=${name}&q=1,0,0,0`);
+    await viewer(page, `#p=${name}&q=1,0,0,0${frame}`);
     const [from, to] = PLACES[name];
     const rest = [1, 0, 0, 0];
     for (const place of [from, to]) assert.ok((await pointAt(page, name, rest, ...place))[3] >= 0);
@@ -472,6 +478,66 @@ gpuTest('a drag from outside, off the map or across a gap does not jump', async 
   const entered = await globe(page, name, rest, ...a);
   const came = await after(outside, a, near);
   assert.ok(apart(entered, await globe(page, name, came.q, ...near)) < 2e-3);
+});
+
+gpuTest('the wide frame comes by a link or a file, is kept, and gives way', async () => {
+  const { page } = browser;
+  await page.viewport(900, 600);
+  const link = '#p=tetra-rect&q=0.5,-0.5,0.5,-0.5&slide=0.8125';
+  // The middle of each frame, which a view shows the whole of at rest.
+  const [classic, wide] = [[Math.sqrt(3) / 2, 0.5], [1, Math.sqrt(3) / 4]];
+  const shows = async (hash, [x, y]) => {
+    await until(page, (hash, x, y) => {
+      const view = JSON.parse(document.getElementById('map').dataset.view ?? '{}');
+      return location.hash === hash && view.zoom === 1
+        && Math.abs(view.x - x) < 1e-9 && Math.abs(view.y - y) < 1e-9;
+    }, [hash, x, y]);
+  };
+  const go = hash => page.run(hash => { location.hash = hash; }, [hash]);
+  await viewer(page, link);
+  await shows(link, wide);
+  await choose(page, 'lambert');
+  await choose(page, 'tetra-rect');
+  await shows(link, wide);
+  // A classic link, in each of its forms.
+  await go('#q=1,0,0,0');
+  await shows('#q=1,0,0,0', classic);
+  await go('#p=tetra-rect&q=1,0,0,0&slide=0');
+  await shows('#p=tetra-rect&q=1,0,0,0&slide=0', wide);
+  await go('#p=tetra-rect&q=0,1,0,0');
+  await shows('#q=0,1,0,0', classic);
+  await go(link);
+  await shows(link, wide);
+  await page.run(() => document.getElementById('reset').click());
+  await shows('#q=1,0,0,0', classic);
+  // From another projection, a wide link brings the frame with it.
+  await choose(page, 'lambert');
+  await go(link);
+  await shows(link, wide);
+
+  // A file of the wide frame opens in it, and saves as it was.
+  await go('#q=1,0,0,0');
+  await shows('#q=1,0,0,0', classic);
+  const file = { version: 1, projection: 'tetra-rect', mesh: 'n16-w0.5-smooth', frame: 'wide',
+    slide: 1.703125, quaternion: [0.5, 0.5, -0.5, 0.5] };
+  await writeFile(join(files, 'wide.json'), JSON.stringify(file));
+  await drop(page, '/scratch/wide.json', 'wide.json');
+  await shows('#p=tetra-rect&q=0.5,0.5,-0.5,0.5&slide=1.703125', wide);
+  const saved = await page.run(async () => {
+    const got = new Promise(done => {
+      const make = URL.createObjectURL;
+      URL.createObjectURL = blob => { blob.text().then(done); return make(blob); };
+    });
+    HTMLAnchorElement.prototype.click = () => {};
+    document.getElementById('save').click();
+    return got;
+  });
+  assert.deepEqual(JSON.parse(saved), file);
+  // And a classic one's file has neither.
+  await writeFile(join(files, 'classic.json'), JSON.stringify({ version: 1,
+    projection: 'tetra-rect', mesh: 'n16-w0.5-smooth', quaternion: [1, 0, 0, 0] }));
+  await drop(page, '/scratch/classic.json', 'classic.json');
+  await shows('#q=1,0,0,0', classic);
 });
 
 gpuTest('each projection keeps its own turn and view', async () => {

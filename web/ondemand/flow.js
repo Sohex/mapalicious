@@ -6,7 +6,9 @@ const SEED = 0;
 // The one whose search is scored on the card. The others' are in a module of
 // their own, and run in the worker.
 const TETRA = 'tetra-rect';
-// How long the map takes to go, and to come back, for a change of net.
+// The choice of its frames, numbered as the worker's `start` takes them.
+const CHOICES = ['Automatic', 'Classic', 'Wide'];
+// How long the map takes to go, and to come back, for a change of net or frame.
 const FADE = 250;
 
 const percent = share => `${(100 * share).toFixed(share < 0.1 ? 1 : 0)}%`;
@@ -18,7 +20,7 @@ const sentence = line => line.charAt(0).toUpperCase() + line.slice(1);
 export function createFlow(app, parts) {
   const {
     dialog, element, connect, spawn, createScorer, createOverlay, drive, turnTo, batch,
-    format, pixels, read, save, pieces,
+    format, pixels, read, save, pieces, slideBetween, setFrame,
   } = parts;
   // 'closed', 'looking', 'land', 'solving', 'turning' or 'result'.
   let step = 'closed';
@@ -32,6 +34,9 @@ export function createFlow(app, parts) {
   // The projection being solved for, and the orientation the turn to its
   // answer last set.
   let solving = null, turning = null;
+  // The frames of the tetrahedral map that may be solved for, as an index of
+  // CHOICES, and the wide frame's slide when it was last left.
+  let choice = 0, slid = 0;
   // Counts what has been started, so that a cancelled job's answer is dropped.
   let job = 0;
   // Whether the box is showing something else for now.
@@ -118,6 +123,41 @@ export function createFlow(app, parts) {
     }), 'Show the land tint');
   }
 
+  // Holding the solver to a frame also shows it.
+  function choose(i) {
+    choice = i;
+    const { frame } = app.state;
+    if (CHOICES[i] === 'Classic' && frame) {
+      slid = frame.slide;
+      reframe(null);
+    } else if (CHOICES[i] === 'Wide' && !frame) {
+      reframe(slid);
+    }
+    render();
+  }
+
+  // The score was for the frame that was.
+  function reframe(slide) {
+    setFrame(app, slide);
+    app.state.score = null;
+    app.settle();
+  }
+
+  // Which frame to solve for, offered for the tetrahedral map.
+  function frames() {
+    if (app.map().name !== TETRA) return false;
+    const choices = CHOICES.map((name, i) => element('label', {}, element('input', {
+      id: `frame-${i}`, type: 'radio', name: 'frame', checked: choice === i,
+      onchange: () => choose(i),
+    }), name));
+    return element('fieldset', {},
+      element('legend', {}, 'Frame of the map to solve for:'), row(...choices));
+  }
+
+  // The frame of an answer for the tetrahedral map, as the command line says it.
+  const framed = slide => slide !== undefined && element('li', {},
+    slide === null ? 'The classic frame' : `The wide frame, slid ${slide}`);
+
   // What the search of the projection being solved for does.
   const trying = () => (solving === TETRA ? 'Trying tens of thousands of ways to turn the globe…'
     : solving === 'dymaxion' ? 'Trying ways to turn the globe and unfold it…'
@@ -178,6 +218,7 @@ export function createFlow(app, parts) {
         button('undo', 'Undo', () => mend('undo'), { disabled: busy || !land.canUndo }),
         button('upload', 'Upload a mask', () => upload.click())),
       upload,
+      frames(),
       element('div', { class: 'actions' },
         failure() || null,
         row(button('solve', land.confident ? 'Find the best view' : 'I have checked it: solve',
@@ -206,6 +247,7 @@ export function createFlow(app, parts) {
       dialog.show('The best view', [
         // Busy while the map is on its way there.
         element('ul', { id: 'verdict', 'aria-busy': step === 'turning' ? 'true' : false },
+          framed(answer.slide),
           ...answer.verdict.map(line => element('li', {}, sentence(line)))),
         row(tintToggle()),
         row(button('save-orientation', 'Save orientation', save),
@@ -294,13 +336,13 @@ export function createFlow(app, parts) {
 
   // The tetrahedral rectangle's search, its batches scored on the card.
   async function scored(cancelled) {
-    const world = await worker.call('start', SEED, batch);
+    const world = await worker.call('start', SEED, batch, choice);
     if (cancelled()) return null;
     const scorer = await createScorer(app.renderer().device, parts.score, world);
     try {
       return await drive({
-        call: worker.call, score: scorer.score, batch: world.batch, cancelled,
-        progress: showProgress,
+        call: worker.call, score: scorer.score, batch: world.batch, wants: world.wants,
+        cancelled, progress: showProgress,
       });
     } finally {
       scorer.destroy();
@@ -314,32 +356,45 @@ export function createFlow(app, parts) {
     return pieces({ call: worker.call, cancelled, progress: showProgress });
   }
 
-  // Turns the globe to the answer, and gives whether it got there. Anyone who
-  // takes hold of it on the way keeps it.
+  // Turns the globe to the answer, sliding the wide frame along if it is shown
+  // and wanted, and gives whether it got there. Anyone who takes hold of it on
+  // the way keeps it.
   function turnGlobe(found, cancelled) {
+    const from = app.state.frame?.slide ?? null, to = found.slide ?? null;
     return turnTo({
       from: app.state.q, to: found.quaternion, duration: reducedMotion() ? 0 : 1500,
       frame: requestAnimationFrame.bind(globalThis), now: () => performance.now(),
-      show: q => {
+      show: (q, share) => {
         if (cancelled() || app.state.q !== turning) return false;
         turning = q;
+        if (from !== null && to !== null) setFrame(app, slideBetween(from, to, share));
         app.turn(q);
         return true;
       },
     });
   }
 
-  // A new net cannot be turned to from the old, so the map goes and comes back
-  // with it, or changes at once for those who ask for less motion.
-  async function unfold(name, found, cancelled) {
-    const { canvas, state, geometry: g } = app;
-    const same = JSON.stringify(state.net) === JSON.stringify(found.net);
+  // Does `change` with the map gone, and brings it back: for what cannot be
+  // turned to. It changes at once for those who ask for less motion.
+  async function faded(change) {
+    const { style } = app.canvas;
     if (!reducedMotion()) {
-      canvas.style.transition = `opacity ${FADE}ms`;
-      canvas.style.opacity = '0';
+      style.transition = `opacity ${FADE}ms`;
+      style.opacity = '0';
       await wait(FADE);
     }
     try {
+      return await change();
+    } finally {
+      style.opacity = '';
+    }
+  }
+
+  // A new net cannot be turned to from the old.
+  function unfold(name, found, cancelled) {
+    const { state, geometry: g } = app;
+    const same = JSON.stringify(state.net) === JSON.stringify(found.net);
+    return faded(async () => {
       const projections = await app.projections();
       const select = document.getElementById('projection');
       while (!cancelled() && state.q === turning) {
@@ -357,9 +412,25 @@ export function createFlow(app, parts) {
         await wait(50);
       }
       return false;
-    } finally {
-      canvas.style.opacity = '';
-    }
+    });
+  }
+
+  // Nor can the other frame.
+  function reframed(found, cancelled) {
+    return faded(() => {
+      if (cancelled() || app.state.q !== turning) return false;
+      setFrame(app, found.slide);
+      app.turn(found.quaternion);
+      turning = found.quaternion;
+      return true;
+    });
+  }
+
+  // How the map goes to an answer.
+  function goTo(name, found, cancelled) {
+    if (found.net) return unfold(name, found, cancelled);
+    const other = name === TETRA && (found.slide === null) !== (app.state.frame === null);
+    return other ? reframed(found, cancelled) : turnGlobe(found, cancelled);
   }
 
   async function solve() {
@@ -380,8 +451,7 @@ export function createFlow(app, parts) {
       tinted.result = false;
       turning = app.state.q;
       go('turning');
-      const arrived = await (found.net ? unfold(name, found, cancelled)
-        : turnGlobe(found, cancelled));
+      const arrived = await goTo(name, found, cancelled);
       if (cancelled()) return;
       if (arrived) app.state.score = found.score;
       // The address follows.
@@ -445,8 +515,9 @@ export function createFlow(app, parts) {
       } else if (step === 'turning') {
         job++;
         if (app.state.q === turning) {
-          const { quaternion: q, net, score } = answer;
+          const { quaternion: q, net, score, slide } = answer;
           Object.assign(app.state, { q, score }, net && { net });
+          if (slide !== undefined) setFrame(app, slide);
         }
         app.canvas.style.opacity = '';
         step = 'result';

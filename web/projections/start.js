@@ -10,6 +10,7 @@ const FILES = {
   generated: at('./generated.js'),
   net: at('./net.js'),
   lookup: at('./lookup.js'),
+  frame: at('./frame.js'),
   switching: at('./switching.js'),
   constants: at('./generated.wgsl'),
   bounded: at('./bounded.wgsl'),
@@ -37,8 +38,8 @@ export async function start(app) {
 
 // The maps themselves and what reads and writes their files, without the page.
 export async function library(geometry) {
-  const [file, data, nets, { bounded }] = await Promise.all(
-    [FILES.file, FILES.generated, FILES.net, FILES.lookup].map(url => import(url)));
+  const [file, data, nets, { bounded }, { wideFrame }] = await Promise.all(
+    [FILES.file, FILES.generated, FILES.net, FILES.lookup, FILES.frame].map(url => import(url)));
   // What has been made on each renderer, by the projection's name.
   const made = new WeakMap();
 
@@ -84,6 +85,7 @@ export async function library(geometry) {
 
   return {
     load,
+    wideFrame,
     parse: source => file.parseOrientation(source, data.FACES, geometry.rotationOf),
     format: file.formatOrientation,
     parseHash: hash => file.parseHash(hash, data.FACES, geometry.parseHash),

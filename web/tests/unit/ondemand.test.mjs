@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { connect } from '../../ondemand/calls.js';
 import { TILE, tiles, tileView } from '../../ondemand/export.js';
 import { CHUNK } from '../../ondemand/scorer.js';
-import { between, drive, pieces, turnTo } from '../../ondemand/search.js';
+import { between, drive, pieces, slideBetween, turnTo } from '../../ondemand/search.js';
 
 const near = (got, want, within = 1e-12) => {
   assert.equal(got.length, want.length);
@@ -27,6 +27,14 @@ test('a turn goes steadily, and the shorter way round', () => {
   near(between(about(0), about(1e-7), 0.5), about(5e-8));
 });
 
+test('the frame slides the shorter way to its place, round past 2', () => {
+  near([slideBetween(0.25, 0.75, 0.5), slideBetween(0.75, 0.25, 0.5)], [0.5, 0.5]);
+  near([slideBetween(1.75, 0.25, 0.25), slideBetween(0.25, 1.75, 0.75)], [1.875, 1.875]);
+  near([slideBetween(1.75, 0.25, 0.75)], [0.125]);
+  // It ends on the very number asked for.
+  assert.equal(slideBetween(1.9, 0.1, 1), 0.1);
+});
+
 // A clock that moves on 100 ms at each frame.
 function clock() {
   let time = 0;
@@ -46,13 +54,15 @@ function clock() {
 test('the map turns to the answer over the time given, eased at both ends', async () => {
   const shown = [];
   const time = clock();
+  const shares = [];
   const done = turnTo({ from: about(0), to: about(80), duration: 400, ...time,
-    show: q => { shown.push(q); return true; } });
+    show: (q, share) => { shown.push(q); shares.push(share); return true; } });
   time.run();
   assert.equal(await done, true);
   assert.equal(shown.length, 5);
   // A quarter of the time is 0.15625 of the way, eased.
   [0, 0.15625, 0.5, 0.84375, 1].forEach((share, i) => near(shown[i], about(80 * share)));
+  near(shares, [0, 0.15625, 0.5, 0.84375, 1]);
 });
 
 test('with no time it goes at once, and it stops when the globe is taken', async () => {
@@ -69,6 +79,18 @@ test('with no time it goes at once, and it stops when the globe is taken', async
   time.run();
   assert.equal(await done, false);
   assert.equal(frames, 3);
+});
+
+// Each batch is scored for the frames the search says it wants.
+test('each batch is scored for the frames wanted of it', async () => {
+  const asked = [];
+  const replies = [{ batch: 'b', wants: 1 }, { batch: 'c', wants: 2 }, { batch: null, wants: 2 }];
+  await drive({
+    call: async op => (op === 'step' ? replies.shift() : 'answer'),
+    score: async (batch, wants) => asked.push([batch, wants]),
+    batch: 'a', wants: 3, progress: () => {}, cancelled: () => false,
+  });
+  assert.deepEqual(asked, [['a', 3], ['b', 1], ['c', 2]]);
 });
 
 // A search of three batches, as the worker would run it.

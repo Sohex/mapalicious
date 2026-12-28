@@ -2,14 +2,15 @@
 // draws with. The same card draws the desktop, so a batch goes as many short
 // jobs, sent at once.
 
-// Orientations to a job: about 5 ms of a small integrated card. A multiple of
+// Orientations to a job: about 5 ms of a small integrated card, or half as much
+// again for both frames. A multiple of
 // 16, so that the parts of a buffer start where one may.
 export const CHUNK = 512;
 
 // `code` is score.wgsl. `world` is the mask and the samples, as the worker
 // gives them.
 export async function createScorer(device, code, world, chunk = CHUNK) {
-  const { bits, width, height, border, interior, marks } = world;
+  const { bits, width, height, border, interior, marks, sides, banks, each, longShare } = world;
   const module = device.createShaderModule({ code });
   const pipeline = await device.createComputePipelineAsync(
     { layout: 'auto', compute: { module, entryPoint: 'main' } });
@@ -20,10 +21,12 @@ export async function createScorer(device, code, world, chunk = CHUNK) {
     return buffer;
   };
   device.pushErrorScope('out-of-memory');
-  const fixed = [
-    filled(Uint32Array.of(width, height), GPUBufferUsage.UNIFORM),
-    ...[bits, border, interior, marks].map(data => filled(data)),
-  ];
+  // The shader's World. Its last number is set for each batch.
+  const about = Uint32Array.of(width, height, each, 0, 0, 0, 0, 0);
+  new Float32Array(about.buffer)[3] = longShare;
+  const uniform = filled(about, GPUBufferUsage.UNIFORM);
+  // By their bindings: see score.wgsl.
+  const fixed = [uniform, ...[bits, border, interior, marks, sides, banks].map(data => filled(data))];
   made.push(...fixed);
   const destroy = () => made.forEach(buffer => buffer.destroy());
   if (await device.popErrorScope()) {
@@ -31,9 +34,12 @@ export async function createScorer(device, code, world, chunk = CHUNK) {
     throw new Error('The graphics card has too little memory to solve this.');
   }
 
-  // `turns` is quaternions, w first. Gives four numbers for each: cut, shape
-  // excess, mis-scaled share and nothing.
-  async function score(turns) {
+  // `turns` is quaternions, w first, and `wants` the frames whose cuts are
+  // wanted: 1 for the classic one, 2 for the wide, or both. Gives four numbers
+  // for each: the classic cut, shape excess, mis-scaled share and the wide
+  // cut. A cut not wanted is zero.
+  async function score(turns, wants = 3) {
+    device.queue.writeBuffer(uniform, 16, Uint32Array.of(wants));
     const count = turns.length / 4;
     const bytes = turns.byteLength;
     const input = filled(turns);
@@ -50,7 +56,8 @@ export async function createScorer(device, code, world, chunk = CHUNK) {
         pass.setPipeline(pipeline);
         pass.setBindGroup(0, device.createBindGroup({
           layout: pipeline.getBindGroupLayout(0),
-          entries: [...fixed.map(buffer => ({ buffer })), part(input), part(output)]
+          entries: [...fixed.slice(0, 5).map(buffer => ({ buffer })), part(input), part(output),
+            ...fixed.slice(5).map(buffer => ({ buffer }))]
             .map((resource, binding) => ({ binding, resource })),
         }));
         pass.dispatchWorkgroups(Math.ceil(length / 64));

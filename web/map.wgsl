@@ -9,6 +9,7 @@ struct View {
   dpr: f32,      // device pixels to a CSS pixel
   graticule: f32,
   dim: f32,      // how far the repeats beyond the tetrahedral map fade
+  slide: f32,    // of the tetrahedral map's wide frame; below 0, its classic one
 }
 
 @group(0) @binding(1) var<uniform> view: View;
@@ -97,7 +98,8 @@ fn graticule(under: vec3f, here: vec2f, gradient: vec2f, width: f32) -> vec3f {
   let across_y = wrapped(dpdyFine(here));
   let gradient = vec2f(length(vec2f(across_x.x, across_y.x)),
     length(vec2f(across_x.y, across_y.y))) / SUPERSAMPLE;
-  let map_width = MAP_WIDTH / view.step.x / view.dpr;
+  // The wide frame is 2 across.
+  let map_width = select(MAP_WIDTH, 2.0, view.slide >= 0.0) / view.step.x / view.dpr;
   let line_width = SUPERSAMPLE * view.dpr * sqrt(min(map_width / FULL_LINES, 1.0));
 
   // Four samples to a pixel, as the command line takes, placed by the vector's
@@ -187,7 +189,12 @@ fn spline(pq: vec2f) -> vec3f {
 // The rest vector at a plane point, anywhere on the plane.
 fn inverse(point: vec2f) -> vec3f {
   let q = point.x * (2.0 / SQRT_3) - 1.0;
-  let pq = vec2f(point.y - q / 2.0, q);
+  var pq = vec2f(point.y - q / 2.0, q);
+  // The wide frame's rows run along the second coordinate.
+  if (view.slide >= 0.0) {
+    let p = point.y * (2.0 / SQRT_3);
+    pq = vec2f(p, point.x + view.slide - p / 2.0);
+  }
   let smoothed = spline(pq);
   // Close to a tetrahedron vertex, which are the whole numbers, the spline gives
   // way to a cone.
@@ -222,9 +229,11 @@ fn trimmed(colour: vec3f, edge: f32, rise: vec2f) -> vec3f {
   return colour;
 }
 
-// Beyond the rectangle the plane repeats: show it faded.
+// Beyond the frame the plane repeats: show it faded.
 fn framed(colour: vec3f, point: vec2f) -> vec3f {
-  let edge = min(min(point.x, SQRT_3 - point.x), min(point.y, 1.0 - point.y));
+  let size = select(vec2f(SQRT_3, 1.0), vec2f(2.0, SQRT_3 / 2.0), view.slide >= 0.0);
+  let near = min(point, size - point);
+  let edge = min(near.x, near.y);
   let inside = clamp(edge / view.step.x + 0.5, 0.0, 1.0);
   return mix(mix(colour, BACKGROUND, view.dim), colour, inside);
 }

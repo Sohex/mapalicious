@@ -391,10 +391,7 @@ gpuTest('solving, cancelling, and saving the orientation and the picture', async
   assert.equal(await orientation(), before);
 
   await click('solve');
-  await step('The best view');
-  const frames = await run(() => +document.getElementById('map').dataset.frames);
-  await until(n => +document.getElementById('map').dataset.frames > n + 3, frames);
-  await pause(2200);
+  await arrived();
   assert.notEqual(await orientation(), before);
   const verdict = await text('verdict');
   assert.match(verdict, /of the map's cut is land.*stretched by.*badly mis-sized.*Within the usual/s);
@@ -406,11 +403,14 @@ gpuTest('solving, cancelling, and saving the orientation and the picture', async
   assert.equal(await lastSaved('solved.json'), 'orientation.json');
   const solved = JSON.parse(await readFile(join(files, 'solved.json'), 'utf8'));
   assert.ok(solved.score.cut <= 0.11 && solved.score.misscaled <= 0.03, JSON.stringify(solved.score));
-  // The page draws only the classic frame, so the command line is held to it.
+  // Earth is one of the worlds that the wide frame suits.
+  assert.equal(solved.frame, 'wide');
+  assert.match(verdict, new RegExp(`^The wide frame, slid ${solved.slide}`));
   const native = spawnSync(binary, ['solve', join(files, 'earth-blue-marble.jpg'),
-    '--frame', 'classic', '-o', join(files, 'native.json')], { encoding: 'utf8' });
+    '-o', join(files, 'native.json')], { encoding: 'utf8' });
   assert.equal(native.status, 0, native.stderr);
   const cli = JSON.parse(await readFile(join(files, 'native.json'), 'utf8'));
+  assert.equal(cli.frame, 'wide');
   // Shape and cut together, as the search weighs them (search.rs).
   const [ours, theirs] = [solved, cli].map(o => o.score.shape_excess + 0.1 * o.score.cut);
   t.diagnostic(`shape ${solved.score.shape_excess.toFixed(5)} cut ${solved.score.cut.toFixed(4)}, `
@@ -425,7 +425,7 @@ gpuTest('solving, cancelling, and saving the orientation and the picture', async
     document.getElementById('width').dispatchEvent(new Event('change')); });
   const start = Date.now();
   await click('save-png');
-  await until(() => /Saved map.png, 2000 by 1155/.test(
+  await until(() => /Saved map.png, 2000 by 866/.test(
     document.getElementById('save-status').textContent));
   t.diagnostic(`saved 2000 wide in ${Date.now() - start} ms`);
   assert.equal(await lastSaved('map.png'), 'map.png');
@@ -441,6 +441,7 @@ gpuTest('solving, cancelling, and saving the orientation and the picture', async
   await step('The best view');
   await click('close');
   await run(() => { document.querySelector('footer').style.display = 'none'; });
+  await browser.page.viewport(2000, 866);
   const screen = await differ(await screenshot('screen.png'), '/scratch/map.png');
   t.diagnostic(`against the screen: mean ${screen.mean.toFixed(3)}, over 8 levels `
     + `${(100 * screen.over).toFixed(3)}%`);
@@ -481,9 +482,17 @@ gpuTest('land that is in doubt is not solved on without a person saying so', asy
   await step('The best view');
 });
 
+// Chooses a frame to solve for, by its radio button.
+const hold = async i => {
+  await click(`frame-${i}`);
+  await until(i => document.getElementById(`frame-${i}`)?.checked, i);
+};
+
 gpuTest('the answer is turned to at once for those who ask for less motion', async () => {
   await browser.page.viewport(900, 600);
-  const drawn = async still => {
+  // Held to a frame, the map is in it from the start, and turns, sliding along
+  // in the wide one.
+  const drawn = async (still, frame) => {
     await viewer();
     await run(still => {
       const real = matchMedia.bind(window);
@@ -492,14 +501,130 @@ gpuTest('the answer is turned to at once for those who ask for less motion', asy
     await picture('synth-political.png');
     await click('find');
     await step('Check the land');
+    await hold(frame);
+    await pause(500);
     const frames = await run(() => +document.getElementById('map').dataset.frames);
     await click('solve');
     await step('The best view');
     await pause(2000);
     return await run(() => +document.getElementById('map').dataset.frames) - frames;
   };
-  const [still, moving] = [await drawn(true), await drawn(false)];
-  assert.ok(still <= 6 && moving > still + 8, `${still} frames still, ${moving} moving`);
+  for (const frame of [1, 2]) {
+    const [still, moving] = [await drawn(true, frame), await drawn(false, frame)];
+    assert.ok(still <= 6 && moving > still + 8, `${frame}: ${still} frames still, ${moving} moving`);
+  }
+});
+
+gpuTest('the frame is chosen, shown, solved for, saved, linked and reopened', async t => {
+  await browser.page.viewport(1100, 750);
+  await viewer();
+  await picture('earth-blue-marble.jpg');
+  await click('find');
+  await step('Check the land');
+  // Three radio buttons, one of them taken, under a name that says what of.
+  const radios = () => run(() => [...document.querySelectorAll('#panel input[name=frame]')]
+    .map(input => [input.type, input.parentElement.textContent, input.checked,
+      input.closest('fieldset').querySelector('legend').textContent]));
+  const legend = 'Frame of the map to solve for:';
+  assert.deepEqual(await radios(), [['radio', 'Automatic', true, legend],
+    ['radio', 'Classic', false, legend], ['radio', 'Wide', false, legend]]);
+  const view = () => run(() => JSON.parse(document.getElementById('map').dataset.view).x);
+  const [classicX, wideX] = [Math.sqrt(3) / 2, 1];
+  const atX = x => until(x => Math.abs(
+    JSON.parse(document.getElementById('map').dataset.view).x - x) < 1e-9, x);
+  // Holding to a frame shows it, and by itself solves nothing.
+  await hold(2);
+  await atX(wideX);
+  assert.match(await orientation(), /&slide=0$/);
+  await hold(1);
+  await atX(classicX);
+  assert.equal(await orientation(), '#q=1,0,0,0');
+  await hold(0);
+  assert.equal(await view(), classicX);
+  assert.equal(await title(), 'Check the land');
+  // The arrow keys move between them, and focus goes too.
+  await run(() => document.getElementById('frame-0').focus());
+  await browser.page.act([{ type: 'key', id: 'keys',
+    actions: [{ type: 'keyDown', value: '\uE015' }, { type: 'keyUp', value: '\uE015' }] }]);
+  await atX(classicX);
+  assert.deepEqual(await run(() => [document.activeElement.id,
+    document.getElementById('frame-1').checked]), ['frame-1', true]);
+
+  // Each choice gets the command line's frame and as good an answer.
+  const results = {};
+  for (const [i, frame] of [['1', 'classic'], ['2', 'wide'], ['0', 'auto']]) {
+    await hold(+i);
+    await click('solve');
+    await arrived();
+    const [first] = await verdictLines();
+    const ours = await saved(`page-${frame}.json`);
+    const out = join(files, `native-${frame}.json`);
+    const native = spawnSync(binary, ['solve', join(files, 'earth-blue-marble.jpg'),
+      '--frame', frame, '-o', out], { encoding: 'utf8' });
+    assert.equal(native.status, 0, native.stderr);
+    const cli = JSON.parse(await readFile(out, 'utf8'));
+    assert.equal(ours.frame, cli.frame, frame);
+    assert.equal('slide' in ours, ours.frame === 'wide');
+    assert.equal(first, ours.frame === 'wide' ? `The wide frame, slid ${ours.slide}`
+      : 'The classic frame');
+    const [merit, theirs] = [ours, cli].map(o => o.score.shape_excess + 0.1 * o.score.cut);
+    t.diagnostic(`${frame}: ${ours.frame ?? 'classic'} shape ${ours.score.shape_excess.toFixed(5)} `
+      + `cut ${ours.score.cut.toFixed(4)}, the command line's `
+      + `${cli.score.shape_excess.toFixed(5)} and ${cli.score.cut.toFixed(4)}`);
+    assert.ok(merit < theirs + 0.002, `${frame}: ${merit} ${theirs}`);
+    await atX(ours.frame === 'wide' ? wideX : classicX);
+    results[frame] = { ours, hash: await orientation() };
+    await click('back');
+    await step('Check the land');
+  }
+  assert.equal(results.classic.ours.frame, undefined);
+  assert.equal(results.auto.ours.frame, 'wide');
+  assert.match(results.wide.hash, /^#p=tetra-rect&q=[^&]+&slide=/);
+
+  // The answer is there on coming back from another projection, and gone to
+  // at once by one chosen on the way there.
+  await click('solve');
+  await arrived();
+  await choose('lambert');
+  await choose('tetra-rect');
+  await arrived();
+  assert.equal(await orientation(), results.auto.hash);
+  await click('back');
+  await hold(1);
+  await click('solve');
+  await step('The best view');
+  await choose('lambert');
+  await choose('tetra-rect');
+  await arrived();
+  assert.equal(await orientation(), results.classic.hash);
+  assert.equal((await verdictLines())[0], 'The classic frame');
+  await click('close');
+
+  // The wide file opens again, and its link, as it was saved.
+  await click('reset');
+  await give('/scratch/page-auto.json', 'page-auto.json');
+  await until(hash => location.hash === hash, results.auto.hash);
+  // With the box closed it is the page's own button that saves.
+  await run(() => { window.saved = []; });
+  await click('save');
+  await until(() => window.saved.length > 0);
+  await lastSaved('again.json');
+  assert.deepEqual(JSON.parse(await readFile(join(files, 'again.json'), 'utf8')),
+    results.auto.ours);
+  // At this size the wide frame fills the window.
+  await browser.page.viewport(2000, 866);
+  await viewer('', results.auto.hash);
+  await picture('earth-blue-marble.jpg');
+  await atX(wideX);
+  await run(() => { document.querySelector('footer').style.display = 'none'; });
+  const linked = await screenshot('linked.png');
+  execFileSync(binary, ['render', join(files, 'earth-blue-marble.jpg'), '--orientation',
+    join(files, 'page-auto.json'), '--width', '2000', '-o', join(files, 'cli-wide.png')],
+  { stdio: 'ignore' });
+  const against = await differ(linked, '/scratch/cli-wide.png');
+  t.diagnostic(`a wide link against the command line: mean ${against.mean.toFixed(3)}, over 8 `
+    + `levels ${(100 * against.over).toFixed(3)}%`);
+  assert.ok(against.mean < 0.6 && against.over < 0.01, JSON.stringify(against));
 });
 
 gpuTest('another picture closes the box, and a lost card keeps the land', async () => {
@@ -981,7 +1106,8 @@ gpuTest('another projection can be chosen while looking, turning, and saving', a
   await choose('lambert');
   await until(() => window.saved.length > 0);
   await step('Check the land');
-  assert.deepEqual(await sizeSaved(), [4000, 2309]);
+  // Earth's answer is in the wide frame.
+  assert.deepEqual(await sizeSaved(), [4000, 1732]);
 
   // Closed, the land is gone, whatever is shown.
   await click('close');

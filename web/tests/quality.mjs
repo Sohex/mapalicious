@@ -1,5 +1,5 @@
 // Is the browser's solver as good as the command line's? Ten seeds on each test
-// world with its true mask, in both: no seed of the browser's may be in a worse
+// world with its true mask, in both, each taking the better frame: no seed of the browser's may be in a worse
 // tier than the worst of the native, and with shape and cut taken together, as
 // the search weighs them, the median of its answers must be no more than 0.0005
 // worse, both scored on Samples::dense. Either alone may differ, where two
@@ -39,6 +39,7 @@ const medians = scores => ({
   ...Object.fromEntries(['cut', 'shape_excess', 'misscaled']
     .map(name => [name, median(scores.map(s => s[name]))])),
 });
+const wide = scores => `${scores.filter(s => s.wide).length} of ${scores.length} wide`;
 const shown = m => `tier ${m.tier} shape ${m.shape_excess.toFixed(5)} cut ${m.cut.toFixed(4)} `
   + `mis-scaled ${m.misscaled.toFixed(4)}`;
 
@@ -62,10 +63,10 @@ try {
     const native = [];
     for (const seed of SEEDS) {
       const out = join(files, 'orientation.json');
-      execFileSync(binary, ['solve', mask, '--mask', mask, '--seed', `${seed}`,
-        '--frame', 'classic', '-o', out],
+      execFileSync(binary, ['solve', mask, '--mask', mask, '--seed', `${seed}`, '-o', out],
         { stdio: 'ignore' });
-      native.push(JSON.parse(await readFile(out, 'utf8')).score);
+      const { score, frame } = JSON.parse(await readFile(out, 'utf8'));
+      native.push({ ...score, wide: frame === 'wide' });
     }
     const here = [];
     // A few at a time, to stay within the time one call may take.
@@ -77,7 +78,8 @@ try {
     const [merit, against] = [here, native].map(scores => median(scores.map(together)));
     const short = worst > 0 || (ours.tier === theirs.tier && merit > against + 0.0005);
     behind += short;
-    console.log(`${world}${short ? '  BEHIND' : ''}\n  browser ${shown(ours)}\n  native  ${shown(theirs)}`
+    console.log(`${world}${short ? '  BEHIND' : ''}`
+      + `\n  browser ${shown(ours)}, ${wide(here)}\n  native  ${shown(theirs)}, ${wide(native)}`
       + `\n  shape and cut: browser ${merit.toFixed(5)}, native ${against.toFixed(5)}`
       + `\n  worst seed: browser ${shown(worstOf(here))}\n              native  ${shown(worstOf(native))}`);
   }

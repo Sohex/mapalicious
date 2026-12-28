@@ -13,14 +13,16 @@ const canvas = $('map');
 // As projections/start.js makes the others.
 const TETRA = {
   name: 'tetra-rect',
-  box: g.TETRA,
-  rest: (x, y) => vectors && g.lookup(vectors, x, y),
-  hash: g.formatHash,
+  // What state.frame has of these takes their place: see projections/frame.js.
+  get box() { return state.frame?.box ?? g.TETRA; },
+  rest: (x, y) => vectors && g.lookup(vectors, ...state.frame?.classic(x, y) ?? [x, y]),
+  hash: q => state.frame?.hash(q) ?? g.formatHash(q),
 };
 
 const state = {
   q: g.parseHash(location.hash) ?? g.IDENTITY,
   net: null, // the Dymaxion's
+  frame: null, // the tetrahedral map's wide one, if it is in that
   score: null, // of the orientation, if it came from a file and has not moved
   view: g.HOME,
   graticule: true,
@@ -50,6 +52,7 @@ function redraw() {
       dpr: devicePixelRatio,
       graticule: state.graticule,
       dim: DIM,
+      slide: state.frame?.slide,
     });
     hooks.drawn?.(target);
     // For the tests: an idle page draws nothing.
@@ -303,13 +306,15 @@ $('projection').addEventListener('change', event =>
 
 $('reset').addEventListener('click', () => {
   turn(g.IDENTITY);
+  if (map === TETRA) state.frame = null;
   look(g.home(map.box));
   settle();
 });
 
 addEventListener('hashchange', () => {
   const q = g.parseHash(location.hash);
-  if (q && map === TETRA) turn(q);
+  // A change of frame is projections/'s to make.
+  if (q && map === TETRA && !state.frame) turn(q);
   else if (q || location.hash.startsWith('#p=')) withProjections(p => p.follow());
 });
 

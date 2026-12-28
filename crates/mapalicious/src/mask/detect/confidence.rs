@@ -222,9 +222,9 @@ fn faint_coast(grid: &Grid, colours: &Colours, classes: &[u8], labels: &[u8]) ->
 }
 
 fn paints(grid: &Grid, colours: &Colours, classes: &[u8], labels: &[u8]) -> f64 {
-    let mut areas: Vec<u64> = colours.cells.iter().map(|c| c.area).collect();
-    areas.sort_unstable_by(|a, b| b.cmp(a));
-    if grid.part(areas.iter().take(PAINTS).sum()) < PAINTED {
+    let mut commonest = colours.commonest();
+    let areas = std::iter::from_fn(|| commonest.pop()).map(|(area, ..)| area);
+    if grid.part(areas.take(PAINTS).sum()) < PAINTED {
         return 0.0;
     }
     // The sea by its own colour, cell by cell.

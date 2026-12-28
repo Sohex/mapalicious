@@ -98,6 +98,16 @@ pub struct PackedSamples {
     pub interior: Vec<f32>,
     /// For each interior point its excess, and 1 if it is mis-scaled.
     pub marks: Vec<f32>,
+    /// The wide frame's long sides, as `border`. These four are empty or zero
+    /// without the wide frame's border.
+    pub sides: Vec<f32>,
+    /// Both banks of its short side at each slide tried, a slide after
+    /// another.
+    pub banks: Vec<f32>,
+    /// Points of `banks` to a slide.
+    pub each: usize,
+    /// The part of the wide frame's cut that its long sides are.
+    pub long_share: f32,
 }
 
 /// Samples that cannot be used: none on the border or inside, lists of
@@ -166,7 +176,8 @@ fn grid_point(column: u16, row: u16) -> (f64, f64) {
     )
 }
 
-/// The median area scale of the grid, which areas are measured against.
+/// The median of `areas`.
+#[cfg(test)]
 fn median_area(areas: &mut [f64]) -> f64 {
     areas.sort_unstable_by(f64::total_cmp);
     let n = areas.len();
@@ -178,7 +189,13 @@ fn centred(from: f64, to: f64, index: u16, count: u16) -> f64 {
     from + (f64::from(index) + 0.5) / f64::from(count) * (to - from)
 }
 
-/// The median area scale of the whole [`GRID`].
+/// [`grid_median`], which is the same for every map. Working it out takes a
+/// sort of the whole grid, which would add to the browser's download.
+const GRID_MEDIAN: f64 = 7.957_837_215_926_459;
+
+/// The median area scale of the whole [`GRID`], which areas are measured
+/// against.
+#[cfg(test)]
 fn grid_median(map: &TetraRect) -> f64 {
     let mut areas: Vec<f64> = (0..GRID.1)
         .flat_map(|row| (0..GRID.0).map(move |column| (column, row)))
@@ -259,7 +276,6 @@ impl Samples {
     #[must_use]
     pub fn classic(map: &TetraRect) -> Self {
         let border = border_of(map, SIDE);
-        let median = grid_median(map);
 
         let points = (0..PICK.1).flat_map(|row| {
             (0..PICK.0)
@@ -268,7 +284,7 @@ impl Samples {
         let points: Vec<(f64, f64)> = points
             .map(|(column, row)| grid_point(column, row))
             .collect();
-        Self::interior_of(map, border, &points, median)
+        Self::interior_of(map, border, &points, GRID_MEDIAN)
     }
 
     /// Far more samples of the same map, to judge what a search arrives at. A
@@ -298,7 +314,7 @@ impl Samples {
             })
             .collect();
         let border = border_of(map, DENSE_SIDE);
-        Self::interior_of(map, border, &points, grid_median(map))
+        Self::interior_of(map, border, &points, GRID_MEDIAN)
     }
 
     /// The samples at these plane points, with areas against `median`.
@@ -369,8 +385,15 @@ impl Samples {
     #[allow(clippy::cast_possible_truncation, reason = "to the shader's precision")]
     pub fn packed(&self) -> PackedSamples {
         let with = |v: [f64; 3], w: f64| [v[0], v[1], v[2], w].map(|c| c as f32);
+        let points = |of: &[[f64; 3]]| of.iter().flat_map(|&v| with(v, 0.0)).collect();
+        let wide = self.wide.as_ref();
         PackedSamples {
-            border: self.border.iter().flat_map(|&v| with(v, 0.0)).collect(),
+            border: points(&self.border),
+            sides: wide.map_or_else(Vec::new, |w| points(&w.long)),
+            banks: wide.map_or_else(Vec::new, |w| points(&w.short)),
+            each: wide.map_or(0, |w| w.each),
+            // As `wide_cut` weighs them: by length.
+            long_share: wide.map_or(0.0, |_| (WIDE / (WIDE + ROW)) as f32),
             interior: self
                 .interior
                 .iter()
@@ -498,8 +521,33 @@ mod tests {
             border: vec![1.0, 2.0, 3.0, 0.0],
             interior: vec![4.0, 5.0, 6.0, 10.0, 7.0, 8.0, 9.0, 11.0],
             marks: vec![0.5, 1.0, 0.25, 0.0],
+            sides: vec![],
+            banks: vec![],
+            each: 0,
+            long_share: 0.0,
         };
         assert_eq!(samples.packed(), want);
+    }
+
+    /// The wide border goes to a shader as it is, with what its long sides
+    /// count for: 4 face sides of the 4 + sqrt(3) there are.
+    #[test]
+    fn packing_keeps_the_wide_border_in_its_slides() {
+        let samples = Samples::new(&TetraRect::new());
+        let (wide, packed) = (samples.wide.as_ref().unwrap(), samples.packed());
+        assert_eq!(
+            (packed.sides.len(), packed.banks.len()),
+            (4 * 800, 4 * 200 * 16)
+        );
+        assert_eq!(packed.each, 200);
+        assert!((f64::from(packed.long_share) - 4.0 / (4.0 + 3f64.sqrt())).abs() < 1e-7);
+        for (got, want) in [(&packed.sides, &wide.long), (&packed.banks, &wide.short)] {
+            for (got, want) in got.chunks(4).zip(want) {
+                #[allow(clippy::cast_possible_truncation)]
+                let want = [want[0] as f32, want[1] as f32, want[2] as f32, 0.0];
+                assert_eq!(got, want);
+            }
+        }
     }
 
     /// The Python's border places, seen here. It has as many on a short side
@@ -878,6 +926,13 @@ mod tests {
     fn a_place_is_the_middle_of_its_share() {
         assert_eq!([0, 1, 2].map(|i| middle(i, 3, 9)), [1, 4, 7]);
         assert_eq!([0, 1].map(|i| middle(i, 2, 265)), [66, 198]);
+    }
+
+    #[test]
+    fn the_median_area_is_the_grids() {
+        let median = grid_median(&TetraRect::new());
+        println!("{median:?}");
+        assert!((GRID_MEDIAN - median).abs() < 1e-12, "{median:?}");
     }
 
     #[test]

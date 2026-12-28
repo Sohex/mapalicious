@@ -6,15 +6,16 @@
 // 100 ms to say that the card has finished one: see Search::next_batch.
 export const BATCH = 20000;
 
-// Runs the search that `call('start')` began, whose first batch is `batch`,
-// and gives the answer, or null once `cancelled()`.
-export async function drive({ call, score, batch, progress, cancelled }) {
+// Runs the search that `call('start')` began, whose first batch is `batch`, to
+// be scored for the frames `wants` says, and gives the answer, or null once
+// `cancelled()`.
+export async function drive({ call, score, batch, wants, progress, cancelled }) {
   while (batch) {
-    const scores = await score(batch);
+    const scores = await score(batch, wants);
     if (cancelled()) return null;
     const next = await call('step', scores);
     if (cancelled()) return null;
-    batch = next.batch;
+    ({ batch, wants } = next);
     progress(next.progress);
   }
   const answer = await call('finish');
@@ -47,8 +48,17 @@ export function between(from, to, t) {
   return mixed.map(v => v / length);
 }
 
-// Turns from `from` to `to` over `duration` ms, calling `show` at each frame,
-// and gives whether it got there: it stops if `show` says the globe has been
+// The wide frame's slide a share `t` of the way from `from` to `to`, going the
+// shorter way: the map repeats after a slide of 2.
+export function slideBetween(from, to, t) {
+  if (t === 1) return to;
+  const way = ((to - from + 3) % 2) - 1;
+  return (from + way * t + 2) % 2;
+}
+
+// Turns from `from` to `to` over `duration` ms, calling `show` with the
+// rotation and the eased share of the way at each frame drawn, and gives
+// whether it got there: it stops if `show` says the globe has been
 // taken hold of. With no duration it goes at once.
 export function turnTo({ from, to, duration, show, frame, now }) {
   return new Promise(done => {
@@ -56,8 +66,9 @@ export function turnTo({ from, to, duration, show, frame, now }) {
     const step = () => {
       const t = duration > 0 ? Math.min((now() - start) / duration, 1) : 1;
       // Eased at both ends.
-      const q = t === 1 ? to : between(from, to, t * t * (3 - 2 * t));
-      if (!show(q)) return done(false);
+      const share = t * t * (3 - 2 * t);
+      const q = t === 1 ? to : between(from, to, share);
+      if (!show(q, share)) return done(false);
       if (t === 1) return done(true);
       frame(step);
     };
