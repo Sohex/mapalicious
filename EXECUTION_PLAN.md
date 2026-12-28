@@ -284,7 +284,7 @@ The web app also puts the quaternion in the URL hash, so a view can be linked to
 ## Testing
 
 Tests are part of each phase, not a later clean-up. **A phase is not done until its
-new code has tests and its mutation run is clean.**
+new code has tests and every surviving mutant is dealt with** (see The gate).
 
 ### Kinds of test
 
@@ -350,7 +350,7 @@ Settings specific to this project:
       code. Out of scope: `main.rs`, the wasm wrapper and constant tables, which the
       reference tests cover as a whole.
 - [ ] Some mutants can't be caught, such as `<` becoming `<=` where the two sides of
-      an edge agree. Exclude those one by one with a reason. Never loosen the gate or
+      an edge agree. Exclude those one by one with a reason. Never
       exclude a whole file to get past them.
 - [ ] Some mutants will loop forever or eat memory. Cap memory on full local runs, as
       the `musefs` notes describe.
@@ -359,8 +359,22 @@ Settings specific to this project:
 of deliberate breakages (a flipped sign, a swapped index, a missing clamp) and a
 script that confirms the parity test catches each one.
 
-**The gate:** no surviving mutants in changed lines on a pull request, and none in the
-in-scope code at release.
+**When to run it.** It takes hours of CPU and mostly finds gaps in tests, not bugs: 2 to 3%
+of mutants survived in Phases 7a and 7b. Comparing with the Python, scoring results a second
+way and looking at the pictures find more. So:
+
+- while building a phase, run the normal tests only;
+- at the end of a phase, run it once over the changed lines, then again only over the
+  functions changed to deal with survivors;
+- while trying out ideas, such as the candidate maps in Phase 8a, don't run it. Run it on the
+  one that is kept;
+- before release, run everything once, on a quiet machine.
+
+**The gate:** every survivor is looked at, in changed lines at the end of a phase or on a pull
+request, and in all in-scope code at release. A real gap gets a test. One that can't be
+caught, or is too trivial to deserve a test (the wording of a title, `<` for `<=` where it
+changes nothing that matters), is excluded on its own in `.cargo/mutants.toml` with a one-line reason. A
+wrong sign or term in the arithmetic is never trivial.
 
 ## Phases
 
@@ -368,7 +382,7 @@ Each phase ends with something that runs. Phases 3 (land detection) and 5 (viewe
 can be built alongside the solver, since the solver can be tested with known masks.
 
 Every "Done when" below also includes the gate from Testing: new code has tests, and
-no mutants survive in it.
+every surviving mutant in it has been dealt with.
 
 ### Phase 0: Reference data
 
@@ -964,7 +978,7 @@ checked by its own closed formulas and measures, and by the parity test with the
       README's explanation of the projection and its limits; it is good and
       should not be lost.
 - [ ] Demo page with Vesper and Earth ready to load.
-- [ ] A full mutation run over everything in scope, with no survivors. It matters more than
+- [ ] A full mutation run over everything in scope, with every survivor dealt with. It matters more than
       it seems: until 7a a test failed by chance about once in 1,000 runs, and from then on a
       mutation run took every later mutant for caught. The test is mended and the random
       cases are now fixed, but earlier phases' results may have hidden survivors.

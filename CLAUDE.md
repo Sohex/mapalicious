@@ -99,10 +99,11 @@ Ideas that span these parts:
 
 ## Testing rules
 
-- A phase is not done until its new code has tests and no mutants survive in it.
+- A phase is not done until its new code has tests and every surviving mutant is dealt with: a test for a real gap, or an exclusion with a one-line reason if it can't be caught or is trivial. A wrong sign or term in the arithmetic is never trivial.
+- Run mutation tests once, at the end of a phase, over the changed lines; then only over the functions changed since. Not while building, and not on ideas that may be thrown away.
 - Expected values come from the Python, a closed formula or a known fact, never from the Rust being tested.
 - Break the code to confirm a new test fails. Keep tolerances as tight as the math allows.
-- Exclude uncatchable mutants one by one with a reason. Never loosen the gate or exclude a whole file.
+- Exclude mutants one by one, never a whole file.
 - Keep the default test run fast; mark long quality runs `#[ignore]`.
 - Enforce clippy pedantic with only targetted exceptions.
 
