@@ -35,5 +35,8 @@ run_mutants() {
     [ "${MUTANTS_CANARY:-0}" = 1 ] && args+=(--check)
     [ -n "${MUTANTS_SHARD:-}" ] && args+=(--shard "$MUTANTS_SHARD")
   fi
-  TMPDIR="$SCRATCH" cargo mutants "${args[@]}"
+  # One set of random cases for every build. A failing case is saved in the build
+  # copy and tried again on every later mutant, so a test that failed by bad luck
+  # would make all of those look caught.
+  PROPTEST_RNG_SEED="${PROPTEST_RNG_SEED:-1}" TMPDIR="$SCRATCH" cargo mutants "${args[@]}"
 }

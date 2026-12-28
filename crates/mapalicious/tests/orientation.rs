@@ -10,8 +10,10 @@ fn turn([w, x, y, z]: [f64; 4]) -> Orientation {
     Orientation::new(w, x, y, z).expect("a usable quaternion")
 }
 
+/// The same to rounding. A turn's matrix and its use each round a dozen times,
+/// by 1.1e-16 at most, and what is compared here has up to three turns in it.
 fn close(a: [f64; 3], b: [f64; 3]) -> bool {
-    a.iter().zip(b).all(|(a, b)| (a - b).abs() < 2e-15)
+    a.iter().zip(b).all(|(a, b)| (a - b).abs() < 4e-15)
 }
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
