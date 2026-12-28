@@ -4,9 +4,9 @@ use std::io::Write;
 use std::time::Instant;
 
 use mapalicious::{
-    DymaxionOptions, Frame, FrameChoice, LandMask, Method, ProjectionKind, Samples, Score,
-    SearchOptions, SolveError, Solver, Sweep, TetraRect, net_report, solve_dymaxion, sweep_report,
-    verdict,
+    DymaxionOptions, Frame, FrameChoice, LandMask, Method, MissizedOf, ProjectionKind, Samples,
+    Score, SearchOptions, SolveError, Solver, Sweep, TetraRect, net_report, solve_dymaxion,
+    sweep_report, verdict,
 };
 use serde_json::{Map, Value};
 
@@ -52,12 +52,7 @@ pub(crate) fn run(args: &SolveArgs, log: &mut dyn Write) -> Result<(), Failure> 
             kinds[0].name()
         )));
     }
-    if args.max_missized.is_some() && !kinds.contains(&ProjectionKind::TetraRect) {
-        return Err(Failure::Usage(format!(
-            "--max-missized is for tetra-rect; {} is solved by its cuts alone",
-            kinds[0].name()
-        )));
-    }
+    refuse_limits(args, &kinds)?;
     let mut jobs = Vec::new();
     for kind in kinds {
         let path = if args.all {
@@ -123,6 +118,24 @@ pub(crate) fn run(args: &SolveArgs, log: &mut dyn Write) -> Result<(), Failure> 
     Ok(())
 }
 
+/// The limit on mis-sized land, and what it is of, are the tetrahedral
+/// rectangle's alone.
+fn refuse_limits(args: &SolveArgs, kinds: &[ProjectionKind]) -> Result<(), Failure> {
+    let limits = [
+        ("--max-missized", args.max_missized.is_some()),
+        ("--missized-of", args.missized_of.is_some()),
+    ];
+    match limits.iter().find(|limit| limit.1) {
+        Some((flag, _)) if !kinds.contains(&ProjectionKind::TetraRect) => {
+            Err(Failure::Usage(format!(
+                "{flag} is for tetra-rect; {} is solved by its cuts alone",
+                kinds[0].name()
+            )))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// The orientation that suits a world in one projection, and what to say of it.
 fn solve(
     kind: ProjectionKind,
@@ -150,6 +163,11 @@ fn solve(
             }
             let mut score = recorded(found.score);
             score.insert("max_missized".to_owned(), found.max_missized.into());
+            let of = match found.missized_of {
+                MissizedOf::Land => "land",
+                MissizedOf::Patch => "patch",
+            };
+            score.insert("missized_of".to_owned(), of.into());
             (found.orientation, score, said)
         }
         Method::Sweep(sweep) => {
@@ -187,6 +205,7 @@ fn options(args: &SolveArgs) -> SearchOptions {
         trials: args.trials.unwrap_or(defaults.trials),
         // From percent to the library's share.
         max_missized: (args.max_missized).map_or(defaults.max_missized, |n| n / 100.0),
+        missized_of: (args.missized_of).map_or(defaults.missized_of, MissizedOf::from),
         ..defaults
     }
 }
@@ -206,6 +225,7 @@ fn recorded(score: Score) -> Map<String, Value> {
         ("cut", score.cut),
         ("shape_excess", score.shape_excess),
         ("misscaled", score.misscaled),
+        ("misscaled_patch", score.misscaled_patch),
     ]
     .into_iter()
     .map(|(name, value)| (name.to_owned(), value.into()))
@@ -247,6 +267,16 @@ mod tests {
             ..SearchOptions::default()
         };
         assert_eq!(parsed(&["--max-missized", "1"]), want);
+        assert_eq!(parsed(&["--missized-of", "land"]), SearchOptions::default());
+        let want = SearchOptions {
+            max_missized: 0.04,
+            missized_of: MissizedOf::Patch,
+            ..SearchOptions::default()
+        };
+        assert_eq!(
+            parsed(&["--missized-of", "patch", "--max-missized", "4"]),
+            want
+        );
         assert_eq!(net_options(&solve_args(&[])), DymaxionOptions::default());
         let want = DymaxionOptions {
             seed: 7,

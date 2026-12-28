@@ -9,12 +9,13 @@ use std::fmt::Write;
 use std::time::Instant;
 
 use mapalicious::{
-    DetectOptions, Frame, FrameChoice, Image, LandMask, Orientation, Projection, Samples, Score,
-    Search, SearchOptions, Solution, Solver, TetraRect, Tier, detect_land,
+    DetectOptions, Frame, FrameChoice, Image, LandMask, MissizedOf, Orientation, Projection,
+    Samples, Score, Search, SearchOptions, Solution, Solver, TetraRect, Tier, detect_land,
 };
 
 mod support;
 
+use mapalicious::lonlat_from_vector;
 use support::{read_f64, read_i32, read_u8, repo_root};
 
 const WORLDS: [&str; 7] = [
@@ -217,6 +218,7 @@ fn medians(scores: &[Score]) -> (f64, Score) {
             cut: of(|s| s.cut),
             shape_excess: of(|s| s.shape_excess),
             misscaled: of(|s| s.misscaled),
+            misscaled_patch: of(|s| s.misscaled_patch),
         },
     )
 }
@@ -447,15 +449,16 @@ fn short() -> SearchOptions {
     }
 }
 
-fn bits(found: &Solution) -> ([u64; 4], [u64; 3], Tier) {
+fn bits(found: &Solution) -> ([u64; 4], [u64; 4], Tier) {
     let Score {
         cut,
         shape_excess,
         misscaled,
+        misscaled_patch,
     } = found.score;
     (
         found.orientation.quaternion().map(f64::to_bits),
-        [cut, shape_excess, misscaled].map(f64::to_bits),
+        [cut, shape_excess, misscaled, misscaled_patch].map(f64::to_bits),
         found.tier,
     )
 }
@@ -479,6 +482,7 @@ fn refining_beats_the_pythons_best_random_trial() {
         cut,
         shape_excess,
         misscaled,
+        ..
     } = found.score;
     // The cost that refinement descends: the Python's, and the cut.
     let cost = shape_excess
@@ -520,9 +524,10 @@ fn stopping_early_changes_nothing() {
     let solver = Solver::new(&mask, &samples).unwrap();
     let judge = Samples::dense(&TetraRect::new());
     let judge = Solver::new(&mask, &judge).unwrap();
-    let run = |stop: bool| {
+    let run = |stop: bool, missized_of| {
         let options = SearchOptions {
             frame: FrameChoice::Classic,
+            missized_of,
             ..short()
         };
         let mut search = Search::new(options).unwrap();
@@ -541,10 +546,132 @@ fn stopping_early_changes_nothing() {
         }
         (bits(&search.finish(&judge).unwrap()), stopped)
     };
-    let ((whole, none), (early, some)) = (run(false), run(true));
-    assert_eq!(none, 0);
-    assert!(some > 100, "too few stopped early to tell: {some}");
-    assert_eq!(early, whole);
+    for of in [MissizedOf::Land, MissizedOf::Patch] {
+        let ((whole, none), (early, some)) = (run(false, of), run(true, of));
+        assert_eq!(none, 0);
+        assert!(some > 100, "too few stopped early to tell: {some}");
+        assert_eq!(early, whole);
+    }
+}
+
+/// The share of a patch that is badly mis-sized land in the worst window as big
+/// as a patch, rolled over the whole globe: worked out from the map's own
+/// function, with nothing of the solver's samples or corners.
+fn rolled(map: &TetraRect, mask: &LandMask, q: Orientation) -> f64 {
+    const STEP: f64 = 2e-5;
+    const PATCH: f64 = 17.84 / 510.07;
+    let (columns, rows) = (692_u32, 400_u32);
+    let extent = map.extent();
+    let (width, height) = (extent.x_max - extent.x_min, extent.y_max - extent.y_min);
+    let cell = width * height / f64::from(columns * rows);
+    let at = |x: f64, y: f64| map.inverse(x, y).unwrap();
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let places: Vec<([f64; 3], f64)> = (0..columns * rows)
+        .map(|i| {
+            let x = extent.x_min + (f64::from(i % columns) + 0.5) / f64::from(columns) * width;
+            let y = extent.y_min + (f64::from(i / columns) + 0.5) / f64::from(rows) * height;
+            let slope = |a: [f64; 3], b: [f64; 3]| [0, 1, 2].map(|i| (a[i] - b[i]) / (2.0 * STEP));
+            let dx = slope(at(x + STEP, y), at(x - STEP, y));
+            let dy = slope(at(x, y + STEP), at(x, y - STEP));
+            let det = dot(dx, dx) * dot(dy, dy) - dot(dx, dy).powi(2);
+            (at(x, y), det.max(0.0).sqrt())
+        })
+        .collect();
+    let middle = median(&places.iter().map(|p| p.1).collect::<Vec<_>>());
+    // Only the mis-sized land counts, wherever the window is.
+    let wrong: Vec<([f64; 3], f64)> = places
+        .iter()
+        .filter(|p| !(0.6..=1.67).contains(&(p.1 / middle)))
+        .map(|&(v, area)| (q.rotate(v), area * cell))
+        .filter(|&(v, _)| {
+            let (lon, lat) = lonlat_from_vector(v);
+            mask.at(lon, lat)
+        })
+        .collect();
+    let edge = 1.0 - 2.0 * PATCH;
+    let windows = 3000_u32;
+    let most = (0..windows)
+        .map(|i| {
+            let z = 1.0 - (2.0 * f64::from(i) + 1.0) / f64::from(windows);
+            let turn = f64::from(i) * 2.399_963;
+            let across = (1.0 - z * z).sqrt();
+            let middle = [across * turn.cos(), z, across * turn.sin()];
+            let held = wrong.iter().filter(|w| dot(w.0, middle) > edge);
+            held.map(|w| w.1).sum::<f64>()
+        })
+        .fold(0.0, f64::max);
+    let all: f64 = wrong.iter().map(|w| w.1).sum();
+    let by: Vec<f64> = [
+        [1.0, 1.0, 1.0],
+        [1.0, -1.0, -1.0],
+        [-1.0, 1.0, -1.0],
+        [-1.0, -1.0, 1.0],
+    ]
+    .iter()
+    .map(|&c| {
+        wrong
+            .iter()
+            .filter(|w| dot(w.0, q.rotate(c)) > 0.5 * 3f64.sqrt())
+            .map(|w| w.1)
+            .sum::<f64>()
+            / (PATCH * 4.0 * std::f64::consts::PI)
+    })
+    .collect();
+    eprintln!(
+        "median {middle} total {all} by {by:?} best {}",
+        most / (PATCH * 4.0 * std::f64::consts::PI)
+    );
+    most / (PATCH * 4.0 * std::f64::consts::PI)
+}
+
+/// The four sums at the corners find what a window rolled over the whole globe
+/// does.
+#[test]
+fn the_worst_patch_is_what_a_rolling_window_finds() {
+    let map = TetraRect::new();
+    let (samples, judge) = (Samples::new(&map), Samples::dense(&map));
+    let mask = world("earth-natural-earth");
+    let coarse = Solver::new(&mask, &samples).unwrap();
+    let fine = Solver::new(&mask, &judge).unwrap();
+    let mut most = 0.0_f64;
+    for i in 0..6 {
+        let t = f64::from(i);
+        let q = Orientation::new(1.0, (t * 0.7).sin(), (t * 1.3).cos(), t / 3.0 - 1.0).unwrap();
+        let want = rolled(&map, &mask, q);
+        let got = fine.score(q).misscaled_patch;
+        assert!((got - want).abs() < 0.003, "{i}: {got} {want}");
+        // The search's few samples find the patch's edge less well.
+        let got = coarse.score(q).misscaled_patch;
+        assert!((got - want).abs() < 0.02, "{i}: {got} {want}");
+        most = most.max(want);
+    }
+    // Or nothing was told apart.
+    assert!(most > 0.1, "{most}");
+}
+
+/// Earth holds 3% of all its land mis-sized by putting it on one continent,
+/// whose patch is far over 3%. Held to 3% of the worst patch instead, the
+/// answer keeps to that, and gives a little shape or cut for it.
+#[test]
+fn a_patch_limit_spares_what_a_limit_on_all_the_land_does_not() {
+    let map = TetraRect::new();
+    let (samples, judge) = (Samples::new(&map), Samples::dense(&map));
+    let mask = world("earth-natural-earth");
+    let solver = Solver::new(&mask, &samples).unwrap();
+    let solve = |missized_of| {
+        let options = SearchOptions {
+            missized_of,
+            ..short()
+        };
+        solver.solve(options, &judge, |_| {}).unwrap()
+    };
+    let (land, patch) = (solve(MissizedOf::Land), solve(MissizedOf::Patch));
+    assert_eq!(land.missized_of, MissizedOf::Land);
+    assert_eq!(patch.missized_of, MissizedOf::Patch);
+    assert_eq!((land.tier, patch.tier), (Tier::Usual, Tier::Usual));
+    assert!(land.score.misscaled <= 0.03, "{land:?}");
+    assert!(land.score.misscaled_patch > 0.08, "{land:?}");
+    assert!(patch.score.misscaled_patch <= 0.03, "{patch:?}");
 }
 
 fn solve_in(frame: FrameChoice, solver: &Solver, judge: &Samples, seed: u64) -> Solution {

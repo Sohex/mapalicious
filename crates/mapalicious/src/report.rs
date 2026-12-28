@@ -1,7 +1,9 @@
 //! What is said of a detected mask and of a solution: the command line and the
 //! web page say the same.
 
-use crate::{CONFIDENT, Doubt, DymaxionSolution, Score, SearchOptions, Solution, Swept, Tier};
+use crate::{
+    CONFIDENT, Doubt, DymaxionSolution, MissizedOf, Score, SearchOptions, Solution, Swept, Tier,
+};
 
 /// The colours laid half over land and sea to show a mask, and the colour of
 /// the coast between them.
@@ -88,6 +90,7 @@ pub fn verdict(found: &Solution) -> Vec<String> {
         cut,
         shape_excess,
         misscaled,
+        misscaled_patch,
     } = found.score;
     // Without noughts at the end of its decimals.
     let percent = |share: f64| {
@@ -95,13 +98,19 @@ pub fn verdict(found: &Solution) -> Vec<String> {
         shown.trim_end_matches('0').trim_end_matches('.').to_owned()
     };
     let (most_cut, most_wrong) = Tier::Usual.limits(found.max_missized);
+    let of = match found.missized_of {
+        MissizedOf::Land => "land",
+        MissizedOf::Patch => "worst patch",
+    };
     let asked = format!(
-        "{}% of the cut on land and {}% of the land badly mis-sized",
+        "{}% of the cut on land and {}% of the {of} badly mis-sized",
         percent(most_cut),
         percent(most_wrong)
     );
-    let usual = SearchOptions::default().max_missized;
-    let limits = if found.max_missized.to_bits() == usual.to_bits() {
+    let usual = SearchOptions::default();
+    let limits = if found.max_missized.to_bits() == usual.max_missized.to_bits()
+        && found.missized_of == usual.missized_of
+    {
         "the usual limits"
     } else {
         "the limits asked for"
@@ -127,8 +136,10 @@ pub fn verdict(found: &Solution) -> Vec<String> {
             fixed(shape_excess, 3)
         ),
         format!(
-            "{}% of the land is badly mis-sized",
-            fixed(misscaled * 100.0, 1)
+            "{}% of the land is badly mis-sized, and {}% of the worst patch the size of South \
+             America",
+            fixed(misscaled * 100.0, 1),
+            fixed(misscaled_patch * 100.0, 1)
         ),
         how,
     ]
@@ -276,14 +287,20 @@ mod tests {
     }
 
     fn said_of(tier: Tier, max_missized: f64) -> String {
+        said_as(tier, max_missized, MissizedOf::Land)
+    }
+
+    fn said_as(tier: Tier, max_missized: f64, missized_of: MissizedOf) -> String {
         verdict(&Solution {
             max_missized,
+            missized_of,
             frame: crate::Frame::Classic,
             orientation: Orientation::IDENTITY,
             score: Score {
                 cut: 0.125,
                 shape_excess: 0.25,
                 misscaled: 0.0625,
+                misscaled_patch: 0.1875,
             },
             tier,
         })
@@ -296,7 +313,8 @@ mod tests {
         for part in [
             "12.5% of the map's cut",
             "stretched by 0.250",
-            "6.2% of the land",
+            "6.2% of the land is badly mis-sized, and 18.8% of the worst patch the size of South \
+             America",
             "within the usual limits: at most 11% of the cut on land and 3% of the land",
         ] {
             assert!(usual.contains(part), "{part}: {usual}");
@@ -327,5 +345,21 @@ mod tests {
             any.contains("limits asked for") && any.contains("and 1% of"),
             "{any}"
         );
+    }
+
+    /// A limit on the worst patch is named as one, and even at the default's
+    /// number is not the usual limit.
+    #[test]
+    fn the_verdict_names_the_limit_that_applied() {
+        let patch = said_as(Tier::Usual, 0.03, MissizedOf::Patch);
+        let want = "within the limits asked for: at most 11% of the cut on land and 3% of the \
+                    worst patch badly mis-sized";
+        assert!(patch.ends_with(want), "{patch}");
+        let land = said(Tier::Usual);
+        let want = "3% of the land badly mis-sized";
+        assert!(land.ends_with(want), "{land}");
+        let wider = said_as(Tier::Wider, 0.04, MissizedOf::Patch);
+        assert!(wider.contains("4% of the worst patch badly"), "{wider}");
+        assert!(wider.ends_with("loosened to 14.3% and 8%"), "{wider}");
     }
 }

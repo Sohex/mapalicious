@@ -410,6 +410,9 @@ impl Solve {
                 cut: cut.into(),
                 shape_excess: s[1].into(),
                 misscaled: s[2].into(),
+                // The shader does not add up the patches: the page limits the
+                // share of all the land, which never reads this.
+                misscaled_patch: 0.0,
             });
             wide.push(s[3].into());
         }

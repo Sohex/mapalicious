@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser};
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use mapalicious::{Frame, FrameChoice, Orientation, ProjectionKind, Slide};
+use mapalicious::{Frame, FrameChoice, MissizedOf, Orientation, ProjectionKind, Slide};
 
 use crate::Failure;
 use crate::land_test::LandTest;
@@ -233,9 +233,9 @@ pub(crate) struct MaskArgs {
 /// For the tetrahedral rectangle, the search tries 40,000 random orientations
 /// and refines the best of them. It looks for true shapes on land, with at most
 /// 11% of the map's border on land and at most 3% of the land badly mis-sized
-/// (see --max-missized), and says when it had to allow more. Of the answer and
-/// the same upside down, it gives the one with north more nearly up over the
-/// land. The same seed gives the same answer.
+/// (see --max-missized and --missized-of), and says when it had to allow more.
+/// Of the answer and the same upside down, it gives the one with north more
+/// nearly up over the land. The same seed gives the same answer.
 ///
 /// For the Dymaxion, 1,500 ways of turning the icosahedron are tried. For each
 /// of the 32 whose sides lie most over the sea, a net is chosen that tears
@@ -304,9 +304,10 @@ pub(crate) struct SolveArgs {
     #[arg(long, value_name = "NAME")]
     pub(crate) frame: Option<FrameSought>,
 
-    /// The most of the land that may be badly the wrong size on the tetrahedral
-    /// rectangle, in percent, from 0.1 to 50. Less of it is bought with more
-    /// land on the cuts or worse shapes [default: 3]
+    /// The most that may be badly the wrong size on the tetrahedral rectangle,
+    /// in percent, from 0.1 to 50: of all the land, or of the worst patch, as
+    /// --missized-of says. Less of it is bought with more land on the cuts or
+    /// worse shapes [default: 3]
     #[arg(
         long,
         value_name = "PERCENT",
@@ -315,8 +316,30 @@ pub(crate) struct SolveArgs {
     )]
     pub(crate) max_missized: Option<f64>,
 
+    /// What --max-missized is a share of: land is all the land, wherever it is,
+    /// and patch is the worst patch of the globe the size of South America, so
+    /// that no one continent pays for the rest [default: land]
+    #[arg(long, value_name = "NAME")]
+    pub(crate) missized_of: Option<MissizedSought>,
+
     #[command(flatten)]
     pub(crate) netcdf: NetcdfArgs,
+}
+
+/// What `solve --missized-of` may say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub(crate) enum MissizedSought {
+    Land,
+    Patch,
+}
+
+impl From<MissizedSought> for MissizedOf {
+    fn from(sought: MissizedSought) -> Self {
+        match sought {
+            MissizedSought::Land => Self::Land,
+            MissizedSought::Patch => Self::Patch,
+        }
+    }
 }
 
 /// What `solve --frame` may say.
@@ -596,7 +619,7 @@ fn missized(text: &str) -> Result<f64, String> {
     let (least, most) = MISSIZED;
     match text.parse::<f64>() {
         Ok(value) if value > 0.0 && value < least => Err(format!(
-            "this is a number of percent, at least {least}: for {value} of the land in 1, \
+            "this is a number of percent, at least {least}: for a share of {value} in 1, \
              give {}",
             // Without what the product adds in the last bits.
             (value * 1e6).round() / 1e4

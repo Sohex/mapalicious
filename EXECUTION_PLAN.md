@@ -983,6 +983,41 @@ the product changes, and is dropped if it gains too little.
       Earth scores about 14%, and maps that treat every continent well 3 or 4%.
       Give the CLI and the page a choice between the two, with the same number and slider,
       and choose the default by how Earth comes out, then the other worlds.
+
+      The library and the CLI are done: `solve --missized-of land|patch` says what
+      `--max-missized` is a share of, and both shares are reported and recorded. The search's
+      samples read a patch about half a point low, which the margin covers.
+      Chosen by the user from pictures of Earth: the default is to be 4% of the worst patch.
+      Drawn sizes of South America, Greenland and Europe, seed 0: 1.26, 1.37 and 1.05 at 3% of
+      the land; 1.05, 2.14 and 1.16 at 2% of it; 1.15, 1.37 and 1.03 at 8% of the worst patch;
+      1.05, 1.46 and 1.15 at 4% of it. The first and third keep north up and cut nothing, but
+      the user finds the third horrible, and of the four would have only the second or the
+      last. The last also gives nearly the same map for each seed and mask tried, though it
+      parts the Americas and has 1% of its border on land. A place much smaller than a patch
+      can still be badly mis-sized within the limit, as Greenland is.
+      What 4% costs the others: shapes 3 to 5% worse on synth-labelled, synth-parchment,
+      synth-political and One Piece, 10% on synth-height, and no more cuts to speak of. On
+      Vesper no answer found is within it: the worst patch is about 5.5%, and 4 to 5% of the
+      border is on land, for 2% before.
+- [ ] **0d. Say what comes before what, and let cuts come first** (asked for by the user). The
+      solver's order of concerns, for the tetrahedral rectangle:
+  1. what the person chose: the frame, the limit on mis-sized land and what it is a share of;
+  2. the limits: that one, and at most 11% of the border on land. If no answer found is within
+     both, both are loosened together, to 2 and 1.3 times, and then dropped, and the verdict
+     says so;
+  3. among those within the limits, the best by the priority. *Shapes* (the default):
+     the shape and a tenth of the cut. *Cuts*: the least land on the border, and shape only
+     between answers that are about equal in that;
+  4. of an answer and the same upside down, the one with north more nearly up.
+
+      `solve --priority shapes|cuts` and the same choice on the page change step 3 alone, so the
+      limit on sizes still comes first; who wants no cuts at any price can raise that too.
+      The search has to be led by the priority and not only its last choice. Find the
+      weight by measuring: cuts and shapes for both on every world, and Earth by continent
+      with pictures. The orientation file and the verdict name the priority, as "true shapes first" or
+      "fewest cuts first": never "prefer cuts", which reads as wanting them.
+      Write the order down once in full, on `SearchOptions`, and in plain words in
+      `solve --help` and beside the page's choices. A test holds each step to it.
 - [x] **1. Another frame for the same map.** The map tiles the plane, so where it is cut is a
       choice. The `sqrt(3)` by 1 frame is fixed: slid sideways it shows some places twice. A 2
       by `sqrt(3)/2` frame (2.31 to 1), its long sides along a tetrahedron's edges, holds
@@ -1017,10 +1052,9 @@ the product changes, and is dropped if it gains too little.
       1 or more, `q * (0, 0, 1, 0)` and 1 less. Of the two the solver gives the one with north
       more nearly up over the land. From its picture Earth leans 0.6 of 1 and comes out well.
       Where continents lie round a pole neither way is much better (Vesper, 0.03).
-- [ ] **1c. North up among equals.** Different seeds and masks give Earth quite different maps
-      with nearly the same score, some with north up and some with it sideways. Among answers
-      about as good as the best, take the one with north most nearly up. Find how much score
-      that needs, and drop it if it is more than can't be seen.
+- **1c. North up among equals: dropped.** The idea was to take, among answers about as good as
+      the best, the one with north most nearly up. On Earth that favours the very layouts the
+      user turned down in 0c. How each continent is drawn matters more than which way up it is.
 - [ ] **2 and 3. A new fit.** One build-time tool, which ships in nothing and replaces the
       optional "face-mesh optimiser in Rust":
   - [ ] fit the map as it is drawn, smoothing included, with exact gradients. First repeat

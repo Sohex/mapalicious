@@ -15,7 +15,7 @@ use rayon::prelude::*;
 pub use dymaxion::{DymaxionOptions, DymaxionSearch, DymaxionSolution, solve_dymaxion};
 use lookup::Lookup;
 pub use samples::{BadSamples, PackedSamples, Samples};
-pub use search::{FrameChoice, Search, SearchOptions, Solution, Tier};
+pub use search::{FrameChoice, MissizedOf, Search, SearchOptions, Solution, Tier};
 
 use crate::report::fixed;
 use crate::{Frame, LandMask, Orientation, Slide, lonlat_from_vector};
@@ -34,6 +34,20 @@ pub struct Score {
     /// The share of the land, by area of the globe, that is grossly the wrong
     /// size.
     pub misscaled: f64,
+    /// The grossly mis-sized land of the worst patch of the globe the size of
+    /// South America, as a share of the patch and not of the land in it.
+    pub misscaled_patch: f64,
+}
+
+impl Score {
+    /// The share that a limit on mis-sized land is on.
+    #[must_use]
+    pub fn missized(self, of: MissizedOf) -> f64 {
+        match of {
+            MissizedOf::Land => self.misscaled,
+            MissizedOf::Patch => self.misscaled_patch,
+        }
+    }
 }
 
 /// Why there is no solving.
@@ -97,9 +111,10 @@ fn too_dear(cut: f64, ceiling: f64) -> bool {
         cut,
         shape_excess: 0.0,
         misscaled: 0.0,
+        misscaled_patch: 0.0,
     };
     // Nothing is mis-sized, so whatever the limit on that, none of it is over.
-    search::cost(least, 1.0) > ceiling
+    search::cost(least, 1.0, MissizedOf::Land) > ceiling
 }
 
 /// Scores orientations of one world's mask.
@@ -260,6 +275,7 @@ impl<'a> Solver<'a> {
             cut,
             shape_excess: 0.0,
             misscaled: 0.0,
+            misscaled_patch: 0.0,
         };
         let torn = if classic {
             let torn = s.border().iter().filter(|v| is_land(turned(v))).count();
@@ -278,13 +294,17 @@ impl<'a> Solver<'a> {
         }
 
         let (mut land, mut shape, mut misscaled) = (0.0, 0.0, 0.0);
+        // The mis-sized land nearest each corner of the tetrahedron.
+        let mut corners = [0.0; 4];
         let each = s.interior().iter().zip(s.globe());
-        for ((v, &globe), (&excess, &wrong)) in each.zip(s.excess().iter().zip(s.misscaled())) {
+        let marks = s.excess().iter().zip(s.misscaled().iter().zip(s.corner()));
+        for ((v, &globe), (&excess, (&wrong, &corner))) in each.zip(marks) {
             if is_land(turned(v)) {
                 land += globe;
                 shape += globe * excess;
                 if wrong {
                     misscaled += globe;
+                    corners[usize::from(corner)] += globe;
                 }
             }
         }
@@ -295,6 +315,7 @@ impl<'a> Solver<'a> {
             cut,
             shape_excess: shape * per,
             misscaled: misscaled * per,
+            misscaled_patch: corners.into_iter().fold(0.0, f64::max) / s.patch(),
         };
         (whole, other, slide)
     }
@@ -394,6 +415,51 @@ mod tests {
         assert_eq!((turned.shape_excess, turned.misscaled), (9.0, 1.0));
     }
 
+    /// Two places by one corner count together, and the worst corner is the
+    /// one taken, against the area of a patch: 17.84 of 510.07 of all the
+    /// samples stand for, sea and well-sized land too.
+    #[test]
+    fn the_worst_patch_is_the_corner_with_most_mis_sized_land() {
+        // All land but the northernmost row, far from every sample.
+        let land: Vec<bool> = (0..40 * 20).map(|i| i >= 40).collect();
+        let mask = LandMask::from_bools(40, 20, &land).unwrap();
+        let corners = [
+            [1.0, 1.0, 1.0],
+            [1.0, -1.0, -1.0],
+            [-1.0, 1.0, -1.0],
+            [-1.0, -1.0, 1.0],
+        ];
+        let places = [0, 0, 1, 2, 3, 2].map(|i: usize| corners[i]);
+        let globe = vec![2.0, 3.0, 4.0, 4.5, 1.0, 50.0];
+        let samples = |wrong: [bool; 6]| {
+            Samples::from_parts(
+                vec![NORTH],
+                places.to_vec(),
+                globe.clone(),
+                vec![0.0; 6],
+                wrong.to_vec(),
+            )
+            .unwrap()
+        };
+        let patch = 17.84 / 510.07 * 64.5;
+        for (wrong, want) in [
+            ([true, true, true, true, true, false], 5.0),
+            ([false, true, true, true, true, false], 4.5),
+            ([false, false, true, false, true, false], 4.0),
+            ([false, false, false, false, true, false], 1.0),
+            ([false; 6], 0.0),
+        ] {
+            let samples = samples(wrong);
+            let got = Solver::new(&mask, &samples)
+                .unwrap()
+                .score(Orientation::IDENTITY);
+            assert!(
+                (got.misscaled_patch - want / patch).abs() < 1e-14,
+                "{got:?}"
+            );
+        }
+    }
+
     #[test]
     fn land_that_no_sample_finds_is_not_distorted() {
         let mask = north();
@@ -407,6 +473,7 @@ mod tests {
             cut: 1.0,
             shape_excess: 0.0,
             misscaled: 0.0,
+            misscaled_patch: 0.0,
         };
         assert_eq!(got, want);
     }
@@ -449,6 +516,7 @@ mod tests {
             cut: full.cut,
             shape_excess: 0.0,
             misscaled: 0.0,
+            misscaled_patch: 0.0,
         };
         let got = solver.score_batch(&[q, q, q], &[least - 1e-9, least, f64::INFINITY]);
         assert_eq!(got, [cut_only, full, full]);
@@ -540,8 +608,9 @@ mod tests {
                 cut,
                 shape_excess: 0.0,
                 misscaled: 0.0,
+                misscaled_patch: 0.0,
             };
-            search::cost(alone, 0.03)
+            search::cost(alone, 0.03, MissizedOf::Land)
         };
         let mut stopped = 0;
         for i in 0..40 {
@@ -589,6 +658,7 @@ mod tests {
             batch: 5,
             seed: 1,
             max_missized: 0.03,
+            missized_of: MissizedOf::Land,
         };
         let mut said = Vec::new();
         // Judged on other samples than those searched.

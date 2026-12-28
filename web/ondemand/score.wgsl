@@ -18,7 +18,8 @@ struct World {
 @group(0) @binding(2) var<storage, read> border: array<vec4f>;
 // With the area of the globe that each stands for in w.
 @group(0) @binding(3) var<storage, read> interior: array<vec4f>;
-// How far shapes are from true there, and 1 where sizes are grossly wrong.
+// How far shapes are from true there, and more than 0 where sizes are grossly
+// wrong: see PackedSamples::marks.
 @group(0) @binding(4) var<storage, read> marks: array<vec2f>;
 // Quaternions, w first.
 @group(0) @binding(5) var<storage, read> turns: array<vec4f>;
@@ -87,7 +88,7 @@ fn is_land(v: vec3f) -> bool {
     if (is_land(turned(q, sample.xyz))) {
       area += sample.w;
       shape += sample.w * marks[i].x;
-      wrong += sample.w * marks[i].y;
+      wrong += sample.w * min(marks[i].y, 1.0);
     }
   }
   // Islands can fall between all the samples: then none of them is distorted.

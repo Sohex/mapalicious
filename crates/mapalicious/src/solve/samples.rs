@@ -2,7 +2,7 @@
 //! the map, so they are worked out once and only turned from then on.
 
 use super::{Score, Solver};
-use crate::tetra::{CLASSIC, ROW, WIDE, turned_over};
+use crate::tetra::{CLASSIC, CORNERS, ROW, WIDE, turned_over};
 use crate::{Extent, Frame, Orientation, Slide, TetraRect};
 
 /// Border samples to a side, on average: a long side has more of them than a
@@ -27,6 +27,11 @@ const WIDE_PARTS: (u16, u16, u16) = (400, 100, 16);
 const DENSE_WIDE_PARTS: (u16, u16, u16) = (4000, 500, 256);
 /// An area scale outside these is a gross error of size.
 const SCALES: (f64, f64) = (0.6, 1.67);
+/// The share of the globe that a patch is: as big as South America, 17.84
+/// million km2 of 510.07. Every place whose size is grossly wrong is near a
+/// corner of the tetrahedron, and no patch reaches those of two corners, so the
+/// worst patch of the globe is one centred on a corner.
+const PATCH: f64 = 17.84 / 510.07;
 
 /// The sample points of a map at rest, as unit vectors, and for each one inside
 /// what it counts for.
@@ -37,6 +42,10 @@ pub struct Samples {
     globe: Vec<f64>,
     excess: Vec<f64>,
     misscaled: Vec<bool>,
+    /// The corner of the tetrahedron that each interior point is nearest.
+    corner: Vec<u8>,
+    /// What [`globe`](Self::globe) would add up to over a patch.
+    patch: f64,
     /// The wide frame's border, if it can be searched for.
     wide: Option<WideBorder>,
     /// What tells which way up an answer in the classic frame is. Only the
@@ -116,7 +125,8 @@ pub struct PackedSamples {
     pub border: Vec<f32>,
     /// Each interior point's vector, and the area it stands for.
     pub interior: Vec<f32>,
-    /// For each interior point its excess, and 1 if it is mis-scaled.
+    /// For each interior point its excess, and 0 unless it is mis-scaled: then
+    /// 1, 2, 3 or 4 by the corner of the tetrahedron it is nearest.
     pub marks: Vec<f32>,
     /// The wide frame's long sides, as `border`. These four are empty or zero
     /// without the wide frame's border.
@@ -253,6 +263,18 @@ fn stretch(map: &TetraRect, x: f64, y: f64) -> Stretch {
         anisotropy: ((trace / 2.0 + disc) / (trace / 2.0 - disc).max(1e-30)).sqrt(),
         area: det.sqrt(),
     }
+}
+
+/// Which of the tetrahedron's [`CORNERS`] a vector of the map at rest is
+/// nearest.
+fn nearest_corner(v: [f64; 3]) -> u8 {
+    (1..4).fold(0, |best, i| {
+        if dot(v, CORNERS[usize::from(i)]) > dot(v, CORNERS[usize::from(best)]) {
+            i
+        } else {
+            best
+        }
+    })
 }
 
 /// Whether sizes are grossly wrong where areas are `scale` times the median.
@@ -438,6 +460,8 @@ impl Samples {
             globe: Vec::with_capacity(points.len()),
             excess: Vec::with_capacity(points.len()),
             misscaled: Vec::with_capacity(points.len()),
+            corner: Vec::with_capacity(points.len()),
+            patch: 0.0,
             wide: None,
             upright: Vec::new(),
         };
@@ -452,7 +476,14 @@ impl Samples {
             samples.excess.push((s.anisotropy - 1.0).max(0.0));
             samples.misscaled.push(grossly(scale));
         }
+        samples.by_corner();
         samples
+    }
+
+    /// Works out the corners and the patch from the interior.
+    fn by_corner(&mut self) {
+        self.corner = self.interior.iter().map(|&v| nearest_corner(v)).collect();
+        self.patch = PATCH * self.globe.iter().sum::<f64>();
     }
 
     /// Samples from their parts, such as those of the reference fixtures.
@@ -479,15 +510,19 @@ impl Samples {
         {
             return Err(BadSamples);
         }
-        Ok(Self {
+        let mut samples = Self {
             border,
             interior,
             globe,
             excess,
             misscaled,
+            corner: Vec::new(),
+            patch: 0.0,
             wide: None,
             upright: Vec::new(),
-        })
+        };
+        samples.by_corner();
+        Ok(samples)
     }
 
     /// These samples for a shader.
@@ -513,8 +548,11 @@ impl Samples {
             marks: self
                 .excess
                 .iter()
-                .zip(&self.misscaled)
-                .flat_map(|(&e, &m)| [e as f32, f32::from(u8::from(m))])
+                .zip(self.misscaled.iter().zip(&self.corner))
+                .flat_map(|(&e, (&m, &corner))| {
+                    let wrong = if m { 1 + corner } else { 0 };
+                    [e as f32, f32::from(wrong)]
+                })
                 .collect(),
         }
     }
@@ -591,6 +629,16 @@ impl Samples {
     pub fn misscaled(&self) -> &[bool] {
         &self.misscaled
     }
+
+    /// For each interior point, the corner of the tetrahedron it is nearest.
+    pub(super) fn corner(&self) -> &[u8] {
+        &self.corner
+    }
+
+    /// The area that a patch is, as [`globe`](Self::globe) counts it.
+    pub(super) fn patch(&self) -> f64 {
+        self.patch
+    }
 }
 
 #[cfg(test)]
@@ -620,9 +668,10 @@ mod tests {
 
     #[test]
     fn packing_keeps_each_sample_with_its_own() {
+        // The first is nearest the fourth corner.
         let samples = Samples::from_parts(
             vec![[1.0, 2.0, 3.0]],
-            vec![[4.0, 5.0, 6.0], [7.0, 8.0, 9.0]],
+            vec![[-4.0, -5.0, 6.0], [7.0, 8.0, 9.0]],
             vec![10.0, 11.0],
             vec![0.5, 0.25],
             vec![true, false],
@@ -630,8 +679,8 @@ mod tests {
         .unwrap();
         let want = PackedSamples {
             border: vec![1.0, 2.0, 3.0, 0.0],
-            interior: vec![4.0, 5.0, 6.0, 10.0, 7.0, 8.0, 9.0, 11.0],
-            marks: vec![0.5, 1.0, 0.25, 0.0],
+            interior: vec![-4.0, -5.0, 6.0, 10.0, 7.0, 8.0, 9.0, 11.0],
+            marks: vec![0.5, 4.0, 0.25, 0.0],
             sides: vec![],
             banks: vec![],
             each: 0,
@@ -761,6 +810,40 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// What the worst patch being one of the four round the corners rests on:
+    /// every grossly mis-sized place is within 15 degrees of a corner, and too
+    /// big there, not too small. A patch there holds all of them, and none can
+    /// reach those of two corners, which are at least 79 degrees apart. A new
+    /// face mesh may break this.
+    #[test]
+    fn the_mis_sized_places_are_all_by_the_corners() {
+        let samples = Samples::dense(&TetraRect::new());
+        let third = 1.0 / 3.0_f64.sqrt();
+        let mut furthest = [0.0_f64; 4];
+        for ((v, &scale), (&wrong, &corner)) in samples
+            .interior()
+            .iter()
+            .zip(samples.globe())
+            .zip(samples.misscaled().iter().zip(samples.corner()))
+        {
+            if wrong {
+                // Little of the globe on much paper.
+                assert!(scale < 0.6, "{scale}");
+                let corner = usize::from(corner);
+                let off = (dot(*v, CORNERS[corner]) * third).min(1.0).acos();
+                furthest[corner] = furthest[corner].max(off.to_degrees());
+            }
+        }
+        let radius = (1.0 - 2.0 * PATCH).acos().to_degrees();
+        assert!((radius - 21.6).abs() < 0.1, "{radius}");
+        for furthest in furthest {
+            assert!((5.0..15.0).contains(&furthest), "{furthest}");
+            assert!(furthest < radius);
+        }
+        let apart = (-1.0_f64 / 3.0).acos().to_degrees();
+        assert!(apart - 2.0 * 15.0 > 2.0 * radius);
     }
 
     /// The weights are areas of the globe against the median scale, so all of

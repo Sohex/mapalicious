@@ -462,6 +462,70 @@ fn the_limit_on_mis_sized_land_can_be_chosen() {
     ]);
 }
 
+/// A limit on the worst patch is met, said and written down with what it is of,
+/// and the file draws, as one from before these were recorded does.
+#[test]
+fn the_limit_can_be_on_the_worst_patch() {
+    let dir = Dir::new("solve-patch");
+    let world = fixture("testworlds/earth-natural-earth.jpg");
+    let land = fixture("testworlds/earth-natural-earth_land.png");
+    let solve = |more: &[&str], out: &str| {
+        let args = [
+            &[
+                "solve", &world, "--mask", &land, "--trials", "2000", "-o", out,
+            ][..],
+            more,
+        ]
+        .concat();
+        dir.succeed(&args)
+    };
+    let usual = solve(&[], "land.json");
+    let file = value(&dir, "land.json");
+    assert_eq!(file["score"]["missized_of"], "land");
+    // All the land is within 3, and one patch of it far over, or the other
+    // limit would say nothing.
+    let overall = file["score"]["misscaled"].as_f64().unwrap();
+    let worst = file["score"]["misscaled_patch"].as_f64().unwrap();
+    assert!(overall <= 0.03 && worst > 0.08, "{overall} {worst}");
+    let said = format!(
+        "{:.1}% of the land is badly mis-sized, and {:.1}% of the worst patch the size of South \
+         America",
+        overall * 100.0,
+        worst * 100.0
+    );
+    assert!(usual.contains(&said), "{said}: {usual}");
+
+    let patch = solve(&["--missized-of", "patch"], "patch.json");
+    let want = "within the limits asked for: at most 11% of the cut on land and 3% of the worst \
+                patch badly mis-sized";
+    assert!(patch.contains(want), "{patch}");
+    let mut file = value(&dir, "patch.json");
+    assert_eq!(file["score"]["missized_of"], "patch");
+    assert_eq!(file["score"]["max_missized"], 0.03);
+    assert!(file["score"]["misscaled_patch"].as_f64().unwrap() <= 0.03);
+
+    let render = |from: &str, to: &str| {
+        dir.succeed(&[
+            "render",
+            &world,
+            "--width",
+            "200",
+            "--orientation",
+            from,
+            "-o",
+            to,
+        ]);
+        fs::read(dir.path(to)).unwrap()
+    };
+    let drawn = render("patch.json", "new.png");
+    let score = file["score"].as_object_mut().unwrap();
+    for name in ["misscaled_patch", "missized_of", "max_missized"] {
+        assert!(score.remove(name).is_some());
+    }
+    dir.write("old.json", file.to_string());
+    assert_eq!(render("old.json", "old.png"), drawn);
+}
+
 /// `--all` gives the limit to the one map that has it, and no other projection
 /// takes it.
 #[test]
@@ -494,6 +558,11 @@ fn the_limit_is_for_the_tetrahedral_rectangle() {
         &["--max-missized", "1", "--projection", "dymaxion"],
         "--max-missized is for tetra-rect",
     );
+    refused(
+        &["--missized-of", "patch", "--projection", "lambert"],
+        "--missized-of is for tetra-rect",
+    );
+    refused(&["--missized-of", "globe"], "possible values: land, patch");
     refused(&["--max-missized", "0.03"], "give 3");
     for bad in ["-1", "nan", "100", "3%"] {
         refused(&["--max-missized", bad], "from 0.1 to 50");
