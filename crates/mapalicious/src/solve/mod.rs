@@ -12,7 +12,7 @@ use std::fmt;
 #[cfg(feature = "rayon")]
 use rayon::prelude::*;
 
-pub use dymaxion::{DymaxionOptions, DymaxionSolution, solve_dymaxion};
+pub use dymaxion::{DymaxionOptions, DymaxionSearch, DymaxionSolution, solve_dymaxion};
 use lookup::Lookup;
 pub use samples::{BadSamples, PackedSamples, Samples};
 pub use search::{Search, SearchOptions, Solution, Tier};

@@ -220,3 +220,32 @@ fn a_picture_of_sixteen_bits_is_a_mask_at_its_own_white() {
         Err(NotAMask::Greys(NotBlackAndWhite::Dim))
     );
 }
+
+#[test]
+fn a_mask_comes_back_from_its_bits() {
+    // Sides that do not come to whole words, and a length that does.
+    for (width, height) in [(1, 1), (33, 3), (64, 2), (70, 5)] {
+        let land: Vec<bool> = (0..width * height)
+            .map(|i| i % 7 == 0 || i % 11 == 3)
+            .collect();
+        let mask = LandMask::from_bools(width, height, &land).unwrap();
+        assert_eq!(LandMask::from_bits(width, height, &mask.bits()), Ok(mask));
+    }
+    for (width, height, words) in [
+        (0, 4, 0),
+        (4, 0, 0),
+        (8, 8, 1),
+        (8, 8, 3),
+        (usize::MAX, 2, 1),
+    ] {
+        let want = MaskError::Size {
+            width,
+            height,
+            values: words,
+        };
+        assert_eq!(
+            LandMask::from_bits(width, height, &vec![0; words]),
+            Err(want)
+        );
+    }
+}

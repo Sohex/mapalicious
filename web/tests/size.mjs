@@ -1,8 +1,9 @@
 // What the page downloads, each file compressed with brotli on its own as a
 // server would. Two limits, from the plan: the viewer's first download, every
 // file in web/ but those below, and the wasm that finding the land and solving
-// load. ondemand/ and projections/ are only reported. Run it with node, after
-// scripts/build-web.sh; it fails over either limit.
+// load. ondemand/, projections/ and the second wasm, the other projections'
+// searches, are only reported. Run it with node, after scripts/build-web.sh; it
+// fails over either limit.
 //
 //   node web/tests/size.mjs          both
 //   node web/tests/size.mjs first    the first download, which needs no build
@@ -61,8 +62,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       process.exitCode = 1;
     } else {
       const built = measure(`${web}/pkg`);
-      report('built by scripts/build-web.sh', built);
-      const wasm = built.find(file => file.name.endsWith('.wasm')).brotli;
+      const searches = file => file.name.includes('searches');
+      report('built by scripts/build-web.sh', built.filter(file => !searches(file)));
+      report('for the searches of the other projections', built.filter(searches));
+      const wasm = built.find(file => file.name === 'mapalicious_wasm_bg.wasm').brotli;
       over('the wasm', wasm, WASM_LIMIT);
     }
   }

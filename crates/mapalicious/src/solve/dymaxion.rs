@@ -13,15 +13,17 @@
 //! So the order is jittered, the nets of many orders are laid out, and the one
 //! that tears least land, fills its box best and is not too long is kept.
 
+use std::cmp::Ordering;
 use std::f64::consts::PI;
 
 #[cfg(feature = "rayon")]
 use rayon::prelude::*;
 
 use super::SolveError;
+use super::lookup::Exact;
 use super::random::{Purpose, Rng};
 use crate::projections::dymaxion::{FACES, Layout, shared, side, turned, unfold, vertices};
-use crate::{DymaxionNet, LandMask, Orientation, lonlat_from_vector};
+use crate::{DymaxionNet, LandMask, Orientation};
 
 /// Places a side of an attitude is looked at in, and a side of a net's face
 /// pair, ends included.
@@ -81,15 +83,24 @@ pub struct DymaxionSolution {
     pub aspect: f64,
 }
 
+/// Puts `items` in order, those that are level staying as they came, as
+/// `sort_by` does. For the short lists here its code would be a quarter of the
+/// browser's download of this search.
+fn arrange<T>(items: &mut [T], order: impl Fn(&T, &T) -> Ordering) {
+    for i in 1..items.len() {
+        let at = items[..i].partition_point(|x| order(x, &items[i]) != Ordering::Greater);
+        items[at..=i].rotate_right(1);
+    }
+}
+
 /// The pairs of faces that share a side, and its two vertices, lowest first.
 fn face_pairs() -> Vec<(usize, usize, [usize; 2])> {
     (0..20)
         // A face shares all three vertices with itself, and so no side.
         .flat_map(|a| (a..20).map(move |b| (a, b)))
         .filter_map(|(a, b)| {
-            let mut ends = shared(a, b)?;
-            ends.sort_unstable();
-            Some((a, b, ends))
+            let [p, q] = shared(a, b)?;
+            Some((a, b, [p.min(q), p.max(q)]))
         })
         .collect()
 }
@@ -97,23 +108,21 @@ fn face_pairs() -> Vec<(usize, usize, [usize; 2])> {
 /// The 30 sides, by their vertices.
 fn edges() -> Vec<[usize; 2]> {
     let mut edges: Vec<_> = face_pairs().into_iter().map(|(.., ends)| ends).collect();
-    edges.sort_unstable();
+    arrange(&mut edges, Ord::cmp);
     edges
 }
 
 /// The share of the great-circle arc from `a` to `b` that is land, looked at in
 /// `count` places evenly spread along the chord.
-fn arc_land(mask: &LandMask, a: [f64; 3], b: [f64; 3], count: u32) -> f64 {
+fn arc_land(land: &Exact, a: [f64; 3], b: [f64; 3], count: u32) -> f64 {
     let step = 1.0 / f64::from(count - 1);
-    let land = (0..count)
+    let ashore = (0..count)
         .filter(|&i| {
             let t = f64::from(i) * step;
-            let v: [f64; 3] = std::array::from_fn(|k| a[k] * (1.0 - t) + b[k] * t);
-            let (lon, lat) = lonlat_from_vector(v);
-            mask.at(lon, lat)
+            land.is_land(std::array::from_fn(|k| a[k] * (1.0 - t) + b[k] * t))
         })
         .count();
-    f64::from(u32::try_from(land).expect("few")) / f64::from(count)
+    f64::from(u32::try_from(ashore).expect("few")) / f64::from(count)
 }
 
 fn turned_vertices(attitude: Orientation) -> [[f64; 3]; 12] {
@@ -121,21 +130,21 @@ fn turned_vertices(attitude: Orientation) -> [[f64; 3]; 12] {
 }
 
 /// The mean share of land along the 30 sides of the icosahedron.
-fn sides_land(mask: &LandMask, edges: &[[usize; 2]], attitude: Orientation) -> f64 {
+fn sides_land(land: &Exact, edges: &[[usize; 2]], attitude: Orientation) -> f64 {
     let v = turned_vertices(attitude);
     let sum: f64 = edges
         .iter()
-        .map(|&[a, b]| arc_land(mask, v[a], v[b], EDGE_SAMPLES))
+        .map(|&[a, b]| arc_land(land, v[a], v[b], EDGE_SAMPLES))
         .sum();
     sum / 30.0
 }
 
 /// The share of land along the side of each of [`face_pairs`].
-fn pair_land(mask: &LandMask, attitude: Orientation) -> Vec<f64> {
+fn pair_land(land: &Exact, attitude: Orientation) -> Vec<f64> {
     let v = turned_vertices(attitude);
     face_pairs()
         .into_iter()
-        .map(|(.., [a, b])| arc_land(mask, v[a], v[b], PAIR_SAMPLES))
+        .map(|(.., [a, b])| arc_land(land, v[a], v[b], PAIR_SAMPLES))
         .collect()
 }
 
@@ -273,10 +282,7 @@ fn order(
         .zip(land)
         .map(|(&(a, b, _), &land)| (land, a, b))
         .collect();
-    if attempt == 0 {
-        // Equal land by the higher faces first, as the Python has it.
-        weighted.sort_by(|x, y| y.0.total_cmp(&x.0).then((y.1, y.2).cmp(&(x.1, x.2))));
-    } else {
+    if attempt > 0 {
         let sigma = jitter(attempt);
         let mut rng = Rng::stream(seed, Purpose::Net, attempt);
         for two in weighted.chunks_mut(2) {
@@ -284,8 +290,13 @@ fn order(
                 pair.0 += sigma * noise;
             }
         }
-        weighted.sort_by(|x, y| y.0.total_cmp(&x.0));
     }
+    // Equal land by the higher faces first in the first, as the Python has it,
+    // and in the others as the pairs came.
+    let faces = |&(_, a, b): &(f64, usize, usize)| (attempt == 0).then_some((a, b));
+    arrange(&mut weighted, |x, y| {
+        y.0.total_cmp(&x.0).then_with(|| faces(y).cmp(&faces(x)))
+    });
     weighted.into_iter().map(|(_, a, b)| (a, b)).collect()
 }
 
@@ -314,18 +325,17 @@ fn attitude(seed: u64, index: u32) -> Orientation {
 
 /// The `keep` attitudes of `trials` with the least land along their sides,
 /// least first and, among equals, earliest first.
-fn shortlist(mask: &LandMask, options: &DymaxionOptions) -> Vec<Orientation> {
+fn shortlist(mask: &Exact, options: &DymaxionOptions) -> Vec<Orientation> {
     let edges = edges();
-    let land = |i| {
+    let tried = |i| {
         let q = attitude(options.seed, i);
         (sides_land(mask, &edges, q), q)
     };
     #[cfg(feature = "rayon")]
-    let mut all: Vec<_> = (0..options.trials).into_par_iter().map(land).collect();
+    let mut all: Vec<_> = (0..options.trials).into_par_iter().map(tried).collect();
     #[cfg(not(feature = "rayon"))]
-    let mut all: Vec<_> = (0..options.trials).map(land).collect();
-    // A stable sort.
-    all.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut all: Vec<_> = (0..options.trials).map(tried).collect();
+    arrange(&mut all, |a, b| a.0.total_cmp(&b.0));
     all.into_iter().take(options.keep).map(|(_, q)| q).collect()
 }
 
@@ -337,24 +347,25 @@ fn step(i: u32, steps: u32) -> f64 {
 /// `from`, turned by small random steps, each kept if it lays less land along
 /// `sides`.
 fn refine(
-    mask: &LandMask,
+    mask: &Exact,
     sides: &[[usize; 2]],
     from: Orientation,
     rng: &mut Rng,
     steps: u32,
 ) -> Orientation {
-    let torn = |q| {
+    // Nothing for a turn that lays no less than `most`: the sum only grows, so
+    // it is left as soon as it has come to that.
+    let torn = |q, most: f64| {
         let v = turned_vertices(q);
-        let each = sides
-            .iter()
-            .map(|&[a, b]| arc_land(mask, v[a], v[b], PAIR_SAMPLES));
-        each.sum::<f64>()
+        sides.iter().try_fold(0.0, |sum, &[a, b]| {
+            let sum = sum + arc_land(mask, v[a], v[b], PAIR_SAMPLES);
+            (sum < most).then_some(sum)
+        })
     };
-    let (mut best, mut least) = (from, torn(from));
+    let (mut best, mut least) = (from, torn(from, f64::INFINITY).unwrap_or(f64::INFINITY));
     for i in 0..steps {
         let tried = rng.near(best, step(i, steps));
-        let land = torn(tried);
-        if land < least {
+        if let Some(land) = torn(tried, least) {
             (best, least) = (tried, land);
         }
     }
@@ -364,7 +375,7 @@ fn refine(
 /// The best net found for one shortlisted attitude, the `index`th, and the
 /// attitude as it has been turned to suit it.
 fn suited(
-    mask: &LandMask,
+    mask: &Exact,
     options: &DymaxionOptions,
     index: u32,
     attitude: Orientation,
@@ -381,6 +392,33 @@ fn suited(
             .min_by(|a, b| a.1.score().total_cmp(&b.1.score()))?;
     }
     Some(best)
+}
+
+/// The first of those that score best, as an answer.
+///
+/// # Errors
+///
+/// [`SolveError::Options`] if there is none, nothing having been kept.
+fn chosen(all: Vec<(Orientation, Candidate)>) -> Result<DymaxionSolution, SolveError> {
+    let (orientation, found) = all
+        .into_iter()
+        .min_by(|a, b| a.1.score().total_cmp(&b.1.score()))
+        .ok_or(SolveError::Options)?;
+    let tree = found
+        .parents
+        .map(|p| p.map_or(-1, |p| i64::try_from(p).expect("a face")));
+    // Not `expect`, whose words for the error would bring the printing of any
+    // floating point number into the browser's download.
+    let Ok(net) = DymaxionNet::new(&tree, found.angle) else {
+        unreachable!("a net already unfolded")
+    };
+    Ok(DymaxionSolution {
+        orientation,
+        net,
+        torn: found.torn,
+        fill: found.fill,
+        aspect: found.aspect,
+    })
 }
 
 /// The attitude and net that suit a world: see the module's own words.
@@ -401,6 +439,7 @@ pub fn solve_dymaxion(
     options: &DymaxionOptions,
 ) -> Result<DymaxionSolution, SolveError> {
     SolveError::check(mask)?;
+    let mask = &Exact::new(mask);
     let kept = shortlist(mask, options);
     let one = |(i, &q): (usize, &Orientation)| {
         suited(mask, options, u32::try_from(i).expect("a shortlist"), q)
@@ -409,21 +448,82 @@ pub fn solve_dymaxion(
     let all: Vec<_> = kept.par_iter().enumerate().filter_map(one).collect();
     #[cfg(not(feature = "rayon"))]
     let all: Vec<_> = kept.iter().enumerate().filter_map(one).collect();
-    // The first of those that score best.
-    let (orientation, found) = all
-        .into_iter()
-        .min_by(|a, b| a.1.score().total_cmp(&b.1.score()))
-        .ok_or(SolveError::Options)?;
-    let tree = found
-        .parents
-        .map(|p| p.map_or(-1, |p| i64::try_from(p).expect("a face")));
-    Ok(DymaxionSolution {
-        orientation,
-        net: DymaxionNet::new(&tree, found.angle).expect("a net already unfolded"),
-        torn: found.torn,
-        fill: found.fill,
-        aspect: found.aspect,
-    })
+    chosen(all)
+}
+
+/// [`solve_dymaxion`] a piece at a time, for a caller with one thread that has
+/// to say how far it has got and may be told to stop. The answer is the same.
+#[derive(Clone, Debug)]
+pub struct DymaxionSearch {
+    mask: Exact,
+    options: DymaxionOptions,
+    /// The shortlisted attitudes, once the first piece is done.
+    kept: Option<Vec<Orientation>>,
+    /// A net for each of those come to, in their order.
+    suited: Vec<(Orientation, Candidate)>,
+}
+
+impl DymaxionSearch {
+    /// # Errors
+    ///
+    /// As [`solve_dymaxion`].
+    pub fn new(mask: &LandMask, options: DymaxionOptions) -> Result<Self, SolveError> {
+        SolveError::check(mask)?;
+        Ok(Self {
+            mask: Exact::new(mask),
+            options,
+            kept: None,
+            suited: Vec::new(),
+        })
+    }
+
+    /// Does the next piece: the shortlist first, and then an attitude of it at
+    /// a time. False once there is nothing left to do.
+    ///
+    /// # Panics
+    ///
+    /// Never: the shortlist is counted in `u32`.
+    pub fn step(&mut self) -> bool {
+        let Some(kept) = &self.kept else {
+            self.kept = Some(shortlist(&self.mask, &self.options));
+            return true;
+        };
+        let i = self.suited.len();
+        let Some(&attitude) = kept.get(i) else {
+            return false;
+        };
+        let index = u32::try_from(i).expect("a shortlist");
+        // Nothing only where there is no order to make a net from, and then
+        // there is none for any of them.
+        match suited(&self.mask, &self.options, index, attitude) {
+            Some(found) => self.suited.push(found),
+            None => self.kept = Some(Vec::new()),
+        }
+        true
+    }
+
+    /// The share of the pieces that are done, from 0 to 1.
+    #[must_use]
+    pub fn progress(&self) -> f64 {
+        let count = |n: usize| f64::from(u32::try_from(n).unwrap_or(u32::MAX));
+        match &self.kept {
+            None => 0.0,
+            Some(kept) => count(1 + self.suited.len()) / count(1 + kept.len()),
+        }
+    }
+
+    /// The answer, once [`step`](Self::step) has said there is nothing left.
+    ///
+    /// # Errors
+    ///
+    /// [`SolveError::Options`] for options with nothing to do, or if the search
+    /// is not over.
+    pub fn finish(self) -> Result<DymaxionSolution, SolveError> {
+        if self.kept.is_none_or(|kept| kept.len() != self.suited.len()) {
+            return Err(SolveError::Options);
+        }
+        chosen(self.suited)
+    }
 }
 
 #[cfg(test)]

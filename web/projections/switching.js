@@ -9,11 +9,11 @@ export function switching(app, { load, parse, format, parseHash }) {
   let asked = 0; // so that only the last thing asked for is shown
 
   // Shows projection `name` as it was left, with whatever `set` holds put in.
-  // `on` is the renderer to make it on.
+  // `on` is the renderer to make it on. What has something under way for the map
+  // shown is told before another takes its place, and after.
   async function show(name, set = {}, on = app.renderer()) {
     const mine = ++asked;
     const same = () => name === app.map().name;
-    if (!same()) hooks.switched?.();
     try {
       // With no card there is nothing to make a map on.
       if (!on && name !== tetra.name) throw new Error('there is no map to show it on');
@@ -22,22 +22,20 @@ export function switching(app, { load, parse, format, parseHash }) {
       const next = name === tetra.name ? tetra : await load(name, net, on);
       if (mine !== asked) return;
       if (!same()) {
+        hooks.leaving?.();
         const { q, view, score, net } = state;
         kept[app.map().name] = { q, view, score, net };
         Object.assign(state, kept[name]
           ?? { q: g.IDENTITY, view: g.home(next.box), score: null, net: null });
       }
       Object.assign(state, set);
-      $('about').textContent = next === tetra ? described : `${$('projection').selectedOptions[0].text}. `
-        + 'Finding the best view works only for the tetrahedral rectangle so far.';
+      $('about').textContent = next === tetra ? described
+        : `${$('projection').selectedOptions[0].text}.`;
       canvas.dataset.projection = name;
       app.put(next);
+      hooks.switched?.();
     } finally {
-      if (mine === asked) {
-        $('projection').value = app.map().name;
-        // Not before the viewer has started, which enables it.
-        if (canvas.dataset.ready !== undefined) $('find').disabled = app.map() !== tetra;
-      }
+      if (mine === asked) $('projection').value = app.map().name;
     }
   }
 

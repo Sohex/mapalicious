@@ -10,8 +10,9 @@ import { WIDTH } from '../generated.js';
 import { parseNpy } from './npy.js';
 import { connect } from '../ondemand/calls.js';
 import { createScorer } from '../ondemand/scorer.js';
+import { createOverlay } from '../ondemand/overlay.js';
 import { drawTiles } from '../ondemand/export.js';
-import { BATCH, drive } from '../ondemand/search.js';
+import { BATCH, drive, pieces } from '../ondemand/search.js';
 
 const { GRID, IDENTITY, TETRA, gridPoints, lookup, matrix } = geometry;
 const projections = await library(geometry);
@@ -83,7 +84,8 @@ async function load(url) {
   await gpu.setPicture(canvas);
 }
 
-async function draw(width, height, view) {
+// `over` draws over the map before it is read.
+async function draw(width, height, view, over) {
   const gpu = await renderer();
   const { device } = gpu;
   const target = device.createTexture({
@@ -95,6 +97,7 @@ async function draw(width, height, view) {
     size: stride * height, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
   });
   gpu.draw(target.createView(), view);
+  over?.(target.createView());
   const encoder = device.createCommandEncoder();
   encoder.copyTextureToBuffer({ texture: target }, { buffer: read, bytesPerRow: stride },
     [width, height]);
@@ -523,4 +526,139 @@ export async function lookups({ name }) {
     most: errors[Math.floor(errors.length * 0.999)],
     max: errors.at(-1),
   };
+}
+
+// What the map and the tint should look like where the command line, drawing
+// the mask itself as the world, has plain land, plain sea, or no map. All in
+// levels, the map under the tint being a picture that is 90 everywhere.
+const LAND = [255, 120, 0], SEA = [0, 30, 110], COAST = [255, 0, 255];
+const OUTLINE = [196, 204, 214], OUTLINE_ALPHA = 0.55, BACKGROUND = [13, 16, 21];
+const mix = (a, b, share) => a.map((v, c) => v + (b[c] - v) * share);
+// Half of the tint over the map, or `shows` of that half.
+const under = (base, tint, shows = 1) => mix(base, tint, 0.5 * shows);
+
+// Draws the tint of the mask picture at `mask` over the map `orientation` asks
+// for, or over the tetrahedral map's repeat a period of the plane away, and
+// measures it against `cli`, the command line's map of that mask.
+export async function tinted({ grey, mask, cli, orientation, aside = false }) {
+  await load(grey);
+  const gpu = await renderer();
+  const want = await decoded(cli);
+  const { width, height } = want;
+  const map = await asked(gpu, orientation);
+  const view = whole(map, width, height, false);
+  // (WIDTH, 1), which a tetrahedral map repeats by.
+  if (aside) view.origin = [view.origin[0] + map.box[2], view.origin[1] + map.box[3]];
+  const [tints, tint] = await Promise.all(['tints', 'overlay'].map(async name =>
+    (await fetch(new URL(`../ondemand/${name}.wgsl`, import.meta.url))).text()));
+  const overlay = createOverlay(gpu.device, 'rgba8unorm', tints + tint);
+  const land = await decoded(mask);
+  overlay.set(Uint8Array.from({ length: land.width * land.height }, (_, i) => land.data[4 * i]),
+    land.width, land.height);
+  const parts = gpu.parts(view.kind);
+  await overlay.use(parts);
+  const bare = await draw(width, height, view);
+  const got = await draw(width, height, view, target => overlay.draw(target, parts));
+  overlay.destroy();
+
+  const is = (data, i, colour, within) =>
+    colour.every((v, c) => Math.abs(data[4 * i + c] - v) <= within);
+  // 'land', 'sea' or 'off' for a plain pixel of the command line's.
+  const kinds = Array.from({ length: width * height }, (_, i) =>
+    is(want.data, i, [255, 255, 255], 0) ? 'land' : is(want.data, i, [0, 0, 0], 0) ? 'sea'
+      : is(want.data, i, BACKGROUND, 0) ? 'off' : null);
+  // Whether `test` holds of any or all pixels within `r` of (x, y).
+  const near = (x, y, r, test) => {
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
+        const i = (y + dy) * width + x + dx;
+        if (x + dx >= 0 && x + dx < width && y + dy >= 0 && y + dy < height && test(i)) return true;
+      }
+    }
+    return false;
+  };
+  const base = aside ? mix([90, 90, 90], BACKGROUND, 0.6) : [90, 90, 90];
+  const shows = aside ? 0.4 : 1;
+  const counts = {
+    land: 0, sea: 0, off: 0, wrong: 0, coasts: 0, missed: 0, stray: 0, outline: 0, veil: 0,
+    alone: 0,
+  };
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x, kind = kinds[i];
+      const plain = kind !== null && !near(x, y, 2, j => kinds[j] !== kind);
+      if (plain) {
+        counts[kind]++;
+        const expected = kind === 'off' ? BACKGROUND
+          : under(base, kind === 'land' ? LAND : SEA, shows);
+        if (!is(got, i, expected, kind === 'off' ? 0 : 3)) counts.wrong++;
+        if (is(got, i, COAST, 40)) counts.stray++;
+      }
+      // Land with sea two pixels on, and none of no map by them: the coast is
+      // drawn there or all but there. (The command line's edges are smoothed,
+      // so its land and sea do not touch.)
+      // Not on a repeat, where it is faded.
+      if (!aside && kind === 'land' && x + 2 < width && kinds[i + 2] === 'sea'
+          && !near(x, y, 3, j => kinds[j] === 'off')) {
+        counts.coasts++;
+        if (!near(x, y, 3, j => got[4 * j] > 150 && got[4 * j + 1] < 90 && got[4 * j + 2] > 150)) {
+          counts.missed++;
+        }
+      }
+      // Where the map drew much of its outline, which is lighter than the
+      // picture: how much of the tint shows, from 0 to 1, by the red of it over
+      // sea, whose tint has none.
+      if (bare[4 * i] >= 105 && !aside && near(x, y, 2, j => kinds[j] === 'sea')
+          && !near(x, y, 2, j => kinds[j] === 'land')) {
+        counts.outline++;
+        counts.veil += 2 * (1 - got[4 * i] / bare[4 * i]);
+      }
+    }
+  }
+  counts.veil /= counts.outline || 1;
+  // A coast has land on one side and sea on the other: how many of its pixels
+  // have only one of them about, or neither, by the tint's own colours.
+  const coast = j => got[4 * j] > 150 && got[4 * j + 1] < 90 && got[4 * j + 2] > 150;
+  const tintedAs = j => !coast(j) && !is(got, j, BACKGROUND, 2);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (aside || !coast(y * width + x)) continue;
+      if (!near(x, y, 4, j => tintedAs(j) && got[4 * j] > got[4 * j + 2])
+          || !near(x, y, 4, j => tintedAs(j) && got[4 * j + 2] > got[4 * j] + 12)) {
+        counts.alone++;
+      }
+    }
+  }
+  return counts;
+}
+
+// What the page's worker finds in each of the projections `names` for the land
+// of the mask picture at `mask`, as the page asks it, and how long each took:
+// in all, and the longest it was away for, which is how long cancelling waits.
+export async function searched({ mask, names }) {
+  const worker = connect(new Worker(new URL('../ondemand/worker.js', import.meta.url),
+    { type: 'module' }));
+  const module = name => new URL(`../pkg/${name}.js`, import.meta.url).href;
+  const { data, width, height } = await decoded(mask);
+  await worker.call('init', module('mapalicious_wasm'));
+  await worker.call('detect', data, width, height);
+  await worker.call('upload', data, width, height);
+  const found = {};
+  for (const name of names) {
+    let longest = 0;
+    const call = async (...args) => {
+      const asked = performance.now();
+      const value = await worker.call(...args);
+      longest = Math.max(longest, performance.now() - asked);
+      return value;
+    };
+    const start = performance.now();
+    await worker.call('search', module('mapalicious_wasm_searches'), name, 0);
+    const shares = [];
+    const answer = await pieces(
+      { call, progress: share => shares.push(share), cancelled: () => false });
+    found[name] = { ...answer, shares, longest, ms: performance.now() - start };
+  }
+  worker.close();
+  return found;
 }

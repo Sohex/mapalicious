@@ -12,8 +12,14 @@ cd "$(dirname "$0")/.."
 
 # Optimised for speed, as the release profile is: at "z" detection took three
 # times as long, for 3 KB saved.
-cargo build --locked --release --target wasm32-unknown-unknown -p mapalicious-wasm
-built=${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release/mapalicious_wasm.wasm
+# Two modules: the second holds the searches of the other projections, so that
+# the page fetches them only to run one.
+modules=(mapalicious_wasm mapalicious_wasm_searches)
+cargo build --locked --release --target wasm32-unknown-unknown \
+  -p mapalicious-wasm -p mapalicious-wasm-searches
 rm -rf web/pkg
-wasm-bindgen --target web --no-typescript --out-dir web/pkg "$built"
-wasm-opt -O3 web/pkg/mapalicious_wasm_bg.wasm -o web/pkg/mapalicious_wasm_bg.wasm
+for module in "${modules[@]}"; do
+  built=${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release/$module.wasm
+  wasm-bindgen --target web --no-typescript --out-dir web/pkg "$built"
+  wasm-opt -O3 "web/pkg/${module}_bg.wasm" -o "web/pkg/${module}_bg.wasm"
+done

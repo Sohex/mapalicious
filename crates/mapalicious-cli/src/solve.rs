@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use mapalicious::{
     DymaxionOptions, LandMask, Method, ProjectionKind, Samples, Score, SearchOptions, SolveError,
-    Solver, Sweep, TetraRect, solve_dymaxion, verdict,
+    Solver, Sweep, TetraRect, net_report, solve_dymaxion, sweep_report, verdict,
 };
 use serde_json::{Map, Value};
 
@@ -127,29 +127,14 @@ fn solve(
         }
         Method::Sweep(sweep) => {
             let found = sweep.best(mask)?;
-            let place = match found.join {
-                Some(join) => format!("vertex at longitude {}, join {join}", found.meridian),
-                None => format!("longitude {} in the middle", found.meridian),
-            };
-            let note = format!(
-                "{}: {place}, {:.1}% of the cut on land",
-                kind.name(),
-                found.cut * 100.0
-            );
+            let note = format!("{}: {}", kind.name(), sweep_report(&found));
             let score = [("cut".to_owned(), found.cut.into())].into_iter().collect();
             (found.orientation, score, vec![note])
         }
         Method::Net => {
             let found = solve_dymaxion(mask, &net_options(args))?;
             net = Some(found.net);
-            let note = format!(
-                "{}: {:.1}% of the cut on land, the net filling {:.1}% of a page {:.2} times as \
-                 wide as tall",
-                kind.name(),
-                found.torn * 100.0,
-                found.fill * 100.0,
-                found.aspect
-            );
+            let note = format!("{}: {}", kind.name(), net_report(&found));
             let score = [("cut", found.torn), ("fill", found.fill)]
                 .into_iter()
                 .map(|(name, value)| (name.to_owned(), value.into()))

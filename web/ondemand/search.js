@@ -1,5 +1,6 @@
-// Driving the search, and the turn to its answer. The search itself is Rust, in
-// the worker: this passes its batches to the scorer and the scores back.
+// Driving the searches, and the turn to their answers. A search is Rust, in the
+// worker: this passes the tetrahedral rectangle's batches to the scorer and the
+// scores back, and takes the others a piece at a time.
 
 // Orientations asked for at once. Few large batches, since a browser may take
 // 100 ms to say that the card has finished one: see Search::next_batch.
@@ -18,6 +19,17 @@ export async function drive({ call, score, batch, progress, cancelled }) {
   }
   const answer = await call('finish');
   return cancelled() ? null : answer;
+}
+
+// Runs the search that `call('search')` began to its end, a piece at a time,
+// and gives the answer, or null once `cancelled()`.
+export async function pieces({ call, progress, cancelled }) {
+  for (;;) {
+    const next = await call('step_search');
+    if (cancelled()) return null;
+    if (next.answer) return next.answer;
+    progress(next.progress);
+  }
 }
 
 // The rotation a share `t` of the way from `from` to `to`, turning steadily the

@@ -394,9 +394,8 @@ gpuTest('the picker is worked by keyboard, and says what each map is', async () 
       actions: [{ type: 'keyDown', value: '\uE015' }, { type: 'keyUp', value: '\uE015' }] }]);
     await shown(page, name);
     const [line, find, save, label] = await about();
-    assert.equal(line,
-      `${title}. Finding the best view works only for the tetrahedral rectangle so far.`);
-    assert.deepEqual([find, save, label], [true, false, 'Projection']);
+    assert.equal(line, `${title}.`);
+    assert.deepEqual([find, save, label], [false, false, 'Projection']);
     assert.equal((await address(page)).hash, `#p=${name}&q=1,0,0,0`);
   }
   await choose(page, 'tetra-rect');

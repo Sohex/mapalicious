@@ -31,12 +31,14 @@ jobs:
       # command line turns it on, so the first way leaves that crate out.
       - name: Clippy, without rayon
         run: >-
-          cargo clippy --locked -p mapalicious -p mapalicious-wasm --all-targets
-          -- -D warnings
+          cargo clippy --locked -p mapalicious -p mapalicious-wasm
+          -p mapalicious-wasm-searches --all-targets -- -D warnings
       - name: Clippy, all features
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - name: Test, without rayon
-        run: cargo test --locked -p mapalicious -p mapalicious-wasm
+        run: >-
+          cargo test --locked -p mapalicious -p mapalicious-wasm
+          -p mapalicious-wasm-searches
       - name: Test, all features
         run: cargo test --locked --workspace --all-features
       # The command line's NetCDF support can be left out.
@@ -49,7 +51,7 @@ jobs:
       - name: WebAssembly build
         run: >-
           cargo build --locked --release --target wasm32-unknown-unknown
-          -p mapalicious -p mapalicious-wasm
+          -p mapalicious -p mapalicious-wasm -p mapalicious-wasm-searches
 
   # The fixtures are not compared byte for byte here: the last bits vary by CPU.
   reference:

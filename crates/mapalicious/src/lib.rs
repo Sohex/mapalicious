@@ -32,10 +32,13 @@ pub use projections::{
 pub use render::{
     BACKGROUND, Map, RenderError, RenderOptions, map_size, render, render_overwriting,
 };
-pub use report::{COAST_TINT, LAND_TINT, SEA_TINT, confidence_report, land_warning, verdict};
+pub use report::{
+    COAST_TINT, LAND_TINT, SEA_TINT, confidence_report, land_warning, net_report, sweep_report,
+    verdict,
+};
 pub use solve::{
-    BadSamples, DymaxionOptions, DymaxionSolution, PackedSamples, Samples, Score, Search,
-    SearchOptions, Solution, SolveError, Solver, Tier, solve_dymaxion,
+    BadSamples, DymaxionOptions, DymaxionSearch, DymaxionSolution, PackedSamples, Samples, Score,
+    Search, SearchOptions, Solution, SolveError, Solver, Tier, solve_dymaxion,
 };
 pub use sphere::{lonlat_from_vector, vector_from_lonlat};
 pub use sweep::{Sweep, Swept};

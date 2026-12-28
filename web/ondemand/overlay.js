@@ -1,22 +1,38 @@
-// The land tint over the map: a second pass, with the viewer's own table and
-// view.
+// The land tint over the map: a second pass, with the shader, the view and what
+// else is bound of whichever projection is drawn.
 
-// `code` is the viewer's shader followed by tints.wgsl and overlay.wgsl.
-export async function createOverlay(device, format, code, { table, uniform }) {
-  const module = device.createShaderModule({ code });
+// `tail` is tints.wgsl followed by overlay.wgsl. What the viewer's renderer
+// gives as the `parts` of a map goes before it.
+export function createOverlay(device, format, tail) {
   const over = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' };
-  const pipeline = await device.createRenderPipelineAsync({
-    layout: 'auto',
-    vertex: { module, entryPoint: 'whole' },
-    fragment: {
-      module,
-      entryPoint: 'tint',
-      targets: [{ format, blend: { color: over, alpha: over } }],
-    },
-  });
   const around = device.createSampler(
     { addressModeU: 'repeat', magFilter: 'linear', minFilter: 'linear' });
-  let texture = null, group = null;
+  // A pipeline for each map's shader, and what each map made ready binds.
+  const pipelines = new Map(), ready = new WeakMap();
+  let texture = null;
+
+  function pipeline(code) {
+    let made = pipelines.get(code);
+    if (!made) {
+      const module = device.createShaderModule({ code: code + tail });
+      made = device.createRenderPipelineAsync({
+        layout: 'auto',
+        vertex: { module, entryPoint: 'whole' },
+        fragment: {
+          module,
+          entryPoint: 'tint',
+          targets: [{ format, blend: { color: over, alpha: over } }],
+        },
+      });
+      pipelines.set(code, made);
+    }
+    return made;
+  }
+
+  // Makes ready to draw over the map these are the parts of.
+  async function use({ code, own, uniform }) {
+    if (!ready.has(own)) ready.set(own, { pipeline: await pipeline(code), uniform });
+  }
 
   // `grey` is a byte a pixel, 255 for land.
   function set(grey, width, height) {
@@ -35,24 +51,27 @@ export async function createOverlay(device, format, code, { table, uniform }) {
       size, format: 'r8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
     });
     device.queue.writeTexture({ texture }, data, { bytesPerRow: size[0] }, size);
-    group = device.createBindGroup({
-      layout: pipeline.getBindGroupLayout(0),
-      entries: [table, { buffer: uniform }, texture.createView(), around]
-        .map((resource, i) => ({ binding: [0, 1, 7, 8][i], resource })),
-    });
   }
 
-  function draw(target) {
-    if (!group) return;
+  // Draws over `target`, if the map of these parts has been made ready.
+  function draw(target, { own }) {
+    const made = ready.get(own);
+    if (!made || !texture) return;
+    const group = device.createBindGroup({
+      layout: made.pipeline.getBindGroupLayout(0),
+      entries: Object.entries(
+        { ...own, 1: { buffer: made.uniform }, 7: texture.createView(), 8: around })
+        .map(([binding, resource]) => ({ binding: +binding, resource })),
+    });
     const encoder = device.createCommandEncoder();
     const pass = encoder.beginRenderPass(
       { colorAttachments: [{ view: target, loadOp: 'load', storeOp: 'store' }] });
-    pass.setPipeline(pipeline);
+    pass.setPipeline(made.pipeline);
     pass.setBindGroup(0, group);
     pass.draw(3);
     pass.end();
     device.queue.submit([encoder.finish()]);
   }
 
-  return { set, draw, destroy: () => texture?.destroy() };
+  return { use, set, draw, destroy: () => texture?.destroy() };
 }

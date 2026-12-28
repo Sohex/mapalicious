@@ -78,7 +78,7 @@ export function createDialog(app) {
   const mark = element('span', { id: 'mark', 'aria-hidden': 'true' });
   // After the map, so that its focus can show the mark.
   app.canvas.after(box, mark);
-  let escape = null;
+  let escape = null, aim = null;
   box.addEventListener('keydown', event => { if (event.key === 'Escape') escape?.(); });
 
   // The map takes the room the box leaves.
@@ -88,14 +88,21 @@ export function createDialog(app) {
     const narrow = matchMedia('(max-width: 719px)').matches;
     style.width = open && !narrow ? `calc(100% - ${box.offsetWidth + 16}px)` : '';
     style.height = open && narrow ? `calc(100% - ${box.offsetHeight + 16}px)` : '';
-    mark.style.left = `${app.canvas.clientWidth / 2}px`;
-    mark.style.top = `${app.canvas.clientHeight / 2}px`;
+    const [x, y] = aim?.() ?? [app.canvas.clientWidth / 2, app.canvas.clientHeight / 2];
+    mark.style.left = `${x}px`;
+    mark.style.top = `${y}px`;
   }
   const watch = new ResizeObserver(layout);
   watch.observe(box);
   watch.observe(document.body);
 
   return {
+    // Where the mark goes: what `at` gives, in the canvas's CSS pixels, or the
+    // middle. Asked again at each call of this, as the map is drawn.
+    aim(at) {
+      aim = at;
+      layout();
+    },
     // Shows `children` under `title`. Focus goes to the title when the box
     // opens or changes what it is for, and otherwise stays with the control
     // that had it, found again by its id.

@@ -1,7 +1,7 @@
 //! What is said of a detected mask and of a solution: the command line and the
 //! web page say the same.
 
-use crate::{CONFIDENT, Doubt, Score, Solution, Tier};
+use crate::{CONFIDENT, Doubt, DymaxionSolution, Score, Solution, Swept, Tier};
 
 /// The colours laid half over land and sea to show a mask, and the colour of
 /// the coast between them.
@@ -130,6 +130,35 @@ pub fn verdict(found: &Solution) -> Vec<String> {
     ]
 }
 
+/// What a sweep found.
+#[must_use]
+pub fn sweep_report(found: &Swept) -> String {
+    // A whole or a half degree, and no half west of Greenwich.
+    #[allow(clippy::cast_possible_truncation, reason = "a longitude")]
+    let halves = (found.meridian * 2.0) as i32;
+    let half = if halves % 2 == 0 { "" } else { ".5" };
+    let meridian = format!("{}{half}", halves / 2);
+    let place = match found.join {
+        Some(join) => format!("vertex at longitude {meridian}, join {join}"),
+        None => format!("longitude {meridian} in the middle"),
+    };
+    format!(
+        "{place}, {}% of the cut on land",
+        fixed(found.cut * 100.0, 1)
+    )
+}
+
+/// What the Dymaxion's search found.
+#[must_use]
+pub fn net_report(found: &DymaxionSolution) -> String {
+    format!(
+        "{}% of the cut on land, the net filling {}% of a page {} times as wide as tall",
+        fixed(found.torn * 100.0, 1),
+        fixed(found.fill * 100.0, 1),
+        fixed(found.aspect, 2)
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -179,6 +208,62 @@ mod tests {
         assert_eq!(
             said[2],
             "against it: pale areas may be ice on the sea or on land"
+        );
+    }
+
+    #[test]
+    fn a_sweep_is_said_with_its_place_and_cut() {
+        let swept = |meridian, join, cut| {
+            sweep_report(&Swept {
+                meridian,
+                join,
+                orientation: Orientation::IDENTITY,
+                cut,
+            })
+        };
+        assert_eq!(
+            swept(-180.0, None, 0.0),
+            "longitude -180 in the middle, 0.0% of the cut on land"
+        );
+        assert_eq!(
+            swept(-7.0, None, 0.125),
+            "longitude -7 in the middle, 12.5% of the cut on land"
+        );
+        assert_eq!(
+            swept(89.5, Some(3), 0.2),
+            "vertex at longitude 89.5, join 3, 20.0% of the cut on land"
+        );
+        assert_eq!(
+            swept(12.0, Some(0), 1.0),
+            "vertex at longitude 12, join 0, 100.0% of the cut on land"
+        );
+    }
+
+    #[test]
+    fn the_cut_of_a_sweep_is_written_as_the_standard_library_writes_it() {
+        // Shares of the latitudes and longitudes a sweep samples, and of two
+        // meridians, some of which are next to half way.
+        let meridian = |k: u32| f64::from(k) / 720.0;
+        let pairs =
+            (0..=720).flat_map(|a| (0..=a).map(move |b| f64::midpoint(meridian(a), meridian(b))));
+        for cut in (0..=1440).map(|k| f64::from(k) / 1440.0).chain(pairs) {
+            let value = cut * 100.0;
+            assert_eq!(fixed(value, 1), format!("{value:.1}"), "{cut}");
+        }
+    }
+
+    #[test]
+    fn a_net_is_said_with_its_cut_and_page() {
+        let found = DymaxionSolution {
+            orientation: Orientation::IDENTITY,
+            net: crate::DymaxionNet::standard(),
+            torn: 0.0925,
+            fill: 0.5,
+            aspect: 1.5,
+        };
+        assert_eq!(
+            net_report(&found),
+            "9.2% of the cut on land, the net filling 50.0% of a page 1.50 times as wide as tall"
         );
     }
 

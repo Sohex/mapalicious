@@ -20,6 +20,7 @@ const FILES = {
   tint: at('./overlay.wgsl'),
   // Written by scripts/build-web.sh.
   wasm: at('../pkg/mapalicious_wasm.js'),
+  searches: at('../pkg/mapalicious_wasm_searches.js'),
 };
 
 async function text(url) {
@@ -49,7 +50,7 @@ export async function start(app) {
       ]);
     const [score, tints, tint] = texts;
     return createFlow(app, {
-      dialog, element, connect, score, format, read, wasm: FILES.wasm,
+      dialog, element, connect, score, format, read, wasm: FILES.wasm, searches: FILES.searches,
       // What is shown.
       pixels: async () => (app.state.picture
         ? (await app.readPicture(app.state.picture, Math.min(LOOK, app.renderer().maxSide), null)).canvas
@@ -57,9 +58,9 @@ export async function start(app) {
       save: () => document.getElementById('save').click(),
       spawn: () => new Worker(FILES.worker, { type: 'module' }),
       createScorer,
-      createOverlay: (device, format, code, parts) =>
-        createOverlay(device, format, code + tints + tint, parts),
+      createOverlay: (device, format) => createOverlay(device, format, tints + tint),
       drive: search.drive,
+      pieces: search.pieces,
       turnTo: search.turnTo,
       batch: search.BATCH,
       savePicture: () => api.export(),
@@ -75,21 +76,21 @@ export async function start(app) {
     });
   }
 
-  // Another projection is shown: the box goes, and finding waits where it was.
-  app.hooks.switched = () => {
-    flow?.leave();
+  // Another projection is about to be shown. The box of a picture being saved
+  // goes. That of finding a view stays, with what was found of the land.
+  app.hooks.leaving = () => {
     save?.leave();
-    dialog.close();
+    if (flow && flow.step !== 'closed') flow.leaving();
+    else dialog.close();
   };
-
-  // Finding the best view is for the one projection, so far.
-  const tetra = () => app.map().name === 'tetra-rect';
+  // Another map is in place.
+  app.hooks.switched = () => flow?.switched();
 
   const api = {
     async find() {
-      if (!app.renderer() || !tetra()) return;
+      if (!app.renderer()) return;
       flow ??= await loadFlow();
-      if (tetra()) flow.open();
+      flow.open();
     },
     async export() {
       if (!app.renderer()) return;

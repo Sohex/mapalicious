@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { open, root, scratch } from './harness.mjs';
 import { writePng } from './png.mjs';
-import { prepare } from './suite.mjs';
+import { caller, prepare } from './suite.mjs';
 
 let files, browser, binary;
 
@@ -572,72 +572,490 @@ const sizeSaved = () => run(async () => {
   return [bitmap.width, bitmap.height];
 });
 
-gpuTest('another projection can be chosen at any step, and finding waits', async () => {
+// The globe turned so that no projection shows it at rest.
+const OTHERS = ['equal-earth', 'lambert', 'lambert-polar', 'winkel-tripel', 'butterfly',
+  'dymaxion'];
+const ALL = ['tetra-rect', ...OTHERS];
+
+// What the command line writes and says for the land of `mask` in `name`.
+async function solved(mask, name) {
+  const out = join(files, `solve-${name}.json`);
+  const run = spawnSync(binary, ['solve', mask, '--mask', mask, '--projection', name, '-o', out],
+    { encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  const [, said] = new RegExp(`^mapalicious: ${name}: (.*)$`, 'm').exec(run.stdout + run.stderr);
+  return { file: JSON.parse(await readFile(out, 'utf8')), said };
+}
+
+// Two numbers, or lists or records of them, the same to a float's precision.
+function same(got, want, at) {
+  if (typeof want === 'number') {
+    assert.ok(Math.abs(got - want) <= 1e-12, `${at}: ${got} is not ${want}`);
+  } else if (typeof want === 'object' && want !== null) {
+    assert.deepEqual(Object.keys(got).sort(), Object.keys(want).sort(), at);
+    for (const key of Object.keys(want)) same(got[key], want[key], `${at}.${key}`);
+  } else {
+    assert.equal(got, want, at);
+  }
+}
+
+gpuTest('the other searches give the command line\'s answers, for the same mask', async t => {
+  const worlds = ['vesper', 'earth-blue-marble', 'synth-height', 'synth-labelled',
+    'synth-parchment', 'synth-political'].map(w => `fixtures/testworlds/${w}_land.png`)
+    .concat('fixtures/worlds/synthetic_land.png');
+  await browser.page.goto('/web/tests/blank.html');
+  const call = caller(browser.page);
+  for (const world of worlds) {
+    const got = await call('searched', { mask: `/${world}`, names: OTHERS });
+    for (const name of OTHERS) {
+      const { file, said } = await solved(join(root, world), name);
+      const found = got[name];
+      const at = `${world} ${name}`;
+      same(found.quaternion, file.quaternion, at);
+      same(found.score, file.score, at);
+      same(found.net ?? null, file.net ?? null, at);
+      assert.deepEqual(found.verdict, [said], at);
+    }
+    const { ms, longest, shares } = got.dymaxion;
+    t.diagnostic(`${world.split('/').pop()}: dymaxion ${ms.toFixed(0)} ms in ${shares.length + 1} `
+      + `pieces, the longest ${longest.toFixed(0)} ms; butterfly ${got.butterfly.ms.toFixed(0)} ms`);
+    // Progress goes up evenly to the end, and cancelling waits for no long piece.
+    assert.deepEqual(shares, Array.from({ length: 33 }, (_, i) => (i + 1) / 33));
+    assert.ok(longest < 1500, `${longest}`);
+  }
+});
+
+// A picture and its true mask, taken for the land, in the viewer.
+async function looked(hash) {
+  await copyFile(join(root, 'fixtures/testworlds/synth-political_land.png'),
+    join(files, 'truth.png'));
+  await viewer('', hash);
+  await picture('synth-political.png');
+  await click('find');
+  await step('Check the land');
+  await give('/scratch/truth.png', 'truth.png', 'mask-file');
+  await until(() => /from the mask you gave/.test(document.getElementById('land-summary')
+    ?.textContent) && !document.querySelector('#invert:disabled'));
+}
+
+const projection = () => run(() => document.getElementById('map').dataset.projection);
+const saved = async name => {
+  await run(() => { window.saved = []; });
+  await click('save-orientation');
+  await until(() => window.saved.length > 0);
+  assert.equal(await lastSaved(name), 'orientation.json');
+  return JSON.parse(await readFile(join(files, name), 'utf8'));
+};
+
+// Waits for the map to be at its answer, which the box is headed as while it is
+// still on its way, and for a new net to have faded in.
+async function arrived() {
+  await step('The best view');
+  await until(() => {
+    const map = document.getElementById('map');
+    return !document.querySelector('#verdict[aria-busy]') && !map.style.opacity
+      && getComputedStyle(map).opacity === '1';
+  });
+  await orientation();
+}
+
+// What the answer box says, one line to an item.
+const verdictLines = () => run(() =>
+  [...document.querySelectorAll('#verdict li')].map(li => li.textContent));
+const sentence = line => line.charAt(0).toUpperCase() + line.slice(1);
+
+gpuTest('one look at the land finds the best view in every projection, and it saves', async t => {
+  await browser.page.viewport(1100, 750);
+  await looked();
+  const land = await share();
+  for (const name of OTHERS) {
+    await choose(name);
+    // Back to the land, or still on it: the answer of another is not this one's.
+    await step('Check the land');
+    assert.equal(await share(), land, name);
+    await click('solve');
+    await arrived();
+    const { file, said } = await solved(join(files, 'truth.png'), name);
+    assert.deepEqual(await verdictLines(), [sentence(said)], name);
+    const ours = await saved(`page-${name}.json`);
+    same(ours, file, name);
+    // The address holds it too.
+    await pause(500);
+    assert.match(await run(() => location.hash), new RegExp(`^#p=${name}&q=`));
+    // The command line takes the page's file, and draws with it what it draws with its own.
+    for (const [from, to] of [[`page-${name}.json`, 'ours.png'], [`solve-${name}.json`, 'theirs.png']]) {
+      execFileSync(binary, ['render', join(files, 'synth-political.png'), '--orientation',
+        join(files, from), '--width', '600', '-o', join(files, to)], { stdio: 'ignore' });
+    }
+    const against = await differ('/scratch/ours.png', '/scratch/theirs.png');
+    assert.equal(against.max, 0, `${name} ${JSON.stringify(against)}`);
+  }
+  // Each keeps its own answer, and coming back shows it again.
+  for (const name of [...OTHERS].reverse()) {
+    const before = await run(() => location.hash);
+    await choose(name);
+    await arrived();
+    assert.deepEqual(await verdictLines(),
+      [sentence((await solved(join(files, 'truth.png'), name)).said)], `${name} ${before}`);
+  }
+  // A mend is of the land for all of them, and their answers are of the old.
+  await click('back');
+  await step('Check the land');
+  await mend('invert');
+  await choose('lambert');
+  await step('Check the land');
+  assert.ok(Math.abs(await share() - (100 - land)) <= 1, `${await share()}`);
+  // Nor is an old answer shown once a new one has been asked for.
+  await click('solve');
+  await arrived();
+  await choose('winkel-tripel');
+  await step('Check the land');
+  t.diagnostic(`land ${land}%`);
+});
+
+// A point of the plane, on the canvas in CSS pixels, and back.
+const onCanvas = `async () => {
+  const g = await import('/web/geometry.js');
+  const { BOXES } = await import('/web/projections/generated.js');
+  const { unfold } = await import('/web/projections/net.js');
+  const data = await import('/web/projections/generated.js');
+  const canvas = document.getElementById('map');
+  const name = canvas.dataset.projection ?? 'tetra-rect';
+  const box = name === 'tetra-rect' ? g.TETRA
+    : name === 'dymaxion' ? unfold(data, data.STANDARD).box : BOXES[name] ?? data.BUTTERFLY.box;
+  return { g, box, canvas, view: JSON.parse(canvas.dataset.view) };
+}`;
+
+// The unit vector of the rest position at a point of the canvas, in CSS pixels
+// from its corner, by the map's own shader, and how far inside the map it is.
+const shownAt = (x, y) => run(async (source, x, y) => {
+  const { g, box, canvas, view } = await (0, eval)(source)();
+  const { createRenderer } = await import('/web/renderer.js');
+  const { library } = await import('/web/projections/start.js');
+  const css = canvas.width / canvas.clientWidth;
+  const at = g.toPlane(view, canvas.width, canvas.height, x * css, y * css, box);
+  const gpu = await createRenderer('rgba8unorm', () => {});
+  const name = canvas.dataset.projection ?? 'tetra-rect';
+  const kind = name === 'tetra-rect' ? undefined
+    : (await (await library(g)).load(name, null, gpu)).kind;
+  const got = await gpu.inverse(Float32Array.from(at), g.matrix(g.IDENTITY), kind);
+  gpu.device.destroy();
+  return { vector: [got[0], got[1], got[2]], inside: got[3] };
+}, onCanvas, x, y);
+
+const tapAt = async (x, y) => {
+  const [left, top] = await run(() => {
+    const { left, top } = document.getElementById('map').getBoundingClientRect();
+    return [left, top];
+  });
+  await browser.page.act([{ type: 'pointer', id: 'mouse', parameters: { pointerType: 'mouse' },
+    actions: [{ type: 'pointerMove', x: Math.round(left + x), y: Math.round(top + y) },
+      { type: 'pointerDown', button: 0 }, { type: 'pointerUp', button: 0 }] }]);
+};
+
+const enter = () => run(() => document.getElementById('map').dispatchEvent(
+  new KeyboardEvent('keydown', { key: 'Enter' })));
+
+gpuTest('in every projection a tap flips the stretch under it, and off the map nothing', async t => {
+  await browser.page.viewport(1100, 750);
+  await viewer();
+  const centres = [[0, 0, 1], [0, 0, -1], [0, 1, 0]];
+  const radii = [25, 40, 30];
+  const all = radii.reduce((sum, r) => sum + cap(r), 0);
+  await writePng(join(files, 'tapped.png'), 1024, 512, (col, row) => {
+    const lon = (col + 0.5) / 1024 * 2 * Math.PI - Math.PI;
+    const lat = Math.PI / 2 - (row + 0.5) / 512 * Math.PI;
+    const v = [Math.cos(lat) * Math.sin(lon), Math.sin(lat), Math.cos(lat) * Math.cos(lon)];
+    const on = centres.some((c, i) =>
+      v[0] * c[0] + v[1] * c[1] + v[2] * c[2] > Math.cos(radii[i] * Math.PI / 180));
+    return on ? [80, 140, 60] : [30, 70, 150];
+  });
+  await picture('tapped.png');
+  await click('find');
+  await step('Check the land');
+  // What the share becomes when the stretch with `v` in it is flipped.
+  const flipped = v => {
+    const island = centres.findIndex((c, i) =>
+      v[0] * c[0] + v[1] * c[1] + v[2] * c[2] > Math.cos(radii[i] * Math.PI / 180));
+    return island < 0 ? 100 : all - cap(radii[island]);
+  };
+  const changed = async act => {
+    const before = await panel();
+    await act();
+    await until(before => document.getElementById('panel').textContent !== before
+      && !document.querySelector('#invert:disabled'), before);
+  };
+  let offMiddle = 0;
+  for (const name of ALL) {
+    if (name !== await projection()) await choose(name);
+    await step('Check the land');
+    const [width, height] = await run(() => {
+      const { clientWidth, clientHeight } = document.getElementById('map');
+      return [clientWidth, clientHeight];
+    });
+    // Somewhere on the map, away from its middle.
+    let place = null;
+    for (const [a, b] of [[0.3, 0.45], [0.35, 0.6], [0.7, 0.4], [0.25, 0.5]]) {
+      const [x, y] = [Math.round(a * width), Math.round(b * height)];
+      const got = await shownAt(x, y);
+      if (got.inside >= 0 || name === 'tetra-rect') { place = { x, y, ...got }; break; }
+    }
+    assert.ok(place, name);
+    await changed(() => tapAt(place.x, place.y));
+    assert.ok(Math.abs(await share() - flipped(place.vector)) <= 0.7,
+      `${name}: ${await share()} is not ${flipped(place.vector)}`);
+    await mend('undo');
+
+    // The corner of the canvas is off every map but the one that repeats.
+    if (name !== 'tetra-rect') {
+      assert.ok((await shownAt(3, height - 3)).inside < 0, name);
+      const before = await panel();
+      await tapAt(3, height - 3);
+      await pause(600);
+      assert.equal(await panel(), before, name);
+    }
+
+    // Enter flips at the middle, or where that is off the map at the place on
+    // it nearest, which the mark shows.
+    const mark = await run(() => {
+      const { left, top } = document.getElementById('mark').style;
+      return [parseFloat(left), parseFloat(top)];
+    });
+    const marked = await shownAt(...mark);
+    const middle = await shownAt(width / 2, height / 2);
+    if (middle.inside >= 0 || name === 'tetra-rect') {
+      assert.ok(Math.hypot(mark[0] - width / 2, mark[1] - height / 2) <= 1, `${name} ${mark}`);
+    } else {
+      offMiddle++;
+      assert.ok(marked.inside >= -0.002, `${name}: the mark is off the map`);
+      assert.ok(Math.hypot(mark[0] - width / 2, mark[1] - height / 2) < 0.2 * height, `${name} ${mark}`);
+    }
+    await changed(enter);
+    assert.ok(Math.abs(await share() - flipped(marked.vector)) <= 0.7,
+      `${name}: ${await share()} is not ${flipped(marked.vector)}`);
+    await mend('undo');
+  }
+  // The gap between Lambert's two discs, both ways up.
+  t.diagnostic(`the middle is off the map in ${offMiddle}`);
+  assert.ok(offMiddle >= 2, `${offMiddle}`);
+});
+
+// Waits for a bar past nought: a search under way.
+const underWay = () => until(() => +document.getElementById('progress')?.value > 0);
+
+gpuTest('the Dymaxion\'s search shows how far it is, and can be cancelled or left', async t => {
+  await browser.page.viewport(1100, 750);
+  await looked();
+  await choose('dymaxion');
+  await step('Check the land');
+  const before = await orientation();
+
+  await click('solve');
+  assert.equal(await title(), 'Finding the best view');
+  assert.match(await panel(), /unfold/);
+  await underWay();
+  const asked = Date.now();
+  await click('cancel');
+  await step('Check the land');
+  t.diagnostic(`cancelled in ${Date.now() - asked} ms`);
+  assert.ok(Date.now() - asked < 3000);
+  await pause(4000);
+  assert.equal(await title(), 'Check the land');
+  assert.equal(await orientation(), before);
+
+  // Left for another: that one is not turned, and this one is not solved.
+  await click('solve');
+  await underWay();
+  await choose('equal-earth');
+  await step('Check the land');
+  await pause(4000);
+  assert.equal(await title(), 'Check the land');
+  assert.equal(await orientation(), '#p=equal-earth&q=1,0,0,0');
+  await choose('dymaxion');
+  await step('Check the land');
+  assert.equal(await orientation(), before);
+
+  // By Escape, and then to its end, with the same worker and land.
+  await click('solve');
+  await underWay();
+  await run(() => document.getElementById('cancel').dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  await step('Check the land');
+  await click('solve');
+  await arrived();
+  assert.match(await run(() => location.hash), /^#p=dymaxion&q=.*&net=/);
+  // Closing stops it too.
+  await click('back');
+  await click('solve');
+  await underWay();
+  const solvedAt = await orientation();
+  await click('cancel');
+  await click('solve');
+  await underWay();
+  // The box's Close is the land's: the search has Cancel and Escape, and
+  // another projection leaves it. Choosing one with the box closed finds nothing.
+  await click('cancel');
+  await click('close');
+  await pause(4000);
+  assert.equal(await title(), null);
+  assert.equal(await orientation(), solvedAt);
+});
+
+// The opacities the canvas is given while the best view is found.
+async function faded(still) {
+  await looked();
+  await choose('dymaxion');
+  await step('Check the land');
+  await run(still => {
+    const real = matchMedia.bind(window);
+    window.matchMedia = query => (/reduced-motion/.test(query) ? { matches: still } : real(query));
+    window.opacities = [];
+    const map = document.getElementById('map');
+    new MutationObserver(() => window.opacities.push(map.style.opacity))
+      .observe(map, { attributes: true, attributeFilter: ['style'] });
+  }, still);
+  await click('solve');
+  await arrived();
+  return run(() => [window.opacities.includes('0'), document.getElementById('map').style.opacity,
+    getComputedStyle(document.getElementById('map')).opacity]);
+}
+
+gpuTest('a new net fades in, or for less motion is there at once', async () => {
+  await browser.page.viewport(900, 600);
+  assert.deepEqual(await faded(false), [true, '', '1']);
+  const moved = await orientation();
+  assert.deepEqual(await faded(true), [false, '', '1']);
+  assert.equal(await orientation(), moved);
+});
+
+gpuTest('another projection can be chosen while looking, turning, and saving', async () => {
   await browser.page.viewport(1100, 750);
   await viewer();
   await picture('earth-blue-marble.jpg');
-  const [tinted, plain] = ['mapped.png', 'bare.png'];
+  // While looking: the look goes on, and the tint is over what is now shown.
   await click('find');
-  await step('Check the land');
-  await mend('invert');
-  const inverted = await share();
-
-  // While the land is shown: the box goes, and no tint is drawn over another.
+  await until(() => document.querySelector('#panel h2'));
+  assert.equal(await title(), 'Looking for land');
   await choose('winkel-tripel');
-  assert.equal(await title(), null);
-  assert.equal(await run(() => document.getElementById('find').disabled), true);
-  const drawn = await screenshot(tinted);
-  await viewer('', '#p=winkel-tripel&q=1,0,0,0');
-  await picture('earth-blue-marble.jpg');
-  const bare = await differ(drawn, await screenshot(plain));
-  assert.ok(bare.mean < 0.5, JSON.stringify(bare));
-
-  // What was mended is there on coming back.
-  await viewer();
-  await picture('earth-blue-marble.jpg');
-  await click('find');
   await step('Check the land');
-  await mend('invert');
-  await choose('dymaxion');
+  const tinted = await screenshot('tinted.png');
+  await click('tint');
+  const plain = await differ(tinted, await screenshot('plain.png'));
+  assert.ok(plain.mean > 8, JSON.stringify(plain));
+  await click('tint');
   await choose('tetra-rect');
-  assert.equal(await title(), null);
-  await click('find');
-  await step('Check the land');
-  assert.equal(await share(), inverted);
-  await mend('invert');
-
-  // While solving: the solve stops, and the other globe is not turned.
-  const before = await orientation();
-  await click('solve');
-  await step('Finding the best view');
-  await choose('butterfly');
-  await pause(4000);
-  assert.equal(await title(), null);
-  assert.equal(await orientation(), '#p=butterfly&q=1,0,0,0');
-  await choose('tetra-rect');
-  assert.equal(await orientation(), before);
-  await click('find');
   await step('Check the land');
 
-  // While turning to the answer, and from the answer.
+  // While turning to the answer: the turn is taken as made.
   await click('solve');
-  await step('The best view');
+  await arrived();
+  const there = await orientation();
+  await click('close');
+  await click('reset');
+  await click('find');
+  await step('Check the land');
+  await click('solve');
+  await until(() => document.querySelector('#panel h2')?.textContent === 'The best view');
   await choose('equal-earth');
+  await step('Check the land');
   await pause(2000);
   assert.equal(await orientation(), '#p=equal-earth&q=1,0,0,0');
+  // Back on the land, the tint is shown again.
+  assert.equal(await run(() => document.getElementById('tint').checked), true);
   await choose('tetra-rect');
-  await click('find');
-  await step('The best view');
+  await arrived();
+  assert.equal(await orientation(), there);
+  const answered = await verdictLines();
+  await choose('lambert');
+  await step('Check the land');
+  await choose('tetra-rect');
+  await arrived();
+  assert.deepEqual(await verdictLines(), answered);
 
-  // While saving: the box goes, and the picture is of what was asked for.
+  // While saving: the picture is of what was asked for, and the box of the
+  // view is back in place of that of the picture.
   await click('save-picture');
   await step('Save a picture');
   await run(() => { window.saved = []; document.getElementById('save-png').click(); });
   await choose('lambert');
   await until(() => window.saved.length > 0);
-  await pause(500);
-  assert.equal(await title(), null);
+  await step('Check the land');
   assert.deepEqual(await sizeSaved(), [4000, 2309]);
+
+  // Closed, the land is gone, whatever is shown.
+  await click('close');
+  await choose('butterfly');
+  assert.equal(await title(), null);
+  await click('find');
+  await step('Check the land');
+});
+
+gpuTest('a lost card at a new step keeps the land, the search and the answer', async () => {
+  await browser.page.viewport(900, 600);
+  await looked();
+  const land = await share();
+  const lose = async () => {
+    const frames = await run(() => +document.getElementById('map').dataset.frames);
+    await run(() => document.getElementById('map').loseDevice());
+    await until(n => +document.getElementById('map').dataset.frames > n
+      && document.getElementById('map').dataset.ready !== undefined, frames);
+  };
+  const tintShown = async () => {
+    await pause(500);
+    const tinted = await screenshot('lost.png');
+    await click('tint');
+    const shown = await differ(await screenshot('plain.png'), tinted);
+    await click('tint');
+    assert.ok(shown.mean > 8, JSON.stringify(shown));
+  };
+  // On the land of another projection.
+  await choose('butterfly');
+  await step('Check the land');
+  await lose();
+  await tintShown();
+  assert.equal(await share(), land);
+
+  // While searching, and while the new net is on its way. The device is taken
+  // at once, for the search not to be over first.
+  await choose('dymaxion');
+  await step('Check the land');
+  await run(() => {
+    window.lost = 0;
+    const map = document.getElementById('map');
+    document.getElementById('solve').click();
+    map.loseDevice();
+  });
+  await arrived();
+  const want = (await solved(join(files, 'truth.png'), 'dymaxion')).file;
+  same(await saved('lost.json'), want, 'searching');
+  await click('back');
+  await step('Check the land');
+  await run(() => {
+    const map = document.getElementById('map');
+    new MutationObserver((_, watch) => {
+      if (map.style.opacity !== '0') return;
+      watch.disconnect();
+      map.loseDevice();
+    }).observe(map, { attributes: true, attributeFilter: ['style'] });
+  });
+  await click('solve');
+  await arrived();
+  same(await saved('lost.json'), want, 'fading');
+  assert.equal(await run(() => document.getElementById('map').style.opacity), '');
+
+  // While turning about the poles. The page gives up after three losses, so
+  // this is a page of its own.
+  await looked();
+  await choose('winkel-tripel');
+  await step('Check the land');
+  await run(() => {
+    document.getElementById('solve').click();
+  });
+  await until(() => document.querySelector('#panel h2')?.textContent === 'The best view');
+  await lose();
+  await arrived();
+  same(await saved('lost.json'), (await solved(join(files, 'truth.png'), 'winkel-tripel')).file,
+    'turning');
 });
 
 gpuTest('the console is quiet', async () => {

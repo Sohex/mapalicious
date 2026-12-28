@@ -1,6 +1,8 @@
 // Runs the wasm, off the page's thread. It only carries calls across.
 
 let wasm, land, solve;
+// The other projections' searches, and the one under way.
+let others = null, search = null;
 
 // What the page shows of the land.
 function describe() {
@@ -82,6 +84,33 @@ const OPS = {
     };
     found.free();
     return answer;
+  },
+  // The search of a projection other than the tetrahedral rectangle. Their
+  // module is fetched for the first of these.
+  async search(url, projection, seed) {
+    others ??= await import(url).then(async module => {
+      await module.default();
+      return module;
+    });
+    search?.free();
+    search = null;
+    search = new others.Search(projection, land.bits(), land.width(), land.height(), seed);
+  },
+  // Does the next piece of it, so that it can be left off between two.
+  step_search() {
+    if (search.step()) return { progress: search.progress() };
+    // It gives up its memory.
+    const found = search.finish();
+    search = null;
+    const { fill, tree_parent: tree, angle } = found;
+    const answer = {
+      quaternion: Array.from(found.quaternion),
+      score: { cut: found.cut, ...fill !== undefined && { fill } },
+      net: tree ? { tree_parent: Array.from(tree), angle } : null,
+      verdict: [found.verdict],
+    };
+    found.free();
+    return { answer };
   },
   // Scores on the CPU, to test the shader against.
   check: quaternions => solve.score_exactly(quaternions),

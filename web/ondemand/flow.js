@@ -1,7 +1,13 @@
 // Finding the best view, step by step: find the land, show it and let it be
-// mended, solve, and turn the map to the answer.
+// mended, solve, and turn the map to the answer. One look at the land serves
+// every projection: another can be chosen at any step.
 
 const SEED = 0;
+// The one whose search is scored on the card. The others' are in a module of
+// their own, and run in the worker.
+const TETRA = 'tetra-rect';
+// How long the map takes to go, and to come back, for a change of net.
+const FADE = 250;
 
 const percent = share => `${(100 * share).toFixed(share < 0.1 ? 1 : 0)}%`;
 const hex = colour => `#${colour.map(c => c.toString(16).padStart(2, '0')).join('')}`;
@@ -12,21 +18,28 @@ const sentence = line => line.charAt(0).toUpperCase() + line.slice(1);
 export function createFlow(app, parts) {
   const {
     dialog, element, connect, spawn, createScorer, createOverlay, drive, turnTo, batch,
-    format, pixels, read, save,
+    format, pixels, read, save, pieces,
   } = parts;
   // 'closed', 'looking', 'land', 'solving', 'turning' or 'result'.
   let step = 'closed';
   let worker = null, land = null, overlay = null, overlayOn = null;
-  let picture = null, tinted = true, busy = false, error = '', answer = null, progress = 0;
+  let picture = null, busy = false, error = '', answer = null, progress = 0;
+  // Whether the tint is shown over the land, and over an answer.
+  let tinted = { land: true, result: false };
+  // What has been found for each projection of the land as it stands, and
+  // whether an answer is what was last looked at.
+  let answers = {}, viewing = false;
+  // The projection being solved for, and the orientation the turn to its
+  // answer last set.
+  let solving = null, turning = null;
   // Counts what has been started, so that a cancelled job's answer is dropped.
   let job = 0;
   // Whether the box is showing something else for now.
   let hidden = false;
 
-  async function overlayFor(renderer) {
+  function overlayFor(renderer) {
     if (overlayOn === renderer.device) return overlay;
-    const { code, table, uniform } = renderer.parts();
-    const made = await createOverlay(renderer.device, format(), code, { table, uniform });
+    const made = createOverlay(renderer.device, format());
     if (land) made.set(land.grey, land.width, land.height);
     overlay?.destroy();
     overlay = made;
@@ -34,12 +47,55 @@ export function createFlow(app, parts) {
     return made;
   }
 
+  // Makes the tint ready for the map now shown, and shows it.
+  async function tintMap() {
+    const renderer = app.renderer();
+    if (!renderer || !land) return;
+    await overlayFor(renderer).use(renderer.parts(app.map().kind));
+    hook();
+  }
+
+  // The place on the plane that Enter flips: the middle of the view, or if that
+  // is off the map, as it is between two hemispheres, the nearest place on it.
+  // With it, where that is on the canvas, in its CSS pixels.
+  function aim() {
+    const { canvas, state, geometry: g } = app;
+    const map = app.map(), { width, height } = canvas;
+    const middle = g.toPlane(state.view, width, height, width / 2, height / 2, map.box);
+    const scale = g.scale(state.view, width, height, map.box);
+    const off = map.near && !map.rest(...middle);
+    const at = (off && map.near(...middle, 8 * devicePixelRatio / scale)) || middle;
+    const css = canvas.clientWidth / width;
+    return {
+      off: at !== middle,
+      at,
+      mark: [(width / 2 + (at[0] - middle[0]) * scale) * css,
+        (height / 2 - (at[1] - middle[1]) * scale) * css],
+    };
+  }
+
+  const looking = () => !hidden && step === 'land';
+
+  // Heard before the page's own, which can only flip the middle.
+  app.canvas.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.ctrlKey || event.metaKey || event.altKey || !looking()) return;
+    const { off, at } = aim();
+    if (!off) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    mend('flipRegion', app.geometry.rotate(app.state.q, app.map().rest(...at)));
+  }, true);
+
   // The tint is shown while the land is being looked at.
   function hook() {
-    const looking = !hidden && step === 'land';
-    app.hooks.tapped = looking ? vector => mend('flipRegion', vector) : null;
-    app.hooks.drawn = !hidden && tinted && (step === 'land' || step === 'result') && overlay
-      ? target => overlay.draw(target) : null;
+    app.hooks.tapped = looking() ? vector => mend('flipRegion', vector) : null;
+    const tint = !hidden && tinted[step] && overlay;
+    dialog.aim(looking() ? () => aim().mark : null);
+    app.hooks.drawn = tint || looking() ? target => {
+      if (tint) overlay.draw(target, app.renderer().parts(app.map().kind));
+      // The mark stays with its place as the view moves.
+      if (looking()) dialog.aim(() => aim().mark);
+    } : null;
     app.redraw();
   }
 
@@ -55,11 +111,17 @@ export function createFlow(app, parts) {
   const failure = () => error && element('p', { role: 'alert', class: 'warning' }, error);
 
   function tintToggle() {
+    const over = step === 'land' ? 'land' : 'result';
     return element('label', {}, element('input', {
-      id: 'tint', type: 'checkbox', checked: tinted,
-      onchange: event => { tinted = event.target.checked; hook(); },
+      id: 'tint', type: 'checkbox', checked: tinted[over],
+      onchange: event => { tinted[over] = event.target.checked; hook(); },
     }), 'Show the land tint');
   }
+
+  // What the search of the projection being solved for does.
+  const trying = () => (solving === TETRA ? 'Trying tens of thousands of ways to turn the globe…'
+    : solving === 'dymaxion' ? 'Trying ways to turn the globe and unfold it…'
+      : 'Turning the globe about its axis to find the best way round…');
 
   function groups() {
     const all = [];
@@ -135,19 +197,20 @@ export function createFlow(app, parts) {
       landBox();
     } else if (step === 'solving') {
       dialog.show('Finding the best view', [
-        element('p', { role: 'status' }, 'Trying tens of thousands of ways to turn the globe…'),
+        element('p', { role: 'status' }, trying()),
         element('progress', { id: 'progress', max: '1', value: `${progress}`,
           'aria-label': 'Solving' }),
         row(button('cancel', 'Cancel', cancel)),
       ], { flow: true, onEscape: cancel });
     } else if (step === 'turning' || step === 'result') {
       dialog.show('The best view', [
-        element('ul', { id: 'verdict' }, ...answer.verdict.map(line =>
-          element('li', {}, sentence(line)))),
+        // Busy while the map is on its way there.
+        element('ul', { id: 'verdict', 'aria-busy': step === 'turning' ? 'true' : false },
+          ...answer.verdict.map(line => element('li', {}, sentence(line)))),
         row(tintToggle()),
         row(button('save-orientation', 'Save orientation', save),
           button('save-picture', 'Save picture', parts.savePicture)),
-        row(button('back', 'Back to the land', () => go('land')),
+        row(button('back', 'Back to the land', () => { viewing = false; go('land'); }),
           button('close', 'Close', close)),
       ], { flow: true, onEscape: close });
     }
@@ -163,6 +226,9 @@ export function createFlow(app, parts) {
       const made = await worker.call(op, ...args);
       if (mine !== job) return;
       land = made;
+      // What was found was for the land as it was.
+      answers = {};
+      viewing = false;
       overlay.set(land.grey, land.width, land.height);
     } catch (e) {
       if (mine !== job) return;
@@ -192,9 +258,11 @@ export function createFlow(app, parts) {
   async function look() {
     const mine = ++job;
     picture = app.state.picture;
-    tinted = true;
+    tinted = { land: true, result: false };
     error = '';
     answer = null;
+    answers = {};
+    viewing = false;
     land = null;
     go('looking');
     try {
@@ -204,7 +272,8 @@ export function createFlow(app, parts) {
       const found = await worker.call('detect', ...pixelsOf(await pixels()));
       if (mine !== job) return;
       land = found;
-      (await overlayFor(app.renderer())).set(land.grey, land.width, land.height);
+      if (app.renderer()) overlayFor(app.renderer()).set(land.grey, land.width, land.height);
+      await tintMap();
       if (mine !== job) return;
       go('land');
     } catch (e) {
@@ -214,44 +283,105 @@ export function createFlow(app, parts) {
     }
   }
 
+  const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const wait = ms => new Promise(done => setTimeout(done, ms));
+
+  const showProgress = share => {
+    progress = share;
+    const bar = document.getElementById('progress');
+    if (bar) bar.value = share;
+  };
+
+  // The tetrahedral rectangle's search, its batches scored on the card.
+  async function scored(cancelled) {
+    const world = await worker.call('start', SEED, batch);
+    if (cancelled()) return null;
+    const scorer = await createScorer(app.renderer().device, parts.score, world);
+    try {
+      return await drive({
+        call: worker.call, score: scorer.score, batch: world.batch, cancelled,
+        progress: showProgress,
+      });
+    } finally {
+      scorer.destroy();
+    }
+  }
+
+  // Another projection's.
+  async function searched(name, cancelled) {
+    await worker.call('search', parts.searches, name, SEED);
+    if (cancelled()) return null;
+    return pieces({ call: worker.call, cancelled, progress: showProgress });
+  }
+
+  // Turns the globe to the answer, and gives whether it got there. Anyone who
+  // takes hold of it on the way keeps it.
+  function turnGlobe(found, cancelled) {
+    return turnTo({
+      from: app.state.q, to: found.quaternion, duration: reducedMotion() ? 0 : 1500,
+      frame: requestAnimationFrame.bind(globalThis), now: () => performance.now(),
+      show: q => {
+        if (cancelled() || app.state.q !== turning) return false;
+        turning = q;
+        app.turn(q);
+        return true;
+      },
+    });
+  }
+
+  // A new net cannot be turned to from the old, so the map goes and comes back
+  // with it, or changes at once for those who ask for less motion.
+  async function unfold(name, found, cancelled) {
+    const { canvas, state, geometry: g } = app;
+    const same = JSON.stringify(state.net) === JSON.stringify(found.net);
+    if (!reducedMotion()) {
+      canvas.style.transition = `opacity ${FADE}ms`;
+      canvas.style.opacity = '0';
+      await wait(FADE);
+    }
+    try {
+      const projections = await app.projections();
+      const select = document.getElementById('projection');
+      while (!cancelled() && state.q === turning) {
+        // Not without a card, nor over another projection that is on its way.
+        if (app.renderer() && select.value === name) {
+          await projections.show(name, { q: found.quaternion, net: found.net, score: found.score });
+          if (state.net === found.net) {
+            if (!same) {
+              state.view = g.home(app.map().box);
+              app.redraw();
+            }
+            return true;
+          }
+        }
+        await wait(50);
+      }
+      return false;
+    } finally {
+      canvas.style.opacity = '';
+    }
+  }
+
   async function solve() {
     if (busy || step !== 'land') return;
     const mine = ++job;
     const cancelled = () => mine !== job;
+    const name = app.map().name;
+    solving = name;
     error = '';
     progress = 0;
     go('solving');
-    let scorer = null;
     try {
-      const world = await worker.call('start', SEED, batch);
-      if (cancelled()) return;
-      scorer = await createScorer(app.renderer().device, parts.score, world);
-      const found = await drive({
-        call: worker.call, score: scorer.score, batch: world.batch, cancelled,
-        progress: share => {
-          progress = share;
-          const bar = document.getElementById('progress');
-          if (bar) bar.value = share;
-        },
-      });
-      if (!found) return;
-      answer = found;
+      const found = await (name === TETRA ? scored(cancelled) : searched(name, cancelled));
+      if (!found || cancelled()) return;
+      answer = answers[name] = found;
+      viewing = true;
       // The answer is shown bare.
-      tinted = false;
+      tinted.result = false;
+      turning = app.state.q;
       go('turning');
-      const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-      let shown = app.state.q;
-      const arrived = await turnTo({
-        from: shown, to: found.quaternion, duration: still ? 0 : 1500,
-        frame: requestAnimationFrame.bind(globalThis), now: () => performance.now(),
-        show: q => {
-          // Anyone who takes hold of the globe keeps it.
-          if (cancelled() || app.state.q !== shown) return false;
-          shown = q;
-          app.turn(q);
-          return true;
-        },
-      });
+      const arrived = await (found.net ? unfold(name, found, cancelled)
+        : turnGlobe(found, cancelled));
       if (cancelled()) return;
       if (arrived) app.state.score = found.score;
       // The address follows.
@@ -261,8 +391,6 @@ export function createFlow(app, parts) {
       if (cancelled()) return;
       error = `Cannot solve: ${e.message}`;
       go('land');
-    } finally {
-      scorer?.destroy();
     }
   }
 
@@ -280,6 +408,7 @@ export function createFlow(app, parts) {
     overlay?.destroy();
     overlay = overlayOn = null;
     land = answer = null;
+    answers = {};
     hook();
     if (!hidden) dialog.close();
   }
@@ -289,8 +418,8 @@ export function createFlow(app, parts) {
     if (step === 'closed') return;
     if (app.state.picture !== picture) return close();
     // What was on the card went with it.
-    if (step === 'solving') cancel();
-    if (land) await overlayFor(app.renderer());
+    if (step === 'solving' && solving === TETRA) cancel();
+    await tintMap();
     hook();
   };
 
@@ -300,18 +429,42 @@ export function createFlow(app, parts) {
     open() {
       hidden = false;
       if (step === 'closed' || app.state.picture !== picture) look();
-      else go(step);
+      else {
+        go(step);
+        tintMap();
+      }
     },
-    // Another projection is shown, which has no land to show or globe to turn
-    // to an answer. What was found is kept.
-    leave() {
-      hidden = true;
-      if (step === 'solving') cancel();
-      if (step === 'turning') {
+    // Another projection is about to take the place of the one shown. A search
+    // for this one stops. A turn to its answer is taken as made, so that the
+    // answer is there on coming back.
+    leaving() {
+      hidden = false;
+      if (step === 'solving') {
         job++;
+        step = 'land';
+      } else if (step === 'turning') {
+        job++;
+        if (app.state.q === turning) {
+          const { quaternion: q, net, score } = answer;
+          Object.assign(app.state, { q, score }, net && { net });
+        }
+        app.canvas.style.opacity = '';
         step = 'result';
       }
       hook();
+    },
+    // Another map is in place: its answer if it has one and answers were being
+    // looked at, and otherwise the land.
+    switched() {
+      if (step === 'closed') return;
+      if (step === 'land' || step === 'result') {
+        answer = answers[app.map().name] ?? null;
+        step = viewing && answer ? 'result' : 'land';
+        error = '';
+      }
+      // While turning it is the same projection, with a new net.
+      if (step !== 'turning') go(step);
+      tintMap();
     },
     // Lets the box show something else.
     hide() {
@@ -321,7 +474,10 @@ export function createFlow(app, parts) {
     show() {
       hidden = false;
       if (step === 'closed') dialog.close();
-      else go(step);
+      else {
+        go(step);
+        tintMap();
+      }
     },
   };
 }

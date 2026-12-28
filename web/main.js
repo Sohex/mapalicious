@@ -319,7 +319,7 @@ addEventListener('hashchange', () => {
 // first asked for. They import nothing of the viewer's: all they use of it is
 // handed to them here.
 const app = {
-  canvas, state, hooks, say, redraw, turn, settle, download, readPicture, sampleWorld,
+  canvas, state, hooks, say, redraw, turn, settle, download, readPicture, sampleWorld, projections,
   geometry: g, dim: DIM, renderer: () => renderer, map: () => map, tetra: TETRA,
   put(next) {
     map = next;
@@ -391,7 +391,7 @@ async function start() {
     vectors ??= await made.inverse(g.gridPoints(), g.matrix(g.IDENTITY));
     if (map === TETRA && location.hash.startsWith('#p=')) await withProjections(p => p.follow());
     canvas.dataset.ready = '';
-    $('find').disabled = map !== TETRA;
+    $('find').disabled = false;
     $('export').disabled = false;
     hooks.replaced?.();
     // For the tests, to take the device away.

@@ -514,6 +514,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mapalicious-wasm-searches"
+version = "0.1.0"
+dependencies = [
+ "mapalicious",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "matrixmultiply"
 version = "0.3.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"

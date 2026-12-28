@@ -3,7 +3,7 @@
 use std::fmt;
 
 use super::detect::grid::Grid;
-use super::{Detection, LandMask, NotBlackAndWhite};
+use super::{Detection, LandMask, MaskError, NotBlackAndWhite};
 
 /// Why a picture cannot be taken for a mask.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,6 +100,26 @@ impl LandMask {
             bits[at / 32] |= u32::from(land) << (at % 32);
         }
         bits
+    }
+
+    /// The mask that [`bits`](Self::bits) wrote.
+    ///
+    /// # Errors
+    ///
+    /// [`MaskError::Size`] if that is not the words of a mask of this size.
+    pub fn from_bits(width: usize, height: usize, bits: &[u32]) -> Result<Self, MaskError> {
+        let pixels = width.checked_mul(height).unwrap_or(0);
+        if pixels == 0 || bits.len() != pixels.div_ceil(32) {
+            return Err(MaskError::Size {
+                width,
+                height,
+                values: bits.len(),
+            });
+        }
+        Ok(Self::build(width, height, |row, col| {
+            let at = row * width + col;
+            bits[at / 32] >> (at % 32) & 1 == 1
+        }))
     }
 
     fn bools(&self) -> Vec<bool> {

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { connect } from '../../ondemand/calls.js';
 import { TILE, tiles, tileView } from '../../ondemand/export.js';
 import { CHUNK } from '../../ondemand/scorer.js';
-import { between, drive, turnTo } from '../../ondemand/search.js';
+import { between, drive, pieces, turnTo } from '../../ondemand/search.js';
 
 const near = (got, want, within = 1e-12) => {
   assert.equal(got.length, want.length);
@@ -107,6 +107,26 @@ test('a cancelled search gives nothing and asks for no more', async () => {
     // Two looks to a batch, and the last after finishing.
     assert.equal(calls.length, at < 7 ? Math.floor(at / 2) : 4, `at look ${at}`);
   }
+});
+
+test('a search taken in pieces is stepped to its answer, or dropped', async () => {
+  const replies = [{ progress: 0.25 }, { progress: 0.5 }, { answer: 'found' }];
+  const run = cancelled => {
+    const left = [...replies];
+    const calls = [];
+    const shares = [];
+    const done = pieces({
+      call: async op => (calls.push(op), left.shift()),
+      progress: share => shares.push(share),
+      cancelled: () => cancelled(calls.length),
+    });
+    return done.then(answer => ({ answer, calls, shares }));
+  };
+  assert.deepEqual(await run(() => false), { answer: 'found',
+    calls: ['step_search', 'step_search', 'step_search'], shares: [0.25, 0.5] });
+  // Cancelled during the second: nothing of it is shown and no more is asked.
+  assert.deepEqual(await run(asked => asked === 2), { answer: null,
+    calls: ['step_search', 'step_search'], shares: [0.25] });
 });
 
 test('tiles cover the picture once, and start where pairs of pixels do', () => {

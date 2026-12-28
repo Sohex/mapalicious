@@ -19,6 +19,7 @@ const equalEarth = projected('equal-earth.wgsl');
 const lambert = projected('lambert.wgsl');
 const winkel = projected('winkel.wgsl');
 const net = projected('net.wgsl');
+const tint = (name, from, to) => one('ondemand/overlay.wgsl', name, from, to);
 
 const BREAKAGES = [
   // The inverse.
@@ -104,6 +105,23 @@ const BREAKAGES = [
   one('projections/net.js', 'cuts packed short', 'cutsAt + 4 * i', 'cutsAt + 2 * i'),
   one('projections/lookup.js', 'looked up without slopes',
     'c + across[k] * (u - ci) + along[k] * (v - cj)', 'c'),
+  // The land tint.
+  tint('tint over what is off the map', 'colour.a * shows / (4.0 * 255.0)', 'colour.a'),
+  tint('tint covers the outline and has a hard edge', 'let edge = at.w + dot(offset, rise);',
+    'let edge = select(-1.0, 1e3, at.w >= 0.0);'),
+  tint('tint not faded on the repeats',
+    'framed(trimmed(vec3f(255.0), edge, rise), point).x\n      - framed(trimmed(vec3f(0.0), edge, rise), point).x',
+    'trimmed(vec3f(255.0), edge, rise).x - trimmed(vec3f(0.0), edge, rise).x'),
+  tint('coast drawn against what is off the map', 'dot(change, both)', '(change.x + change.y)'),
+  tint('no coast', 'dot(change, both) * view.dpr', '-1.0'),
+  tint('tint not turned with the globe', 'angles(view.rotation * at.xyz)', 'angles(at.xyz)'),
+  tint('mask upside down in the tint', '0.5 - here.y / 180.0', '0.5 + here.y / 180.0'),
+  tint('land and sea tints swapped', 'select(SEA_TINT, LAND_TINT,', 'select(LAND_TINT, SEA_TINT,'),
+  tint('tint not premultiplied', 'colour.rgb * alpha', 'colour.rgb'),
+  one('ondemand/overlay.js', 'tint blended by its own colour alone',
+    "dstFactor: 'one-minus-src-alpha'", "dstFactor: 'zero'"),
+  one('renderer.js', 'every map drawn over with the first\'s shader', '({ ...kind, uniform })',
+    '({ ...tetra, uniform })'),
   // The levels of detail.
   picture('halving off by half a texel', 'pixel.xy / size, 0.0', '(pixel.xy + 0.5) / size, 0.0'),
   picture('rows not averaged', 'clamp(size.x / (2.0 * size.y * cos(latitude)), 1.0, size.x)', '1.0'),
@@ -158,7 +176,7 @@ try {
     await browser.page.goto('/web/tests/blank.html');
     const call = caller(browser.page, prefix);
     const own = file.includes('export') ? 'saved' : file.includes('scor') ? 'scores'
-      : file.includes('lookup') ? 'looking' : file.includes('bounded') ? 'picture: ' : 'vectors';
+      : file.includes('overlay') ? 'tint' : file.includes('lookup') ? 'looking' : file.includes('bounded') ? 'picture: ' : 'vectors';
     const ordered = [...list].sort((a, b) => b[0].startsWith(own) - a[0].startsWith(own));
     for (const [name, check] of ordered) {
       try {

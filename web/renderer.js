@@ -40,7 +40,7 @@ export async function createRenderer(format, onLost) {
       drawing(module, 'shade', format),
       device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint: 'many' } }),
     ]);
-    return { shade, many, own };
+    return { shade, many, own, code };
   }
   const [halve, alongRows] = await Promise.all([
     drawing(picture, 'halve', 'rgba8unorm'),
@@ -176,8 +176,8 @@ export async function createRenderer(format, onLost) {
     device,
     info: adapter.info,
     maxSide: device.limits.maxTextureDimension2D,
-    // What a shader of its own needs to draw over the map.
-    parts: () => ({ code, table: table.createView(), uniform }),
+    // For a shader drawing over the map of `kind`.
+    parts: (kind = tetra) => ({ ...kind, uniform }),
     shared,
     make,
     setPicture,

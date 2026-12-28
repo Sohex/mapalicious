@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFile, writeFile } from 'node:fs/promises';
+import { copyFile, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { root } from './harness.mjs';
 import { writePng } from './png.mjs';
@@ -93,6 +93,9 @@ const DRAWN = [
     mean: 0.05, flat: 2, max: 140, over: 1.2e-3 },
 ];
 
+// Plenty of coast.
+const TINTED = 'fixtures/testworlds/synth-political_land.png';
+
 const projected = (projection, quaternion, net) => JSON.stringify(
   { version: 1, projection, quaternion, net });
 
@@ -154,7 +157,28 @@ export async function prepare(files) {
       });
     }
   }
-  return { cases, binary };
+  // For the land tint, the command line's map of a mask drawn as the world.
+  await copyFile(join(root, TINTED), join(files, 'land.png'));
+  const tints = [];
+  for (const [label, projection, net] of [['tetra-rect', 'tetra-rect'], ...others]) {
+    const file = `tint-${tints.length}`;
+    const orientation = projection === 'tetra-rect' ? ORIENTATIONS.turned
+      : projected(projection, [0.7933533, 0.2126311, 0.5533, -0.1394], net);
+    await writeFile(join(files, `${file}.json`), orientation);
+    execFileSync(binary, ['render', join(files, 'land.png'), '--orientation',
+      join(files, `${file}.json`), '--width', '1400', '--no-graticule',
+      '-o', join(files, `cli-${file}.png`)], { stdio: ['ignore', 'ignore', 'pipe'] });
+    tints.push({
+      name: label,
+      args: {
+        grey: '/scratch/grey.png', mask: '/scratch/land.png',
+        cli: `/scratch/cli-${file}.png`, orientation,
+      },
+    });
+  }
+  // The repeats beyond the tetrahedral map's edges, a period to the right.
+  tints.push({ name: 'tetra-rect, a repeat', args: { ...tints[0].args, aside: true } });
+  return { cases, binary, tints };
 }
 
 // How near the border, in plane units, the shaders may differ from the Python
@@ -173,7 +197,7 @@ async function dymaxionNet() {
 
 // Each check measures in the page and then asserts. `call` runs a function of
 // parity.js there.
-export function checks({ cases }) {
+export function checks({ cases, tints }) {
   return [
     ['scores', async (call, report) => {
       const got = await call('scores');
@@ -259,6 +283,24 @@ export function checks({ cases }) {
         + `${(100 * got.differ).toFixed(3)}% on the other side of the border`);
       assert.ok(got.on > 8000 && got.median < 2e-5 && got.most < 1e-3 && got.max < 3e-3
         && got.differ < 1e-3, JSON.stringify(got));
+    }]),
+    ...tints.map(({ name, args }) => [`tint: ${name}`, async (call, report) => {
+      const got = await call('tinted', args);
+      report(JSON.stringify(got));
+      // Plenty of each, and of coast, with and without a map to be off.
+      assert.ok(got.land > 30_000 && got.sea > 60_000 && (got.coasts > 400 || name.endsWith('repeat'))
+        && (got.off > 10_000 || name.startsWith('tetra')), JSON.stringify(got));
+      assert.ok(got.wrong <= 1e-4 * (got.land + got.sea) && got.stray === 0
+        && got.missed <= 0.01 * got.coasts, JSON.stringify(got));
+      // Every coast is between land and sea, at the edges and cuts too: but for
+      // small islands, and along Equal Earth's pole lines, each of which is
+      // one point of the globe drawn out, land and sea by turns.
+      assert.ok(got.alone <= ({ 'tetra-rect': 20, 'equal-earth': 300 }[name] ?? 0),
+        JSON.stringify(got));
+      // The map's outline shows through the tint: 0.45 of the tint on it, less
+      // than all where part of a pixel is on it.
+      assert.ok(name.startsWith('tetra') || (got.outline > 200 && got.veil < 0.85),
+        JSON.stringify(got));
     }]),
     ['no aliasing when shrunk', async (call, report) => {
       // A one texel chequer drawn small is an even grey.

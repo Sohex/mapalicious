@@ -188,6 +188,7 @@ crates/
                            renderer. No file I/O
   mapalicious-cli/         the `mapalicious` binary
   mapalicious-wasm/        thin wasm-bindgen wrapper: detection and the solver's search
+  mapalicious-wasm-searches/  the same for the other projections' searches
 web/                       static HTML, JS and WGSL. No framework or bundler
 fixtures/                  reference data produced by the Python
 tools/reference/           the original Python, trimmed, plus the fixture script
@@ -846,8 +847,8 @@ America: that is where the mis-scaled land comes from. It is still within the 3%
 ### Phase 7: The other six projections
 
 All of these go through the library, CLI and web app. All six are done in the library and
-CLI (7a, and 7b for the butterfly and Dymaxion), and the viewer draws them (7c-1). Finding
-land and the best view for them in the browser (7c-2) is to do.
+CLI (7a, and 7b for the butterfly and Dymaxion), the viewer draws them (7c-1), and it
+finds land and the best view for them (7c-2).
 
 - [x] **Equal Earth and both Lambert plates.** Within 2e-15 of the forward formulas, but for
       2.3e-8 at Equal Earth's poles, which finding a place from its height cannot better.
@@ -878,8 +879,12 @@ land and the best view for them in the browser (7c-2) is to do.
 - [x] A picker in the web app. Dragging, keys, zoom, files, links and saved pictures work in
       every projection. Everything for the other six is loaded on demand (11.5 KB), and the
       first download is no larger than before.
-- [ ] In the browser, the land overlay and the searches for the other six. "Find the best
-      view" is off for them until then.
+- [x] In the browser, the land tint and "Find the best view" for the other six. One look at
+      the land serves all seven, and each keeps its own answer. The searches are the
+      library's, run in the worker, and give the command line's answers. They are in a second
+      wasm file (30 KB), since the first has no room under its limit. The sweeps take under
+      50 ms and the Dymaxion 1 to 1.6 s in Firefox, with a faster but exact land lookup
+      that also makes it 2.5 times as fast natively.
 
 **Done when**
 
@@ -916,6 +921,12 @@ What 7c-1 leaves:
 - touch and pinch are tested on the tetrahedral rectangle only, and only in Firefox;
 - the list of shader breakages takes much longer on the software driver, which matters if
   CI has no graphics card.
+
+What 7c-2 leaves:
+
+- no test notices if the tint's coast line is too wide, or if the second wasm file fails to
+  load;
+- along Equal Earth's pole lines the coast is busy, each line being one point drawn out.
 
 ### Phase 8: Optimise the projection and the downloads
 
@@ -957,7 +968,9 @@ checked by its own closed formulas and measures, and by the parity test with the
 - [ ] The first download as one page of at most 13,200 bytes (brotli); it is 18,798 now, in
       13 files. The limit stays.
 - [ ] The wasm: find what takes the space, before and after `wasm-opt`, and cut it. It is
-      58,574 of 60,000 bytes, so there is almost no room left.
+      58,590 of 60,000 bytes, so there is almost no room left. The other projections'
+      searches are a second file of 30,393 bytes that has no limit yet: give it one, or join
+      the two if they come to fit.
 - [ ] The CLI program (5.2 MB on Linux): see what NetCDF, the image formats and the argument
       parser cost.
 - [ ] Nothing gets slower than its target for the sake of size without a note of the price.
