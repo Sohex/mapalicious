@@ -8,6 +8,7 @@ import { library } from '../projections/start.js';
 import { wideFrame } from '../projections/frame.js';
 import * as geometry from '../geometry.js';
 import { WIDTH } from '../generated.js';
+import { LIMITS, PRIORITIES, SCOPES } from '../ondemand/generated.js';
 import { parseNpy } from './npy.js';
 import { connect } from '../ondemand/calls.js';
 import { createScorer } from '../ondemand/scorer.js';
@@ -326,6 +327,16 @@ function worst(got, want, each = 3) {
   return most;
 }
 
+// What the worker's `start` takes for a search with these choices: either
+// frame, the share's own default limit, and the two choices' numbers.
+const chosen = (share = SCOPES[0], priority = PRIORITIES[0]) =>
+  [0, LIMITS[share] / 100, SCOPES.indexOf(share), PRIORITIES.indexOf(priority)];
+
+// Of the Rust's five scores to each orientation, the four that the shader gives:
+// with the missized share of the land, or of the worst area.
+const asShader = (five, mis) => Array.from({ length: five.length / 5 },
+  (_, i) => [0, 1, mis, 3].map(column => five[5 * i + column])).flat();
+
 // The shader's scores against the fixtures' on the Python's samples, and
 // against the Rust's own on the samples the page solves with.
 export async function scores() {
@@ -342,7 +353,8 @@ export async function scores() {
     const fixtures = {};
     for (const [name, mask, directory] of worlds) {
       await worker.call('upload', ...await pixelsOf(`/fixtures/${mask}.png`));
-      const world = await worker.call('start', 0, 1);
+      // The Python's samples name no corners, so these are for the land alone.
+      const world = await worker.call('start', 0, 1, ...chosen('global'));
       const [turns, want] = await Promise.all(
         ['metric_quaternions', 'metrics'].map(n => array(`${directory}/${n}`)));
       // Two jobs, the second not full.
@@ -352,7 +364,7 @@ export async function scores() {
     }
 
     // The last world's mask, scored in the jobs the page makes, against the Rust.
-    const world = await worker.call('start', 0, 1);
+    const world = await worker.call('start', 0, 1, ...chosen('global'));
     const turns = Float32Array.from({ length: 4 * 1100 }, (_, i) => Math.sin(1.3 * i * i + i));
     for (let i = 0; i < turns.length; i += 4) {
       const length = Math.hypot(...turns.subarray(i, i + 4));
@@ -360,7 +372,8 @@ export async function scores() {
     }
     const scorer = await createScorer(gpu.device, code, world);
     const both = await scorer.score(turns);
-    const rust = worst(both, await worker.call('check', turns), 4);
+    const exact = await worker.call('check', turns);
+    const rust = worst(both, asShader(exact, 2), 4);
     // One frame's cut at a time: it is the same, and the other is not worked
     // out.
     const alone = [];
@@ -371,12 +384,32 @@ export async function scores() {
     }
     scorer.destroy();
 
+    // The same with a limit on the worst area: its share in the missized
+    // one's place.
+    const cornered = await createScorer(gpu.device, code,
+      await worker.call('start', 0, 1, ...chosen('local')));
+    const worstCorner = await cornered.score(turns);
+    const corner = worst(worstCorner, asShader(exact, 4), 4);
+    cornered.destroy();
+    // Or there was little to tell apart: the largest corner share, and the
+    // largest difference from the share of the land.
+    const shares = exact.filter((_, i) => i % 5 === 4);
+    const largest = Math.max(...shares);
+    const apart = Math.max(...shares.map((v, i) => Math.abs(v - exact[5 * i + 2])));
+
     // Nothing is land: nothing is cut, or distorted.
-    const sea = await createScorer(gpu.device, code,
-      { ...world, bits: new Uint32Array(world.bits.length) });
-    const none = Array.from(await sea.score(turns.slice(0, 16)));
-    sea.destroy();
-    return { fixtures, rust, alone, none: Math.max(...none.map(v => (Number.isNaN(v) ? 1e9 : Math.abs(v)))) };
+    const dry = { ...world, bits: new Uint32Array(world.bits.length) };
+    const none = [];
+    for (const perZone of [new Float32Array(4),
+      await worker.call('start', 0, 1, ...chosen('local')).then(w => w.perZone)]) {
+      const sea = await createScorer(gpu.device, code, { ...dry, perZone });
+      none.push(...await sea.score(turns.slice(0, 16)));
+      sea.destroy();
+    }
+    return {
+      fixtures, rust, corner, largest, apart, alone,
+      none: Math.max(...none.map(v => (Number.isNaN(v) ? 1e9 : Math.abs(v)))),
+    };
   } finally {
     worker.close();
   }
@@ -427,7 +460,7 @@ export async function exported({ picture, cli, orientation, graticule, side }) {
 
 // Solves the mask in the picture at `mask` once for each seed, as the page does,
 // and gives each answer's score on Samples::dense and how long it took.
-export async function solves({ mask, seeds }) {
+export async function solves({ mask, seeds, priority, scope }) {
   const gpu = await renderer();
   const code = await (await fetch(new URL('../ondemand/score.wgsl', import.meta.url))).text();
   const worker = connect(new Worker(new URL('../ondemand/worker.js', import.meta.url),
@@ -440,7 +473,7 @@ export async function solves({ mask, seeds }) {
     for (const seed of seeds) {
       const times = { score: 0, waits: 0 };
       const start = performance.now();
-      const world = await worker.call('start', seed, BATCH);
+      const world = await worker.call('start', seed, BATCH, ...chosen(scope, priority));
       const scorer = await createScorer(gpu.device, code, world);
       times.start = performance.now() - start;
       let searched = 0;

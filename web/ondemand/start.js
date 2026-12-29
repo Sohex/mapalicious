@@ -10,6 +10,7 @@ const FILES = {
   save: at('./save.js'),
   export: at('./export.js'),
   flow: at('./flow.js'),
+  choices: at('./generated.js'),
   calls: at('./calls.js'),
   search: at('./search.js'),
   frame: at('../projections/frame.js'),
@@ -45,9 +46,10 @@ export async function start(app) {
 
   async function loadFlow() {
     const [{ createFlow }, { connect }, search, { createScorer }, { createOverlay },
-      { setFrame }, ...texts] = await Promise.all([
+      { setFrame }, choices, ...texts] = await Promise.all([
       import(FILES.flow), import(FILES.calls), import(FILES.search), import(FILES.scorer),
-      import(FILES.overlay), import(FILES.frame), text(FILES.score), text(FILES.tints),
+      import(FILES.overlay), import(FILES.frame), import(FILES.choices), text(FILES.score),
+      text(FILES.tints),
       text(FILES.tint),
     ]);
     const [score, tints, tint] = texts;
@@ -66,6 +68,7 @@ export async function start(app) {
       turnTo: search.turnTo,
       slideBetween: search.slideBetween,
       setFrame,
+      choices,
       batch: search.BATCH,
       savePicture: () => api.export(),
     });

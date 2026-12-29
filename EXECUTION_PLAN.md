@@ -973,7 +973,7 @@ the product changes, and is dropped if it gains too little.
       file records it as `score.max_missized`.
       Over three seeds, 1% costs shape or cuts on every world and is out of Vesper's reach,
       and 6% gains little: Vesper's shapes are 4% better for four times the cut land.
-- [ ] **0c. Limit the worst place, not only the whole** (asked for by the user). 3% of all the
+- [x] **0c. Limit the worst place, not only the whole** (asked for by the user). 3% of all the
       land hides who pays: on Earth, which most people will draw, it is 14% of South America,
       drawn 1.26 times too big, to gain 0.001 of shape. Every place that is badly mis-sized is
       within 15 degrees of a tetrahedron's corner, and drawn too big. So the worst patch of
@@ -999,7 +999,7 @@ the product changes, and is dropped if it gains too little.
       synth-political and One Piece, 10% on synth-height, and no more cuts to speak of. On
       Vesper no answer found is within it: the worst patch is about 5.5%, and 4 to 5% of the
       border is on land, for 2% before.
-- [ ] **0d. Say what comes before what, and let cuts come first** (asked for by the user). The
+- [x] **0d. Say what comes before what, and let cuts come first** (asked for by the user). The
       solver's order of concerns, for the tetrahedral rectangle:
   1. what the person chose: the frame, the limit on mis-sized land and what it is a share of;
   2. the limits: that one, and at most 11% of the border on land. If no answer found is within
@@ -1025,8 +1025,49 @@ the product changes, and is dropped if it gains too little.
       from about 1% to 0.2 or 0.3% for 4 to 5% of shape, in the wide frame: Africa pays most
       (0.18 to 0.33), and the Americas and Europe gain. One Piece falls from 1.1% to 0.2%. The
       made worlds cut nothing either way, and Vesper hardly changes.
-      Still to do: the page's choice with the order in words beside it, the default of 4% of the
-      worst patch, and the page's files recording the new fields.
+      The page has both choices beside its slider and the order in words, takes them from a
+      file it opens and records them in those it saves.
+
+      As shipped, 0c and 0d differ from the above in these: a patch the size of South America
+      is replaced by the zone round a corner where sizes are past the cutoffs, 1.6 to 1.7% of
+      the globe each, so 4% of a patch became 9% of the worst zone. The settings are
+      `--max-missized` and `--missized-scope local|global`, 9 and 3 by default. A fifth step
+      in the order slides a wide map to have the least land by its ends.
+      Owed: `web/tests/breakages.mjs` and the mutation run over the lines changed since
+      `cf913e1`. Neither has been run on this.
+- [x] **0e. Averages hide who pays** (from the user's look at ten more Earths). This is one
+      fault, met twice. Averaged over all the land, size hid a swollen South America, and shape
+      hides a skewed Africa: 12 degrees from square on maps whose average shape is .258, 5 on
+      those at .249. A plain limit on average skew would favour the maps the user rejects,
+      which have the least. So whole or worst place is a question for every quality, not a
+      setting of the size limit alone: settle it once for size and shape, and see whether
+      cuts want it too (one continent cut through, or many nicked).
+      The size of a place must come from the map or a measurement, never be a guess: a patch the
+      size of South America, as in 0c, is out, and so are the cutoffs of 0.6 and 1.67 if
+      something measured can replace them. The person keeps the control over size against shape
+      and cuts. Settings are named `--max-missized` and `--missized-scope local|global`, with
+      a balance of the two to be tried; the scope is renamed if it comes to cover shape.
+      The Earth to aim for is the wide one with South America 1.07 times its size, Africa 4.6
+      degrees from square and 0.4% of the border on land. Its Greenland, 1.81 times, is a price
+      the user accepts. The default has to give it with room to spare.
+
+      Tried in a prototype on Earth from three masks, Vesper, the made worlds and One Piece,
+      two seeds each, and none beats the simple limit everywhere:
+  - *average size error, or its higher powers, with no cutoff*: trades smoothly against shape and
+    cuts, so there is no value to solve for, and the power is as arbitrary as the cutoff;
+  - *the four regions where the map enlarges at all* (37 degrees round each corner, a tenth of
+    the globe each): fits the user's verdicts on finished maps, but as a limit gives a worse
+    worst region on most worlds, and no one setting gives the Earth above from all three masks;
+  - *the shape of the worst window of that size*: puts nearly all sixteen judged Earths in the
+    user's order, six of them judged after it was found, where the average shape puts two bad ones
+    first. As what the search aims for it finds other maps, with Africa 12 to 14 degrees from
+    square and more cuts, and costs the shader a quarter to twice as much again.
+      So the limit stays on land past the cutoffs in the worst zone round a corner, as a share
+      of that zone, whose size the map gives. The cutoffs stay a choice. The Earth above is out of
+      its reach; it gives the user's "basically good" one each time. Keep the window as a judge
+      for the new fit in 2, where Earth, Greenland and Africa can be helped at once.
+      In the wide frame the score hardly says where to cut, and the seed decided it. Of slides
+      about equal in cut, the solver now takes the one with least land by the two ends.
 - [x] **1. Another frame for the same map.** The map tiles the plane, so where it is cut is a
       choice. The `sqrt(3)` by 1 frame is fixed: slid sideways it shows some places twice. A 2
       by `sqrt(3)/2` frame (2.31 to 1), its long sides along a tetrahedron's edges, holds
@@ -1064,6 +1105,14 @@ the product changes, and is dropped if it gains too little.
 - **1c. North up among equals: dropped.** The idea was to take, among answers about as good as
       the best, the one with north most nearly up. On Earth that favours the very layouts the
       user turned down in 0c. How each continent is drawn matters more than which way up it is.
+- [ ] **1d. North at the top, for who wants it** (asked for by the user, for later: after the
+      new fit). A choice in the CLI and on the page, off by default, since 1c's reason still
+      holds. Today north only decides between an answer and the same upside down. With this on
+      it leads among the answers within the limits, so its place in the order of concerns, and
+      how it goes with `--priority`, have to be settled and written down with the rest. Say
+      what it costs: on Earth the north-up maps found so far swell South America, or skew
+      Africa by 13 degrees and put 4.5% of the border on land, and the user would have neither
+      as the default.
 - [ ] **2 and 3. A new fit.** One build-time tool, which ships in nothing and replaces the
       optional "face-mesh optimiser in Rust":
   - [ ] fit the map as it is drawn, smoothing included, with exact gradients. First repeat
@@ -1071,6 +1120,8 @@ the product changes, and is dropped if it gains too little.
   - [ ] weigh places by how much land solved maps put there, so that the corners, which the
     solver keeps at sea, get worse and the rest better. Still one map for every world.
     Check it on worlds it was not fitted to, and on those with land everywhere;
+    The user is always willing to have the sea drawn worse for this. Say what it does to
+    Greenland and Africa together, which no turning of today's map gets right at once;
   - [ ] chart the trade between shape and area, and what each costs in flexion, skewness
     and distance, with the shipped map marked on it. Compare with known extremes: a
     conformal map of the tetrahedron, and Snyder's equal-area one;

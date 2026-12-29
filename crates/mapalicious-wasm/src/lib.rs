@@ -10,9 +10,9 @@
 )]
 
 use mapalicious::{
-    CONFIDENT, DetectOptions, Detection, Frame, FrameChoice, Ice, Image, LandMask, Orientation,
-    Samples, Score, Search, SearchOptions, Solver, TetraRect, confidence_report, detect_land,
-    land_warning, on_white, verdict,
+    CONFIDENT, DetectOptions, Detection, Frame, FrameChoice, Ice, Image, LandMask, MissizedScope,
+    Orientation, Priority, Samples, Score, Search, SearchOptions, Solver, TetraRect,
+    confidence_report, detect_land, land_warning, on_white, verdict,
 };
 use wasm_bindgen::prelude::*;
 
@@ -261,8 +261,12 @@ pub struct Answer {
     pub misscaled: f64,
     /// The wide frame's slide, or nothing for the classic frame.
     pub slide: Option<f64>,
-    /// The limit that was searched for.
+    pub misscaled_local: f64,
+    /// The limit that was searched for, what it is a share of and what came
+    /// first, as an orientation file records them.
     pub max_missized: f64,
+    pub missized_scope: String,
+    pub priority: String,
     /// What there is to say of it, a line each.
     pub verdict: String,
 }
@@ -277,6 +281,7 @@ pub struct Solve {
     samples: Samples,
     judge: Option<Samples>,
     classic_alone: bool,
+    missized_scope: MissizedScope,
 }
 
 /// The frames that may be solved for, as the page numbers them.
@@ -308,8 +313,9 @@ fn orientations(quaternions: &[f32]) -> Result<Vec<Orientation>, String> {
 impl Solve {
     /// `batch` is the most orientations to ask for at once, and `frame` the
     /// frames to search: either (0), the classic one (1) or the wide one (2).
-    /// `max_missized` is the most of the land that may be badly mis-sized, a
-    /// share: see [`SearchOptions::max_missized`].
+    /// `max_missized` is the most that may be missized, a share of what
+    /// `missized_scope` numbers in [`MissizedScope::ALL`], and `priority` numbers
+    /// what comes first in [`Priority::ALL`]: see [`SearchOptions`].
     #[wasm_bindgen(constructor)]
     pub fn new(
         land: &Land,
@@ -317,8 +323,16 @@ impl Solve {
         batch: usize,
         frame: usize,
         max_missized: f64,
+        missized_scope: usize,
+        priority: usize,
     ) -> Result<Solve, String> {
         let frame = *FRAMES.get(frame).ok_or("there is no such frame")?;
+        let missized_scope = *MissizedScope::ALL
+            .get(missized_scope)
+            .ok_or("there is no such share")?;
+        let priority = *Priority::ALL
+            .get(priority)
+            .ok_or("there is no such priority")?;
         let mask = land.mask().clone();
         let samples = Samples::new(&TetraRect::new());
         // Refuses a world with nothing to choose.
@@ -328,6 +342,8 @@ impl Solve {
             seed: seed.into(),
             batch,
             max_missized,
+            missized_scope,
+            priority,
             ..SearchOptions::default()
         };
         Ok(Solve {
@@ -336,6 +352,7 @@ impl Solve {
             samples,
             judge: None,
             classic_alone: frame == FrameChoice::Classic,
+            missized_scope,
         })
     }
 
@@ -375,6 +392,17 @@ impl Solve {
         self.samples.packed().long_share
     }
 
+    /// [`PackedSamples::per_zone`](mapalicious::PackedSamples), for the scorer
+    /// to give the worst area's share, if the limit is on that; zeros if it
+    /// is on all the land's.
+    #[must_use]
+    pub fn per_zone(&self) -> Vec<f32> {
+        match self.missized_scope {
+            MissizedScope::Global => vec![0.0; 4],
+            MissizedScope::Local => self.samples.packed().per_zone.to_vec(),
+        }
+    }
+
     /// The frames the batch that is out is to be scored for: 1 for the classic
     /// one, 2 for the wide one, or both, 3.
     #[must_use]
@@ -394,8 +422,9 @@ impl Solve {
         )
     }
 
-    /// The scores of the batch that is out: cut, shape excess, mis-scaled and
-    /// the wide frame's cut, for each. A cut that was not
+    /// The scores of the batch that is out: cut, shape excess, the missized
+    /// share that the limit is on and the wide frame's cut, for each. A cut
+    /// that was not
     /// [`wanted`](Self::wants) is not read.
     pub fn supply(&mut self, scores: &[f32]) -> Result<(), String> {
         let wants = self.search.wants();
@@ -406,13 +435,17 @@ impl Solve {
             } else {
                 s[0]
             };
+            // The shader gives the one share that the limit is on. The search
+            // never reads the other, which is not known.
+            let (misscaled, misscaled_local) = match self.missized_scope {
+                MissizedScope::Global => (s[2].into(), f64::NAN),
+                MissizedScope::Local => (f64::NAN, s[2].into()),
+            };
             all.push(Score {
                 cut: cut.into(),
                 shape_excess: s[1].into(),
-                misscaled: s[2].into(),
-                // The shader does not add up the patches: the page limits the
-                // share of all the land, which never reads this.
-                misscaled_patch: 0.0,
+                misscaled,
+                misscaled_local,
             });
             wide.push(s[3].into());
         }
@@ -464,18 +497,22 @@ impl Solve {
             cut: found.score.cut,
             shape_excess: found.score.shape_excess,
             misscaled: found.score.misscaled,
+            misscaled_local: found.score.misscaled_local,
             slide: match found.frame {
                 Frame::Classic => None,
                 Frame::Wide(slide) => Some(slide.get()),
             },
             max_missized: found.max_missized,
+            missized_scope: found.missized_scope.name().to_owned(),
+            priority: found.priority.name().to_owned(),
             verdict: verdict(&found).join("\n"),
         })
     }
 
-    /// Scores orientations on the CPU on the samples the shader is given, four
-    /// numbers to each, the last the wide frame's cut. For testing the
-    /// shader.
+    /// Scores orientations on the CPU on the samples the shader is given, five
+    /// numbers to each: cut, shape excess, the missized share of the land,
+    /// the wide frame's cut and the missized share of the worst area. For
+    /// testing the shader.
     pub fn score_exactly(&self, quaternions: &[f32]) -> Result<Vec<f64>, String> {
         let solver = Solver::new(&self.mask, &self.samples).map_err(|e| e.to_string())?;
         Ok(orientations(quaternions)?
@@ -484,7 +521,7 @@ impl Solve {
                 let s = solver.score(q);
                 // The samples have a wide border.
                 let wide = solver.score_wide(q).map_or(0.0, |(wide, _)| wide.cut);
-                [s.cut, s.shape_excess, s.misscaled, wide]
+                [s.cut, s.shape_excess, s.misscaled, wide, s.misscaled_local]
             })
             .collect())
     }

@@ -10,7 +10,9 @@ export const CHUNK = 512;
 // `code` is score.wgsl. `world` is the mask and the samples, as the worker
 // gives them.
 export async function createScorer(device, code, world, chunk = CHUNK) {
-  const { bits, width, height, border, interior, marks, sides, banks, each, longShare } = world;
+  const {
+    bits, width, height, border, interior, marks, sides, banks, each, longShare, perZone,
+  } = world;
   const module = device.createShaderModule({ code });
   const pipeline = await device.createComputePipelineAsync(
     { layout: 'auto', compute: { module, entryPoint: 'main' } });
@@ -22,8 +24,9 @@ export async function createScorer(device, code, world, chunk = CHUNK) {
   };
   device.pushErrorScope('out-of-memory');
   // The shader's World. Its last number is set for each batch.
-  const about = Uint32Array.of(width, height, each, 0, 0, 0, 0, 0);
+  const about = Uint32Array.of(width, height, each, 0, 0, 0, 0, 0, 0, 0, 0, 0);
   new Float32Array(about.buffer)[3] = longShare;
+  new Float32Array(about.buffer).set(perZone, 8);
   const uniform = filled(about, GPUBufferUsage.UNIFORM);
   // By their bindings: see score.wgsl.
   const fixed = [uniform, ...[bits, border, interior, marks, sides, banks].map(data => filled(data))];
@@ -36,8 +39,9 @@ export async function createScorer(device, code, world, chunk = CHUNK) {
 
   // `turns` is quaternions, w first, and `wants` the frames whose cuts are
   // wanted: 1 for the classic one, 2 for the wide, or both. Gives four numbers
-  // for each: the classic cut, shape excess, mis-scaled share and the wide
-  // cut. A cut not wanted is zero.
+  // for each: the classic cut, shape excess, missized share and the wide
+  // cut. The missized share is of the worst area if `perZone` has
+  // one that is not 0, and of all the land if not. A cut not wanted is zero.
   async function score(turns, wants = 3) {
     device.queue.writeBuffer(uniform, 16, Uint32Array.of(wants));
     const count = turns.length / 4;

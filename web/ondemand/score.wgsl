@@ -9,6 +9,10 @@ struct World {
   each: u32,       // points of `banks` to a slide
   long_share: f32, // the part of the wide frame's cut that its long sides are
   frames: u32,     // whose cuts are wanted: 1 the classic frame, 2 the wide
+  // One over the area of each corner's zone, where sizes are grossly wrong, to
+  // give the worst zone's share of land, or zeros to give the missized share
+  // of all the land.
+  per_zone: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> world: World;
@@ -23,8 +27,8 @@ struct World {
 @group(0) @binding(4) var<storage, read> marks: array<vec2f>;
 // Quaternions, w first.
 @group(0) @binding(5) var<storage, read> turns: array<vec4f>;
-// The classic frame's cut, shape excess, mis-scaled share and the wide frame's
-// cut.
+// The classic frame's cut, shape excess, the missized share that
+// `World.per_zone` asks for and the wide frame's cut.
 @group(0) @binding(6) var<storage, read_write> scores: array<vec4f>;
 // The wide frame's long sides, which show the same at any slide, and both banks
 // of its short side at each slide tried.
@@ -83,15 +87,23 @@ fn is_land(v: vec3f) -> bool {
   var area = 0.0;
   var shape = 0.0;
   var wrong = 0.0;
+  // The missized land nearest each corner of the tetrahedron.
+  var corners = vec4f();
   for (var i = 0u; i < arrayLength(&interior); i++) {
     let sample = interior[i];
     if (is_land(turned(q, sample.xyz))) {
       area += sample.w;
       shape += sample.w * marks[i].x;
       wrong += sample.w * min(marks[i].y, 1.0);
+      corners += select(vec4f(), vec4f(sample.w), vec4f(marks[i].y) == vec4f(1.0, 2.0, 3.0, 4.0));
     }
   }
   // Islands can fall between all the samples: then none of them is distorted.
   let per = select(0.0, 1.0 / area, area > 0.0);
-  scores[id.x] = vec4f(cut, shape * per, wrong * per, wide);
+  var missized = wrong * per;
+  if (any(world.per_zone > vec4f())) {
+    let zones = corners * world.per_zone;
+    missized = max(max(zones.x, zones.y), max(zones.z, zones.w));
+  }
+  scores[id.x] = vec4f(cut, shape * per, missized, wide);
 }

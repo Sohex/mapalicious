@@ -397,7 +397,7 @@ gpuTest('solving, cancelling, and saving the orientation and the picture', async
   await arrived();
   assert.notEqual(await orientation(), before);
   const verdict = await text('verdict');
-  assert.match(verdict, /of the map's cut is land.*stretched by.*badly mis-sized.*Within the usual/s);
+  assert.match(verdict, /of the map's cut is land.*stretched by.*Missized land: .*Within the limits/s);
 
   // The orientation saved holds the score, and the command line gets the same.
   await click('save-orientation');
@@ -405,23 +405,38 @@ gpuTest('solving, cancelling, and saving the orientation and the picture', async
   await until(() => window.saved.length > 0);
   assert.equal(await lastSaved('solved.json'), 'orientation.json');
   const solved = JSON.parse(await readFile(join(files, 'solved.json'), 'utf8'));
-  assert.ok(solved.score.cut <= 0.11 && solved.score.misscaled <= 0.03, JSON.stringify(solved.score));
-  // Earth is one of the worlds that the wide frame suits.
-  assert.equal(solved.frame, 'wide');
-  // Named without its slide, which the file has.
-  assert.match(verdict, /^The wide frame\d/);
-  assert.equal(solved.score.max_missized, 0.03);
+  assert.ok(solved.score.cut <= 0.11 && solved.score.misscaled_local <= 0.09,
+    JSON.stringify(solved.score));
+  assert.deepEqual([solved.score.max_missized, solved.score.missized_scope, solved.score.priority],
+    [0.09, 'local', 'shapes']);
   const native = spawnSync(binary, ['solve', join(files, 'earth-blue-marble.jpg'),
     '-o', join(files, 'native.json')], { encoding: 'utf8' });
   assert.equal(native.status, 0, native.stderr);
   const cli = JSON.parse(await readFile(join(files, 'native.json'), 'utf8'));
-  assert.equal(cli.frame, 'wide');
+  assert.equal(solved.frame, cli.frame);
+  // A file of the page's holds what one of the command line's does.
+  const fields = file => [Object.keys(file).sort(), Object.keys(file.score).sort()];
+  assert.deepEqual(fields(solved), fields(cli));
   // Shape and cut together, as the search weighs them (search.rs).
   const [ours, theirs] = [solved, cli].map(o => o.score.shape_excess + 0.1 * o.score.cut);
   t.diagnostic(`shape ${solved.score.shape_excess.toFixed(5)} cut ${solved.score.cut.toFixed(4)}, `
     + `the command line's ${cli.score.shape_excess.toFixed(5)} and ${cli.score.cut.toFixed(4)}`);
   // A JPEG is not decoded alike by the two.
   assert.ok(ours < theirs + 0.002, verdict);
+
+  // Held to the wide frame, for a picture of a map that is slid. The frame is
+  // named without its slide, which the file has.
+  await click('back');
+  await step('Check the land');
+  await hold(2);
+  await click('solve');
+  await arrived();
+  assert.match(await text('verdict'), /^The wide frame\d/);
+  await run(() => { window.saved = []; });
+  await click('save-orientation');
+  await until(() => window.saved.length > 0);
+  await lastSaved('solved.json');
+  assert.equal(JSON.parse(await readFile(join(files, 'solved.json'), 'utf8')).frame, 'wide');
 
   // The picture saved is the command line's, and what is on screen.
   await click('save-picture');
@@ -582,7 +597,6 @@ gpuTest('the frame is chosen, shown, solved for, saved, linked and reopened', as
     await step('Check the land');
   }
   assert.equal(results.classic.ours.frame, undefined);
-  assert.equal(results.auto.ours.frame, 'wide');
   assert.match(results.wide.hash, /^#p=tetra-rect&q=[^&]+&slide=/);
 
   // The answer is there on coming back from another projection, and gone to
@@ -606,24 +620,24 @@ gpuTest('the frame is chosen, shown, solved for, saved, linked and reopened', as
 
   // The wide file opens again, and its link, as it was saved.
   await click('reset');
-  await give('/scratch/page-auto.json', 'page-auto.json');
-  await until(hash => location.hash === hash, results.auto.hash);
+  await give('/scratch/page-wide.json', 'page-wide.json');
+  await until(hash => location.hash === hash, results.wide.hash);
   // With the box closed it is the page's own button that saves.
   await run(() => { window.saved = []; });
   await click('save');
   await until(() => window.saved.length > 0);
   await lastSaved('again.json');
   assert.deepEqual(JSON.parse(await readFile(join(files, 'again.json'), 'utf8')),
-    results.auto.ours);
+    results.wide.ours);
   // At this size the wide frame fills the window.
   await browser.page.viewport(2000, 866);
-  await viewer('', results.auto.hash);
+  await viewer('', results.wide.hash);
   await picture('earth-blue-marble.jpg');
   await atX(wideX);
   await run(() => { document.querySelector('footer').style.display = 'none'; });
   const linked = await screenshot('linked.png');
   execFileSync(binary, ['render', join(files, 'earth-blue-marble.jpg'), '--orientation',
-    join(files, 'page-auto.json'), '--width', '2000', '-o', join(files, 'cli-wide.png')],
+    join(files, 'page-wide.json'), '--width', '2000', '-o', join(files, 'cli-wide.png')],
   { stdio: 'ignore' });
   const against = await differ(linked, '/scratch/cli-wide.png');
   t.diagnostic(`a wide link against the command line: mean ${against.mean.toFixed(3)}, over 8 `
@@ -631,7 +645,7 @@ gpuTest('the frame is chosen, shown, solved for, saved, linked and reopened', as
   assert.ok(against.mean < 0.6 && against.over < 0.01, JSON.stringify(against));
 });
 
-// The slider of the most land that may be badly mis-sized, as it stands: its
+// The slider of the most land that may be missized, as it stands: its
 // value, what a screen reader is told, its name and what is said of it.
 const slider = () => run(() => {
   const input = document.getElementById('missized');
@@ -640,13 +654,15 @@ const slider = () => run(() => {
     document.getElementById(input.getAttribute('aria-describedby')).textContent];
 });
 
-// The limits, as shares, that searches have been started with.
-const started = () => run(() => window.starts);
+// What searches have been started with: the limit, as a share, and the numbers
+// of what it is a share of and of what comes first. `started` gives the limits.
+const choicesStarted = () => run(() => window.starts);
+const started = async () => (await choicesStarted()).map(args => args[0]);
 const counting = () => run(() => {
   window.starts = [];
   const post = Worker.prototype.postMessage;
   Worker.prototype.postMessage = function (message, ...rest) {
-    if (message.op === 'start') window.starts.push(message.args[3]);
+    if (message.op === 'start') window.starts.push(message.args.slice(3));
     return post.call(this, message, ...rest);
   };
 });
@@ -668,13 +684,14 @@ const mouse = async (at, ...types) => {
 };
 
 // An answer for the limit, a number of percent, with the box done with it.
-const answered = async percent => {
+const answered = async (percent, what = 'in the worst area') => {
   await until(share => document.getElementById('verdict')?.textContent.includes(share)
-    && !document.getElementById('progress'), `${percent}% of the land badly mis-sized`);
+    && !document.getElementById('progress'), `${percent}% missized land ${what}`);
   await arrived();
 };
+const OF_LAND = 'overall';
 
-gpuTest('the limit on mis-sized land is set by a slider that solves when let go of', async t => {
+gpuTest('the limit on missized land is set by a slider that solves when let go of', async t => {
   await browser.page.viewport(1100, 750);
   await viewer();
   await picture('earth-blue-marble.jpg');
@@ -685,21 +702,21 @@ gpuTest('the limit on mis-sized land is set by a slider that solves when let go 
   assert.equal(await slider(), null);
   await click('solve');
   await arrived();
-  const trade = 'Less mis-sized land costs more cut land or worse shapes.';
-  assert.deepEqual(await slider(),
-    ['3', '3 percent', 'Most land badly mis-sized: 3%', trade]);
-  assert.match(await text('verdict'), /Within the usual limits/);
+  const trade = 'Less missized land means more cuts or worse shapes.';
+  const at_ = percent => [`${percent}`, `${percent} percent`,
+    `Missized land allowed: ${percent}%`, trade];
+  assert.deepEqual(await slider(), at_(9));
+  assert.match(await text('verdict'), /Within the limits: at most .* 9% missized land in the worst/);
   const usual = await saved('usual.json');
-  assert.equal(usual.score.max_missized, 0.03);
+  assert.equal(usual.score.max_missized, 0.09);
 
   // A key held down moves it, and starts nothing until it is let go of.
   await run(() => document.getElementById('missized').focus());
   const before = await text('verdict');
   await keys(['keyDown', LEFT], ['keyDown', LEFT], ['keyDown', LEFT], ['keyDown', LEFT]);
   await pause(800);
-  assert.deepEqual(await slider(),
-    ['1', '1 percent', 'Most land badly mis-sized: 1%', trade]);
-  assert.deepEqual(await started(), [0.03]);
+  assert.deepEqual(await slider(), at_(5));
+  assert.deepEqual(await started(), [0.09]);
   assert.equal(await text('verdict'), before);
   assert.equal(await text('progress'), null);
   await keys(['keyUp', LEFT]);
@@ -710,21 +727,21 @@ gpuTest('the limit on mis-sized land is set by a slider that solves when let go 
     document.getElementById('verdict').getAttribute('aria-busy'),
     document.getElementById('verdict').textContent, document.activeElement.id]),
   ['The best view', 'true', before, 'missized']);
-  await answered(1);
-  assert.deepEqual(await started(), [0.03, 0.01]);
-  assert.match(await text('verdict'), /limits asked for.*1% of the land badly mis-sized/s);
+  await answered(5);
+  assert.deepEqual(await started(), [0.09, 0.05]);
+  assert.match(await text('verdict'), /Within the limits: at most .* 5% missized land in the worst area/s);
   assert.equal(await run(() => document.activeElement.id), 'missized');
   const tight = await saved('tight.json');
-  assert.equal(tight.score.max_missized, 0.01);
-  assert.ok(tight.score.misscaled <= 0.01, JSON.stringify(tight.score));
+  assert.equal(tight.score.max_missized, 0.05);
+  assert.ok(tight.score.misscaled_local <= 0.05, JSON.stringify(tight.score));
   const out = join(files, 'native-tight.json');
   const native = spawnSync(binary, ['solve', join(files, 'earth-blue-marble.jpg'),
-    '--max-missized', '1', '-o', out], { encoding: 'utf8' });
+    '--max-missized', '5', '-o', out], { encoding: 'utf8' });
   assert.equal(native.status, 0, native.stderr);
   const cli = JSON.parse(await readFile(out, 'utf8'));
   const [ours, theirs] = [tight, cli].map(o => o.score.shape_excess + 0.1 * o.score.cut);
-  t.diagnostic(`at 1%: ${ours.toFixed(5)}, the command line's ${theirs.toFixed(5)}; `
-    + `at 3%: ${(usual.score.shape_excess + 0.1 * usual.score.cut).toFixed(5)}`);
+  t.diagnostic(`at 5%: ${ours.toFixed(5)}, the command line's ${theirs.toFixed(5)}; `
+    + `at 9%: ${(usual.score.shape_excess + 0.1 * usual.score.cut).toFixed(5)}`);
   assert.ok(ours < theirs + 0.002, `${ours} ${theirs}`);
 
   // One press there and back again is one search each.
@@ -733,9 +750,9 @@ gpuTest('the limit on mis-sized land is set by a slider that solves when let go 
   // Pressed again while solving: that one is dropped for this one.
   await until(() => document.getElementById('progress'));
   await keys(['keyDown', RIGHT], ['keyUp', RIGHT]);
-  await answered(2);
-  assert.deepEqual(await started(), [0.03, 0.01, 0.015, 0.02]);
-  assert.equal((await saved('two.json')).score.max_missized, 0.02);
+  await answered(7);
+  assert.deepEqual(await started(), [0.09, 0.05, 0.06, 0.07]);
+  assert.equal((await saved('two.json')).score.max_missized, 0.07);
 
   // Cancelled, the answer before is still there, and the slider says its limit.
   const two = await text('verdict');
@@ -748,7 +765,7 @@ gpuTest('the limit on mis-sized land is set by a slider that solves when let go 
   await pause(3000);
   assert.equal(await text('verdict'), two);
   assert.equal(await orientation(), at);
-  assert.equal((await slider())[0], '2');
+  assert.equal((await slider())[0], '7');
   // Escape, on the slider, does the same.
   await run(() => document.getElementById('missized').focus());
   await keys(['keyDown', RIGHT], ['keyUp', RIGHT]);
@@ -756,14 +773,14 @@ gpuTest('the limit on mis-sized land is set by a slider that solves when let go 
   await keys(['keyDown', '\uE00C'], ['keyUp', '\uE00C']);
   await until(() => !document.getElementById('progress'));
   assert.equal(await title(), 'The best view');
-  assert.equal((await slider())[0], '2');
+  assert.equal((await slider())[0], '7');
 
   // It keeps its value for a later solve.
   await click('back');
   await step('Check the land');
   await click('solve');
-  await answered(2);
-  assert.equal((await started()).at(-1), 0.02);
+  await answered(7);
+  assert.equal((await started()).at(-1), 0.07);
 
   // Another projection has no such limit, and coming back finds it as it was.
   await choose('lambert');
@@ -773,7 +790,7 @@ gpuTest('the limit on mis-sized land is set by a slider that solves when let go 
   assert.equal(await slider(), null);
   await choose('tetra-rect');
   await arrived();
-  assert.equal((await slider())[0], '2');
+  assert.equal((await slider())[0], '7');
 });
 
 gpuTest('the slider can be let go of while a search is under way', async () => {
@@ -793,7 +810,7 @@ gpuTest('the slider can be let go of while a search is under way', async () => {
   await mouse(0.9, 'pointerMove', 'pointerDown');
   await run(() => { window.held = document.getElementById('missized'); });
   const value = (await slider())[0];
-  assert.ok(+value >= 5, value);
+  assert.ok(+value >= 11, value);
   // The map arrives, though the box still shows the search.
   await until(() => window.starts.length === 2
     && document.getElementById('progress')?.value > 0);
@@ -801,10 +818,10 @@ gpuTest('the slider can be let go of while a search is under way', async () => {
   assert.ok(await run(() => window.held === document.getElementById('missized')
     && document.getElementById('progress') !== null));
   assert.equal((await slider())[0], value);
-  assert.deepEqual(await started(), [0.03, 0.035]);
+  assert.deepEqual(await started(), [0.09, 0.1]);
   await mouse(0.9, 'pointerUp');
   await answered(value);
-  assert.deepEqual(await started(), [0.03, 0.035, value / 100]);
+  assert.deepEqual(await started(), [0.09, 0.1, value / 100]);
   assert.equal((await saved('dragged.json')).score.max_missized, value / 100);
 
   // Dragged and let go of in the middle of a search, which gives way.
@@ -814,9 +831,9 @@ gpuTest('the slider can be let go of while a search is under way', async () => {
   await mouse(0, 'pointerMove', 'pointerDown');
   assert.equal((await started()).at(-1), first);
   await mouse(0, 'pointerUp');
-  await answered(0.5);
-  assert.deepEqual((await started()).slice(-2), [first, 0.005]);
-  assert.equal((await saved('least.json')).score.max_missized, 0.005);
+  await answered(1);
+  assert.deepEqual((await started()).slice(-2), [first, 0.01]);
+  assert.equal((await saved('least.json')).score.max_missized, 0.01);
 
   // Held and let go of where it was: no search, and the box is as it should be.
   await mouse(0, 'pointerMove', 'pointerDown', 'pointerUp');
@@ -833,7 +850,223 @@ gpuTest('the slider can be let go of while a search is under way', async () => {
   await step('Check the land');
   await click('solve');
   await arrived();
-  assert.equal((await started()).at(-1), 0.005);
+  assert.equal((await started()).at(-1), 0.01);
+});
+
+// The radio buttons beside the slider that are taken, and all that is said of
+// them.
+const taken = () => run(() => ['scope', 'priority'].map(name =>
+  document.querySelector(`#panel input[name=${name}]:checked`)?.id ?? null));
+
+// The mouse on the words of a choice.
+const press = async id => {
+  const [x, y] = await run(id => {
+    const label = document.getElementById(id).parentElement;
+    label.scrollIntoView({ block: 'nearest' });
+    const { left, top, width, height } = label.getBoundingClientRect();
+    return [Math.round(left + width / 2), Math.round(top + height / 2)];
+  }, id);
+  await browser.page.act([{ type: 'pointer', id: 'mouse', parameters: { pointerType: 'mouse' },
+    actions: [{ type: 'pointerMove', x, y }, { type: 'pointerDown', button: 0 },
+      { type: 'pointerUp', button: 0 }] }]);
+};
+
+// The command line's answer for Earth with these flags.
+async function native(name, ...flags) {
+  const out = join(files, name);
+  const got = spawnSync(binary, ['solve', join(files, 'earth-blue-marble.jpg'), ...flags,
+    '-o', out], { encoding: 'utf8' });
+  assert.equal(got.status, 0, got.stderr);
+  return JSON.parse(await readFile(out, 'utf8'));
+}
+
+const [DOWN, UP] = ['\uE015', '\uE013'];
+const key = value => keys(['keyDown', value], ['keyUp', value]);
+
+gpuTest('what the limit is a share of and what comes first are chosen beside the slider', async t => {
+  await browser.page.viewport(1100, 750);
+  await viewer();
+  await picture('earth-blue-marble.jpg');
+  await counting();
+  await click('find');
+  await step('Check the land');
+  // Not before there is an answer.
+  assert.deepEqual(await taken(), [null, null]);
+  await click('solve');
+  await arrived();
+  // Two sets of radio buttons, each under a name that says what it chooses.
+  assert.deepEqual(await run(() => [...document.querySelectorAll('#panel fieldset')].map(set =>
+    [set.querySelector('legend').textContent, ...[...set.querySelectorAll('input')].map(input =>
+      `${input.type} ${input.id} ${input.checked} ${input.parentElement.textContent}`)])), [
+    ['As a share of:', 'radio scope-local true The worst area',
+      'radio scope-global false All land'],
+    ['What comes first:', 'radio priority-shapes true True shapes first',
+      'radio priority-cuts false Fewest cuts first'],
+  ]);
+  assert.equal(await text('order'), 'Your choices above come first. Then come the limits: yours, '
+    + 'and at most 11% of the cut on land. If no view is within them, they are loosened, and then '
+    + 'dropped. Among the views within them, what you put first decides. A wide view is then slid '
+    + 'to have little land near its ends. Last, each view is turned so that north is up.');
+  assert.doesNotMatch(await panel(), /prefer cuts/i);
+  const usual = await saved('choice-usual.json');
+
+  // By mouse: the fewest cuts, solved for as letting go of the slider does.
+  const before = await text('verdict');
+  await press('priority-cuts');
+  await until(() => document.getElementById('progress'));
+  assert.deepEqual(await run(() => [document.querySelector('#panel h2').textContent,
+    document.getElementById('verdict').getAttribute('aria-busy'),
+    document.getElementById('verdict').textContent]), ['The best view', 'true', before]);
+  await until(() => document.getElementById('verdict')?.textContent.includes('Fewest cuts first')
+    && !document.getElementById('progress'));
+  await arrived();
+  assert.deepEqual(await taken(), ['scope-local', 'priority-cuts']);
+  assert.deepEqual(await choicesStarted(), [[0.09, 0, 0], [0.09, 0, 1]]);
+  const cuts = await saved('choice-cuts.json');
+  assert.equal(cuts.score.priority, 'cuts');
+  assert.ok(cuts.score.misscaled_local <= 0.09, JSON.stringify(cuts.score));
+  const cliCuts = await native('native-cuts.json', '--priority', 'cuts');
+  const agree = (ours, theirs, label) => {
+    t.diagnostic(`${label}: shape ${ours.score.shape_excess.toFixed(5)} cut `
+      + `${ours.score.cut.toFixed(4)} local ${ours.score.misscaled_local.toFixed(4)}, the command `
+      + `line's ${theirs.score.shape_excess.toFixed(5)}, ${theirs.score.cut.toFixed(4)} and `
+      + `${theirs.score.misscaled_local.toFixed(4)}`);
+    assert.equal(ours.frame, theirs.frame, label);
+    for (const [name, within] of [['cut', 0.0015], ['shape_excess', 0.002]]) {
+      assert.ok(ours.score[name] < theirs.score[name] + within,
+        `${label} ${name}: ${ours.score[name]} ${theirs.score[name]}`);
+    }
+  };
+  agree(cuts, cliCuts, '9% local, fewest cuts');
+  // Or the choice made no difference to tell by.
+  assert.ok(cuts.score.cut < usual.score.cut - 0.002, `${cuts.score.cut} ${usual.score.cut}`);
+
+  // By keyboard: the arrows take the next of a set, which keeps the keyboard.
+  await run(() => document.getElementById('scope-local').focus());
+  await key(DOWN);
+  await answered(3, OF_LAND);
+  assert.deepEqual(await taken(), ['scope-global', 'priority-cuts']);
+  assert.equal(await run(() => document.activeElement.id), 'scope-global');
+  assert.deepEqual((await choicesStarted()).at(-1), [0.03, 1, 1]);
+  assert.deepEqual((await slider()).slice(0, 3),
+    ['3', '3 percent', 'Missized land allowed: 3%']);
+  await run(() => document.getElementById('priority-cuts').focus());
+  await key(UP);
+  await until(() => document.getElementById('verdict')?.textContent.includes('True shapes first')
+    && !document.getElementById('progress'));
+  await arrived();
+  assert.equal(await run(() => document.activeElement.id), 'priority-shapes');
+  assert.deepEqual((await choicesStarted()).at(-1), [0.03, 1, 0]);
+  const land = await saved('choice-land.json');
+  assert.deepEqual([land.score.max_missized, land.score.missized_scope, land.score.priority],
+    [0.03, 'global', 'shapes']);
+  assert.ok(land.score.misscaled <= 0.03, JSON.stringify(land.score));
+  const cliLand = await native('native-land.json', '--missized-scope', 'global');
+  agree(land, cliLand, '3% global, true shapes');
+
+  // Each share keeps its own number.
+  await run(() => document.getElementById('missized').focus());
+  await keys(['keyDown', LEFT], ['keyDown', LEFT], ['keyUp', LEFT]);
+  await answered(2, OF_LAND);
+  await press('scope-local');
+  await answered(9);
+  assert.equal((await slider())[0], '9');
+  await press('scope-global');
+  await answered(2, OF_LAND);
+  assert.equal((await slider())[0], '2');
+  assert.deepEqual((await started()).slice(-3), [0.02, 0.09, 0.02]);
+
+  // Cancelled, the choices are those of the answer still shown.
+  const shown = await text('verdict');
+  await press('priority-cuts');
+  await until(() => document.getElementById('cancel'));
+  await click('cancel');
+  await until(() => !document.getElementById('progress'));
+  assert.deepEqual(await taken(), ['scope-global', 'priority-shapes']);
+  assert.equal(await text('verdict'), shown);
+  // Changed again while a search runs: that one gives way to the last choices.
+  const count = (await choicesStarted()).length;
+  await press('priority-cuts');
+  await until(() => document.getElementById('progress'));
+  await press('scope-local');
+  await until(n => window.starts.length === n, count + 2);
+  await answered(9);
+  assert.match(await text('verdict'), /Fewest cuts first/);
+  assert.deepEqual((await choicesStarted()).slice(-2), [[0.02, 1, 1], [0.09, 0, 1]]);
+  assert.deepEqual(await taken(), ['scope-local', 'priority-cuts']);
+
+  // Another projection has no such choices, and coming back finds them as they
+  // were.
+  await choose('lambert');
+  await step('Check the land');
+  await click('solve');
+  await arrived();
+  assert.deepEqual(await taken(), [null, null]);
+  assert.equal(await run(() => document.querySelector('#panel fieldset')), null);
+  await choose('tetra-rect');
+  await arrived();
+  assert.deepEqual(await taken(), ['scope-local', 'priority-cuts']);
+
+  // Opening a file takes its choices, from the page's or the command line's.
+  const open = async (name, file) => {
+    await writeFile(join(files, name), JSON.stringify(file));
+    await give(`/scratch/${name}`, name);
+  };
+  const chose = async (share, priority, percent) => {
+    await until((share, priority) => document.getElementById(share).checked
+      && document.getElementById(priority).checked, share, priority);
+    assert.equal((await slider())[0], `${percent}`);
+  };
+  await open('land.json', land);
+  await chose('scope-global', 'priority-shapes', 3);
+  await open('cuts.json', cliCuts);
+  await chose('scope-local', 'priority-cuts', 9);
+  // Each share's slider has its own ends.
+  await open('high.json', { ...cliCuts, score: { ...cliCuts.score, max_missized: 0.5 } });
+  await chose('scope-local', 'priority-cuts', 13);
+  // A limit past the slider's end is brought to it, and nonsense changes nothing.
+  const off = { ...land, score: { ...land.score, max_missized: 0.015 } };
+  await open('near.json', off);
+  await chose('scope-global', 'priority-shapes', 1.5);
+  await open('far.json', { ...off, score: { ...off.score, max_missized: 0.2, priority: 'cuts' } });
+  await chose('scope-global', 'priority-cuts', 6);
+  const whole = { max_missized: 0.01, missized_scope: 'local', priority: 'shapes' };
+  for (const score of [{ cut: 0 }, { ...whole, max_missized: 'much' },
+    { ...whole, missized_scope: 'sea' }, { ...whole, priority: 'speed' },
+    { ...whole, priority: undefined }, { ...whole, missized_scope: undefined }]) {
+    await open('odd.json', { ...off, score });
+    await pause(500);
+    await chose('scope-global', 'priority-cuts', 6);
+  }
+
+  // Opened while a search runs, a file is shown and the search is dropped.
+  await press('priority-shapes');
+  await until(() => document.getElementById('progress'));
+  await open('cuts.json', cliCuts);
+  await until(() => !document.getElementById('progress'));
+  await chose('scope-local', 'priority-cuts', 9);
+  const at = await orientation();
+  await pause(5000);
+  assert.equal(await orientation(), at);
+  assert.equal(await title(), 'The best view');
+});
+
+gpuTest('a file opened before finding a view sets what is searched for', async () => {
+  await browser.page.viewport(1100, 750);
+  await viewer();
+  await picture('earth-blue-marble.jpg');
+  await counting();
+  await writeFile(join(files, 'chosen.json'), JSON.stringify({ version: 1,
+    projection: 'tetra-rect', mesh: 'n16-w0.5-smooth', quaternion: [1, 0, 0, 0],
+    score: { cut: 0, max_missized: 0.02, missized_scope: 'global', priority: 'cuts' } }));
+  await give('/scratch/chosen.json', 'chosen.json');
+  await pause(500);
+  await click('find');
+  await step('Check the land');
+  await click('solve');
+  await answered(2, OF_LAND);
+  assert.deepEqual(await choicesStarted(), [[0.02, 1, 1]]);
+  assert.deepEqual(await taken(), ['scope-global', 'priority-cuts']);
 });
 
 gpuTest('another picture closes the box, and a lost card keeps the land', async () => {
@@ -1315,8 +1548,8 @@ gpuTest('another projection can be chosen while looking, turning, and saving', a
   await choose('lambert');
   await until(() => window.saved.length > 0);
   await step('Check the land');
-  // Earth's answer is in the wide frame.
-  assert.deepEqual(await sizeSaved(), [4000, 1732]);
+  // Earth's answer is in the classic frame, sqrt(3) by 1.
+  assert.deepEqual(await sizeSaved(), [4000, Math.round(4000 / Math.sqrt(3))]);
 
   // Closed, the land is gone, whatever is shown.
   await click('close');

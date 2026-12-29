@@ -25,14 +25,16 @@ const DENSE_SIDE: u16 = 4000;
 const WIDE_PARTS: (u16, u16, u16) = (400, 100, 16);
 /// The same for judging.
 const DENSE_WIDE_PARTS: (u16, u16, u16) = (4000, 500, 256);
-/// An area scale outside these is a gross error of size.
-const SCALES: (f64, f64) = (0.6, 1.67);
-/// The share of the globe that a patch is: as big as South America, 17.84
-/// million km2 of 510.07. Every place whose size is grossly wrong is near a
-/// corner of the tetrahedron, and no patch reaches those of two corners, so the
-/// worst patch of the globe is one centred on a corner.
-const PATCH: f64 = 17.84 / 510.07;
-
+/// How far from the two ends of the wide frame its slide keeps the land: one
+/// of this many parts of a face side.
+const END_PARTS: usize = 20;
+/// How much more of the wide frame's border than the least may be land, at a
+/// slide chosen for what is by its ends.
+const SPARE: f64 = 0.005;
+/// The globe's area shown on a piece of the map, against the median for as much
+/// map, outside which the place is missized. So it is drawn over one over the
+/// first times, or under one over the second times, as large as is usual.
+pub const SCALES: (f64, f64) = (0.6, 1.67);
 /// The sample points of a map at rest, as unit vectors, and for each one inside
 /// what it counts for.
 #[derive(Clone, Debug, PartialEq)]
@@ -44,8 +46,10 @@ pub struct Samples {
     misscaled: Vec<bool>,
     /// The corner of the tetrahedron that each interior point is nearest.
     corner: Vec<u8>,
-    /// What [`globe`](Self::globe) would add up to over a patch.
-    patch: f64,
+    /// What [`globe`](Self::globe) adds up to, land and sea, over the grossly
+    /// missized places of each corner: the corner's zone. All of them are
+    /// near their corner, and they are what a corner's land is a share of.
+    zones: [f64; 4],
     /// The wide frame's border, if it can be searched for.
     wide: Option<WideBorder>,
     /// What tells which way up an answer in the classic frame is. Only the
@@ -118,6 +122,19 @@ impl WideBorder {
     }
 }
 
+impl WideBorder {
+    /// The share of the border that is land, with that many samples of the
+    /// long sides and of one slide's banks on land.
+    #[allow(clippy::cast_precision_loss, reason = "counts of samples")]
+    fn share(&self, long: usize, short: usize) -> f64 {
+        // The two long sides are 2 face sides each, and the two banks of the
+        // short one `ROW` each.
+        (2.0 * WIDE * long as f64 / self.long.len() as f64
+            + 2.0 * ROW * short as f64 / self.each as f64)
+            / (2.0 * (WIDE + ROW))
+    }
+}
+
 /// Samples laid out as a shader takes them, in 32-bit floats.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PackedSamples {
@@ -125,7 +142,7 @@ pub struct PackedSamples {
     pub border: Vec<f32>,
     /// Each interior point's vector, and the area it stands for.
     pub interior: Vec<f32>,
-    /// For each interior point its excess, and 0 unless it is mis-scaled: then
+    /// For each interior point its excess, and 0 unless it is missized: then
     /// 1, 2, 3 or 4 by the corner of the tetrahedron it is nearest.
     pub marks: Vec<f32>,
     /// The wide frame's long sides, as `border`. These four are empty or zero
@@ -136,6 +153,9 @@ pub struct PackedSamples {
     pub banks: Vec<f32>,
     /// Points of `banks` to a slide.
     pub each: usize,
+    /// One over the area of each corner's zone, as `interior` counts it, or 0
+    /// for a zone with no samples.
+    pub per_zone: [f32; 4],
     /// The part of the wide frame's cut that its long sides are.
     pub long_share: f32,
 }
@@ -235,6 +255,15 @@ fn lean(places: &[Upright], m: &[[f64; 3]; 3], is_land: impl Fn([f64; 3]) -> boo
 const LEVEL: f64 = 1e-9;
 
 impl Solver<'_> {
+    /// The wide frame's slide for `q` that keeps land away from its ends, and
+    /// the share of the border on land there: see
+    /// [`Samples::clear_slide`], with `most` of it on land allowed.
+    pub(super) fn clear_slide(&self, q: Orientation, most: f64) -> Option<(f64, Slide)> {
+        let m = q.matrix();
+        self.samples
+            .clear_slide(|&v| self.at(m.map(|row| dot(row, v))), most)
+    }
+
     /// Of an answer and the same upside down, the one with north more nearly up
     /// over the land, and the answer itself if they are alike or the samples
     /// are not a judge's.
@@ -461,7 +490,7 @@ impl Samples {
             excess: Vec::with_capacity(points.len()),
             misscaled: Vec::with_capacity(points.len()),
             corner: Vec::with_capacity(points.len()),
-            patch: 0.0,
+            zones: [0.0; 4],
             wide: None,
             upright: Vec::new(),
         };
@@ -480,10 +509,19 @@ impl Samples {
         samples
     }
 
-    /// Works out the corners and the patch from the interior.
+    /// Works out the corners and their zones from the interior.
     fn by_corner(&mut self) {
         self.corner = self.interior.iter().map(|&v| nearest_corner(v)).collect();
-        self.patch = PATCH * self.globe.iter().sum::<f64>();
+        self.zones = [0.0; 4];
+        let places = self
+            .corner
+            .iter()
+            .zip(self.misscaled.iter().zip(&self.globe));
+        for (&corner, (&wrong, &globe)) in places {
+            if wrong {
+                self.zones[usize::from(corner)] += globe;
+            }
+        }
     }
 
     /// Samples from their parts, such as those of the reference fixtures.
@@ -517,7 +555,7 @@ impl Samples {
             excess,
             misscaled,
             corner: Vec::new(),
-            patch: 0.0,
+            zones: [0.0; 4],
             wide: None,
             upright: Vec::new(),
         };
@@ -537,6 +575,7 @@ impl Samples {
             sides: wide.map_or_else(Vec::new, |w| points(&w.long)),
             banks: wide.map_or_else(Vec::new, |w| points(&w.short)),
             each: wide.map_or(0, |w| w.each),
+            per_zone: (self.zones).map(|a| if a > 0.0 { a.recip() as f32 } else { 0.0 }),
             // As `wide_cut` weighs them: by length.
             long_share: wide.map_or(0.0, |_| (WIDE / (WIDE + ROW)) as f32),
             interior: self
@@ -582,13 +621,7 @@ impl Samples {
     ) -> Option<(f64, Slide)> {
         let wide = self.wide.as_ref()?;
         let count = |points: &[[f64; 3]]| points.iter().filter(|v| is_land(v)).count();
-        // The two long sides are 2 face sides each, and the two banks of the
-        // short one `ROW` each.
-        let share = |long: usize, short: usize| {
-            (2.0 * WIDE * long as f64 / wide.long.len() as f64
-                + 2.0 * ROW * short as f64 / wide.each as f64)
-                / (2.0 * (WIDE + ROW))
-        };
+        let share = |long, short| wide.share(long, short);
         let long = count(&wide.long);
         if enough(share(long, 0)) {
             return Some((share(long, 0), Slide::default()));
@@ -597,6 +630,50 @@ impl Samples {
         let at = middle_of_least(&counts);
         let slide = Slide::new(at as f64 / counts.len() as f64).expect("less than 1");
         Some((share(long, counts[at]), slide))
+    }
+
+    /// Of the wide frame's slides, all the way round, those that are land on at
+    /// most [`SPARE`] more of the border than the least is, and on no more than
+    /// `most` of it unless the least is over that: of these, the one with the
+    /// least land within one [`END_PARTS`]th of a side of the two ends, the
+    /// middle of the longest run of equals. The land there is that of the
+    /// short sides of the slides that close by. Returns the slide's share of
+    /// the border on land, and the slide. `None` without a wide border.
+    #[allow(clippy::cast_precision_loss, reason = "counts of samples")]
+    fn clear_slide(&self, is_land: impl Fn(&[f64; 3]) -> bool, most: f64) -> Option<(f64, Slide)> {
+        let wide = self.wide.as_ref()?;
+        // Slides to 1. One of 1 more shows what a half turn of the globe about
+        // its third axis would, so these samples do for the whole way round.
+        let half = wide.short.len() / wide.each;
+        let all = 2 * half;
+        let count = |points: &[[f64; 3]], turned: bool| {
+            let by = if turned { -1.0 } else { 1.0 };
+            let land = |&&[x, y, z]: &&[f64; 3]| is_land(&[by * x, by * y, z]);
+            points.iter().filter(land).count()
+        };
+        // The long sides show the same places at any slide.
+        let long = count(&wide.long, false);
+        let short: Vec<usize> = (0..all)
+            .map(|k| count(&wide.short[k % half * wide.each..][..wide.each], k >= half))
+            .collect();
+        let cuts: Vec<f64> = short.iter().map(|&s| wide.share(long, s)).collect();
+
+        let least = cuts.iter().copied().fold(f64::INFINITY, f64::min);
+        let allowed = (least + SPARE).min(most.max(least));
+        // Slides to each side of one that are close by.
+        let reach = (half + END_PARTS / 2) / END_PARTS;
+        let near: Vec<usize> = (cuts.iter().enumerate())
+            .map(|(slide, &cut)| {
+                if cut > allowed {
+                    return usize::MAX;
+                }
+                let first = all + slide - reach;
+                (first..=first + 2 * reach).map(|k| short[k % all]).sum()
+            })
+            .collect();
+        let at = middle_of_least(&near);
+        let slide = Slide::new(at as f64 / half as f64).expect("less than 2");
+        Some((cuts[at], slide))
     }
 
     /// The points just inside the border of the classic frame.
@@ -635,9 +712,9 @@ impl Samples {
         &self.corner
     }
 
-    /// The area that a patch is, as [`globe`](Self::globe) counts it.
-    pub(super) fn patch(&self) -> f64 {
-        self.patch
+    /// The area of each corner's zone, as [`globe`](Self::globe) counts it.
+    pub(super) fn zones(&self) -> [f64; 4] {
+        self.zones
     }
 }
 
@@ -685,6 +762,9 @@ mod tests {
             banks: vec![],
             each: 0,
             long_share: 0.0,
+            // The fourth corner's zone is the first sample alone, which stands
+            // for 10, and the others have none.
+            per_zone: [0.0, 0.0, 0.0, 0.1],
         };
         assert_eq!(samples.packed(), want);
     }
@@ -812,16 +892,30 @@ mod tests {
         }
     }
 
-    /// What the worst patch being one of the four round the corners rests on:
-    /// every grossly mis-sized place is within 15 degrees of a corner, and too
-    /// big there, not too small. A patch there holds all of them, and none can
-    /// reach those of two corners, which are at least 79 degrees apart. A new
-    /// face mesh may break this.
+    /// What a corner's share rests on: every missized place is too
+    /// big there, not too small, and within 15 degrees of a corner, so the four
+    /// zones are apart. Each is one region round its corner: it holds the
+    /// corner, and every place of it joins the corner through others of it. A
+    /// new face mesh may break this.
+    ///
+    /// The measure counts a place too small as much as one too large, but a
+    /// zone is one region round its corner only while nowhere is drawn too
+    /// small: a new face mesh must keep that, or the zones have to be found
+    /// some other way.
     #[test]
-    fn the_mis_sized_places_are_all_by_the_corners() {
+    fn each_corner_has_one_zone_round_it() {
         let samples = Samples::dense(&TetraRect::new());
         let third = 1.0 / 3.0_f64.sqrt();
-        let mut furthest = [0.0_f64; 4];
+        // How large the map draws a place, against the median: one over what
+        // it stands for. The smallest is well above the lower cutoff.
+        let smallest = samples
+            .globe()
+            .iter()
+            .map(|&s| s.recip())
+            .fold(1.0, f64::min);
+        assert!((0.8..0.86).contains(&smallest), "{smallest}");
+        assert!(smallest > SCALES.1.recip(), "{smallest}");
+        let mut zones = [(); 4].map(|()| Vec::new());
         for ((v, &scale), (&wrong, &corner)) in samples
             .interior()
             .iter()
@@ -831,19 +925,29 @@ mod tests {
             if wrong {
                 // Little of the globe on much paper.
                 assert!(scale < 0.6, "{scale}");
-                let corner = usize::from(corner);
-                let off = (dot(*v, CORNERS[corner]) * third).min(1.0).acos();
-                furthest[corner] = furthest[corner].max(off.to_degrees());
+                zones[usize::from(corner)].push(*v);
             }
         }
-        let radius = (1.0 - 2.0 * PATCH).acos().to_degrees();
-        assert!((radius - 21.6).abs() < 0.1, "{radius}");
-        for furthest in furthest {
-            assert!((5.0..15.0).contains(&furthest), "{furthest}");
-            assert!(furthest < radius);
+        // Neighbouring places of the dense grid are far closer than this.
+        let near = 1.5_f64.to_radians().cos();
+        for (corner, mut left) in zones.into_iter().enumerate() {
+            let middle = CORNERS[corner].map(|c| c * third);
+            let off = |v: &[f64; 3]| dot(*v, middle).min(1.0).acos().to_degrees();
+            let furthest = left.iter().map(off).fold(0.0, f64::max);
+            assert!((10.0..15.0).contains(&furthest), "{furthest}");
+            // From the corner outwards, through every place that joins.
+            let mut joined = vec![middle];
+            while let Some(from) = joined.pop() {
+                left.retain(|&v| {
+                    let joins = dot(v, from) > near;
+                    if joins {
+                        joined.push(v);
+                    }
+                    !joins
+                });
+            }
+            assert!(left.is_empty(), "{corner}: {} apart", left.len());
         }
-        let apart = (-1.0_f64 / 3.0).acos().to_degrees();
-        assert!(apart - 2.0 * 15.0 > 2.0 * radius);
     }
 
     /// The weights are areas of the globe against the median scale, so all of
@@ -1368,6 +1472,135 @@ mod tests {
             let solver = Solver::new(&mask, &samples).unwrap();
             let got = solver.right_way_up(Orientation::IDENTITY, Frame::Classic);
             assert_eq!(got.0 != Orientation::IDENTITY, turns, "{y}");
+        }
+    }
+
+    /// The dense samples and a mask of blocks for the tests of the slide.
+    fn blocks() -> (TetraRect, Samples, crate::LandMask) {
+        let map = TetraRect::new();
+        let samples = Samples::dense(&map);
+        let land: Vec<bool> = (0..96 * 48)
+            .map(|i| (i % 96 / 7 + i / 96 / 5) % 3 == 0)
+            .collect();
+        let mask = crate::LandMask::from_bools(96, 48, &land).unwrap();
+        (map, samples, mask)
+    }
+
+    /// The angles the slides are told apart by: `map`'s wide frame at `slide`,
+    /// turned by `q`, at places all over the page.
+    fn picture(map: &TetraRect, q: Orientation, slide: Slide) -> Vec<[f64; 3]> {
+        let m = q.matrix();
+        (0..20)
+            .flat_map(|i| (0..10).map(move |j| (i, j)))
+            .map(|(i, j)| {
+                let x = centred(0.0, WIDE, i, 20);
+                let v = map.slid(slide.get(), x, centred(0.0, ROW, j, 10));
+                m.map(|row| dot(row, v))
+            })
+            .collect()
+    }
+
+    /// The slide rule against every slide counted afresh from the map: the
+    /// border, and columns of places within a twentieth of a side of the ends.
+    #[test]
+    fn the_slide_keeps_land_from_the_ends() {
+        let (map, samples, mask) = blocks();
+        let solver = Solver::new(&mask, &samples).unwrap();
+        for q in [
+            (0.3, -0.5, 0.7, 0.2),
+            (0.9, 0.1, -0.2, 0.4),
+            (0.1, 0.8, 0.5, -0.3),
+        ] {
+            let q = Orientation::new(q.0, q.1, q.2, q.3).unwrap();
+            let m = q.matrix();
+            let land = |slide: f64, x: f64, y: f64| {
+                f64::from(u8::from(
+                    solver.at(m.map(|row| dot(row, map.slid(slide, x, y)))),
+                ))
+            };
+            let cut = |slide: f64| {
+                let long: f64 = (0..1000)
+                    .map(|i| {
+                        let x = centred(0.0, WIDE, i, 1000);
+                        land(slide, x, INSET) + land(slide, x, ROW - INSET)
+                    })
+                    .sum();
+                let short: f64 = (0..500)
+                    .map(|j| {
+                        let y = centred(0.0, ROW, j, 500);
+                        land(slide, INSET, y) + land(slide, -INSET, y)
+                    })
+                    .sum();
+                (long / 1000.0 * WIDE + short / 500.0 * ROW) / (2.0 * (WIDE + ROW))
+            };
+            let near = |slide: f64| -> f64 {
+                (0..26)
+                    .flat_map(|i| (0..50).map(move |j| (i, j)))
+                    .map(|(i, j)| {
+                        let x = centred(-13.0 / 256.0, 13.0 / 256.0, i, 26);
+                        land(slide, x, centred(0.0, ROW, j, 50))
+                    })
+                    .sum::<f64>()
+                    / 1300.0
+            };
+            let each: Vec<(f64, f64)> = (0..512)
+                .map(|k| f64::from(k) / 256.0)
+                .map(|slide| (cut(slide), near(slide)))
+                .collect();
+            let least = each.iter().map(|e| e.0).fold(f64::INFINITY, f64::min);
+
+            let (share, slide) = solver.clear_slide(q, 1.0).unwrap();
+            assert!((share - cut(slide.get())).abs() < 2e-3, "{share} {slide:?}");
+            assert!(share <= least + SPARE + 2e-3, "{share} {least}");
+            // Clearly eligible slides have at least as much by their ends.
+            let best = (each.iter().filter(|e| e.0 <= least + SPARE - 2e-3))
+                .map(|e| e.1)
+                .fold(f64::INFINITY, f64::min);
+            assert!(
+                near(slide.get()) <= best + 0.01,
+                "{} {best}",
+                near(slide.get())
+            );
+
+            // A limit under the least cut counts for nothing but the least.
+            let (held, _) = solver.clear_slide(q, 0.0).unwrap();
+            assert!(held <= least + 2e-3 && held <= share, "{held} {least}");
+        }
+    }
+
+    /// An orientation and the same after a half turn that only slides the wide
+    /// frame have the same slides between them, and so the same picture.
+    #[test]
+    fn a_slide_apart_comes_out_the_same() {
+        let (map, samples, mask) = blocks();
+        let solver = Solver::new(&mask, &samples).unwrap();
+        let z = Orientation::new(0.0, 0.0, 0.0, 1.0).unwrap();
+        for q in [
+            (0.3, -0.5, 0.7, 0.2),
+            (0.9, 0.1, -0.2, 0.4),
+            (0.1, 0.8, 0.5, -0.3),
+        ] {
+            let q = Orientation::new(q.0, q.1, q.2, q.3).unwrap();
+            // The half turn is what a slide of 1 is.
+            let one = Slide::new(1.0).unwrap();
+            let none = Slide::default();
+            for (a, b) in picture(&map, q, one)
+                .iter()
+                .zip(picture(&map, z.then(q), none))
+            {
+                assert!(dot(*a, b) > 1.0 - 1e-12);
+            }
+            let settled = |q: Orientation| {
+                let (_, slide) = solver.clear_slide(q, 1.0).unwrap();
+                let (q, frame) = solver.right_way_up(q, Frame::Wide(slide));
+                let Frame::Wide(slide) = frame else {
+                    panic!("still wide")
+                };
+                picture(&map, q, slide)
+            };
+            for (a, b) in settled(q).iter().zip(settled(z.then(q))) {
+                assert!(dot(*a, b) > 1.0 - 1e-4);
+            }
         }
     }
 

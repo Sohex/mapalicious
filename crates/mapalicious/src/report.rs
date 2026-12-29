@@ -2,8 +2,7 @@
 //! web page say the same.
 
 use crate::{
-    CONFIDENT, Doubt, DymaxionSolution, MissizedOf, Priority, Score, SearchOptions, Solution,
-    Swept, Tier,
+    CONFIDENT, Doubt, DymaxionSolution, MissizedScope, Priority, Score, Solution, Swept, Tier,
 };
 
 /// The colours laid half over land and sea to show a mask, and the colour of
@@ -91,7 +90,7 @@ pub fn verdict(found: &Solution) -> Vec<String> {
         cut,
         shape_excess,
         misscaled,
-        misscaled_patch,
+        misscaled_local,
     } = found.score;
     // Without noughts at the end of its decimals.
     let percent = |share: f64| {
@@ -99,34 +98,26 @@ pub fn verdict(found: &Solution) -> Vec<String> {
         shown.trim_end_matches('0').trim_end_matches('.').to_owned()
     };
     let (most_cut, most_wrong) = Tier::Usual.limits(found.max_missized);
-    let of = match found.missized_of {
-        MissizedOf::Land => "land",
-        MissizedOf::Patch => "worst patch",
+    let of = match found.missized_scope {
+        MissizedScope::Global => "overall",
+        MissizedScope::Local => "in the worst area",
     };
     let asked = format!(
-        "{}% of the cut on land and {}% of the {of} badly mis-sized",
+        "{}% of the cut on land and {}% missized land {of}",
         percent(most_cut),
         percent(most_wrong)
     );
-    let usual = SearchOptions::default();
-    let limits = if found.max_missized.to_bits() == usual.max_missized.to_bits()
-        && found.missized_of == usual.missized_of
-    {
-        "the usual limits"
-    } else {
-        "the limits asked for"
-    };
     let (cut_now, wrong_now) = found.tier.limits(found.max_missized);
     let how = match found.tier {
-        Tier::Usual => format!("within {limits}: at most {asked}"),
+        Tier::Usual => format!("within the limits: at most {asked}"),
         Tier::Wider => format!(
-            "nothing was found within {limits}, at most {asked}, so they were loosened to {}% \
+            "nothing was found within the limits, at most {asked}, so they were loosened to {}% \
              and {}%",
             percent(cut_now),
             percent(wrong_now)
         ),
         Tier::Any => format!(
-            "nothing was found within {limits}, at most {asked}, nor within loosened ones, so \
+            "nothing was found within the limits, at most {asked}, nor within loosened ones, so \
              this is the best found whatever the limits"
         ),
     };
@@ -137,10 +128,9 @@ pub fn verdict(found: &Solution) -> Vec<String> {
             fixed(shape_excess, 3)
         ),
         format!(
-            "{}% of the land is badly mis-sized, and {}% of the worst patch the size of South \
-             America",
+            "missized land: {}% overall, {}% in the worst area",
             fixed(misscaled * 100.0, 1),
-            fixed(misscaled_patch * 100.0, 1)
+            fixed(misscaled_local * 100.0, 1)
         ),
         how,
         match found.priority {
@@ -288,22 +278,23 @@ mod tests {
         );
     }
 
+    /// With the default limit: 9% in the worst area.
     fn said(tier: Tier) -> String {
-        said_of(tier, 0.03)
+        said_as(tier, 0.09, MissizedScope::Local)
     }
 
     fn said_of(tier: Tier, max_missized: f64) -> String {
-        said_as(tier, max_missized, MissizedOf::Land)
+        said_as(tier, max_missized, MissizedScope::Global)
     }
 
-    fn said_as(tier: Tier, max_missized: f64, missized_of: MissizedOf) -> String {
-        verdict(&found(tier, max_missized, missized_of)).join("\n")
+    fn said_as(tier: Tier, max_missized: f64, missized_scope: MissizedScope) -> String {
+        verdict(&found(tier, max_missized, missized_scope)).join("\n")
     }
 
-    fn found(tier: Tier, max_missized: f64, missized_of: MissizedOf) -> Solution {
+    fn found(tier: Tier, max_missized: f64, missized_scope: MissizedScope) -> Solution {
         Solution {
             max_missized,
-            missized_of,
+            missized_scope,
             priority: Priority::Shapes,
             frame: crate::Frame::Classic,
             orientation: Orientation::IDENTITY,
@@ -311,7 +302,7 @@ mod tests {
                 cut: 0.125,
                 shape_excess: 0.25,
                 misscaled: 0.0625,
-                misscaled_patch: 0.1875,
+                misscaled_local: 0.1875,
             },
             tier,
         }
@@ -323,16 +314,18 @@ mod tests {
         for part in [
             "12.5% of the map's cut",
             "stretched by 0.250",
-            "6.2% of the land is badly mis-sized, and 18.8% of the worst patch the size of South \
-             America",
-            "within the usual limits: at most 11% of the cut on land and 3% of the land",
+            "missized land: 6.2% overall, 18.8% in the worst area",
+            "within the limits: at most 11% of the cut on land and 9% missized land in the worst \
+             area",
         ] {
             assert!(usual.contains(part), "{part}: {usual}");
         }
-        assert!(said(Tier::Wider).contains("loosened to 14.3% and 6%"));
+        assert!(said(Tier::Wider).contains("loosened to 14.3% and 18%"));
         assert!(said(Tier::Any).contains("best found whatever the limits"));
-        // Another limit is named, and not called the usual one.
+        // Whatever the limit, it is named.
         for (limit, shown) in [
+            (0.03, "3%"),
+            (0.04, "4%"),
             (0.01, "1%"),
             (0.005, "0.5%"),
             (0.0125, "1.25%"),
@@ -340,39 +333,44 @@ mod tests {
         ] {
             let said = said_of(Tier::Usual, limit);
             let want = format!(
-                "within the limits asked for: at most 11% of the cut on land and {shown} of"
+                "within the limits: at most 11% of the cut on land and {shown} missized land \
+                 overall"
             );
             assert!(said.contains(&want), "{said}");
         }
         let wider = said_of(Tier::Wider, 0.01);
         assert!(
-            wider.contains("found within the limits asked for, at most"),
+            wider.contains("nothing was found within the limits, at most"),
             "{wider}"
         );
         assert!(wider.contains("loosened to 14.3% and 2%"), "{wider}");
         let any = said_of(Tier::Any, 0.01);
-        assert!(
-            any.contains("limits asked for") && any.contains("and 1% of"),
-            "{any}"
-        );
+        assert!(any.contains("and 1% missized land"), "{any}");
     }
 
-    /// A limit on the worst patch is named as one, and even at the default's
-    /// number is not the usual limit.
+    /// What the limit is a share of is named.
     #[test]
-    fn the_verdict_names_the_limit_that_applied() {
+    fn the_verdict_names_what_the_limit_is_a_share_of() {
         // The line on the limits, which the priority's follows.
         let how = |said: String| said.lines().rev().nth(1).unwrap().to_owned();
-        let patch = how(said_as(Tier::Usual, 0.03, MissizedOf::Patch));
-        let want = "within the limits asked for: at most 11% of the cut on land and 3% of the \
-                    worst patch badly mis-sized";
-        assert!(patch.ends_with(want), "{patch}");
-        let land = how(said(Tier::Usual));
-        let want = "3% of the land badly mis-sized";
-        assert!(land.ends_with(want), "{land}");
-        let wider = how(said_as(Tier::Wider, 0.04, MissizedOf::Patch));
-        assert!(wider.contains("4% of the worst patch badly"), "{wider}");
-        assert!(wider.ends_with("loosened to 14.3% and 8%"), "{wider}");
+        for (limit, of, what) in [
+            (
+                0.03,
+                MissizedScope::Local,
+                "3% missized land in the worst area",
+            ),
+            (0.09, MissizedScope::Global, "9% missized land overall"),
+        ] {
+            let said = how(said_as(Tier::Usual, limit, of));
+            let want = format!("within the limits: at most 11% of the cut on land and {what}");
+            assert!(said.ends_with(&want), "{said}");
+        }
+        let wider = how(said_as(Tier::Wider, 0.03, MissizedScope::Local));
+        assert!(
+            wider.contains("3% missized land in the worst area"),
+            "{wider}"
+        );
+        assert!(wider.ends_with("loosened to 14.3% and 6%"), "{wider}");
     }
 
     /// In words that cannot be read as wanting cuts.
@@ -384,7 +382,7 @@ mod tests {
         ] {
             let said = verdict(&Solution {
                 priority,
-                ..found(Tier::Usual, 0.03, MissizedOf::Land)
+                ..found(Tier::Usual, 0.03, MissizedScope::Global)
             });
             assert_eq!(said.last().unwrap(), want);
         }

@@ -56,11 +56,12 @@ const OPS = {
     return describe();
   },
   // `frame` is 0 for either frame, 1 for the classic one and 2 for the wide.
-  // `missized` is the most of the land that may be badly mis-sized, a share.
-  start(seed, batch, frame = 0, missized = 0.03) {
+  // `missized` is the most that may be missized, a share of what `of`
+  // numbers in generated.js's SCOPES, and `priority` numbers its PRIORITIES.
+  start(seed, batch, frame, missized, of, priority) {
     solve?.free();
     solve = null;
-    solve = new wasm.Solve(land, seed, batch, frame, missized);
+    solve = new wasm.Solve(land, seed, batch, frame, missized, of, priority);
     return {
       bits: land.bits(),
       width: land.width(),
@@ -72,6 +73,7 @@ const OPS = {
       banks: solve.banks(),
       each: solve.each(),
       longShare: solve.long_share(),
+      perZone: solve.per_zone(),
       batch: solve.next_batch(),
       wants: solve.wants(),
     };
@@ -89,7 +91,8 @@ const OPS = {
       slide: found.slide ?? null,
       score: {
         cut: found.cut, shape_excess: found.shape_excess, misscaled: found.misscaled,
-        max_missized: found.max_missized,
+        misscaled_local: found.misscaled_local, max_missized: found.max_missized,
+        missized_scope: found.missized_scope, priority: found.priority,
       },
       verdict: found.verdict.split('\n'),
     };

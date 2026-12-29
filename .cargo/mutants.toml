@@ -28,9 +28,9 @@ exclude_re = [
   # The solver's `border_points`: `x_max - x_min` and `y_max - y_min` to `+`,
   # which are the same while the classic extent starts at (0, 0).
   # guard: op=- fn=border_points rows=1
-  'crates/mapalicious/src/solve/samples\.rs:336:36: replace - with \+ in ',
+  'crates/mapalicious/src/solve/samples\.rs:365:36: replace - with \+ in ',
   # guard: op=- fn=border_points rows=1
-  'crates/mapalicious/src/solve/samples\.rs:336:55: replace - with \+ in ',
+  'crates/mapalicious/src/solve/samples\.rs:365:55: replace - with \+ in ',
   # The search's `next_batch`: the classic chains counted as `!c.wide`. A search
   # of both frames has as many chains in each, and one of a single frame ends at
   # the last chain either way, so counting the wide ones comes to the same.
@@ -103,5 +103,5 @@ exclude_re = [
   # The solver's `right_way_up`: `< -LEVEL` to `<=`. Only land that leans south
   # by exactly that much tells them apart, and either way up would do.
   # guard: op=< fn=Solver<'_>::right_way_up rows=1
-  'crates/mapalicious/src/solve/samples\.rs:246:54: replace < with <= in ',
+  'crates/mapalicious/src/solve/samples\.rs:275:54: replace < with <= in ',
 ]

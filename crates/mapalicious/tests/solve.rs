@@ -9,7 +9,7 @@ use std::fmt::Write;
 use std::time::Instant;
 
 use mapalicious::{
-    DetectOptions, Frame, FrameChoice, Image, LandMask, MissizedOf, Orientation, Priority,
+    DetectOptions, Frame, FrameChoice, Image, LandMask, MissizedScope, Orientation, Priority,
     Projection, Samples, Score, Search, SearchOptions, Solution, Solver, TetraRect, Tier,
     detect_land,
 };
@@ -82,7 +82,7 @@ fn check_scores(directory: &str, mask: &LandMask, samples: &Samples) {
         for (name, got, want) in [
             ("cut", got.cut, want[0]),
             ("shape excess", got.shape_excess, want[1]),
-            ("mis-scaled", got.misscaled, want[2]),
+            ("missized", got.misscaled, want[2]),
         ] {
             assert!(
                 (got - want).abs() < 1e-3,
@@ -219,7 +219,7 @@ fn medians(scores: &[Score]) -> (f64, Score) {
             cut: of(|s| s.cut),
             shape_excess: of(|s| s.shape_excess),
             misscaled: of(|s| s.misscaled),
-            misscaled_patch: of(|s| s.misscaled_patch),
+            misscaled_local: of(|s| s.misscaled_local),
         },
     )
 }
@@ -243,6 +243,86 @@ const MOST_CUT: [(&str, [f64; 3]); 6] = [
     ("synth-political", [0.08, 0.002, 0.002]),
 ];
 
+/// The most that there may be at the default, 9% of the worst area with true
+/// shapes, in the middle of ten seeds: the cut, the shape and the worst area,
+/// each a little above what there was when these were written, and the tier of
+/// every seed. No answer found for Vesper is within 9%.
+const AT_DEFAULT: [(&str, [f64; 3], Tier); 6] = [
+    ("vesper", [0.053, 0.277, 0.116], Tier::Wider),
+    ("earth-blue-marble", [0.012, 0.251, 0.077], Tier::Usual),
+    ("synth-height", [0.001, 0.269, 0.086], Tier::Usual),
+    ("synth-labelled", [0.001, 0.263, 0.083], Tier::Usual),
+    ("synth-parchment", [0.004, 0.211, 0.088], Tier::Usual),
+    ("synth-political", [0.001, 0.243, 0.088], Tier::Usual),
+];
+
+/// What of ten seeds at the default is over [`AT_DEFAULT`]. Each answer's score
+/// and tier must hold on places that neither the search nor the judge used.
+fn over_at_default(
+    name: &str,
+    mask: &LandMask,
+    solver: &Solver,
+    judge: &Samples,
+    dense: &Samples,
+) -> Vec<String> {
+    let map = TetraRect::new();
+    let (_, most, tier) = AT_DEFAULT.iter().find(|m| m.0 == name).unwrap();
+    let found: Vec<Solution> = (0..10)
+        .map(|seed| {
+            let options = SearchOptions {
+                seed,
+                ..SearchOptions::default()
+            };
+            solver.solve(options, judge, |_| {}).unwrap()
+        })
+        .collect();
+    let mut over = Vec::new();
+    for f in &found {
+        let framed = map.clone().with_frame(f.frame);
+        let walked = bordered(&framed, dense);
+        let real = Solver::new(mask, &walked).unwrap().score(f.orientation);
+        for (label, got, real, within) in [
+            // A bank of the short side has 500 of the judge's samples.
+            ("cut", f.score.cut, real.cut, 0.003),
+            ("shape", f.score.shape_excess, real.shape_excess, 0.001),
+            ("missized", f.score.misscaled, real.misscaled, 0.0015),
+            (
+                "corner",
+                f.score.misscaled_local,
+                real.misscaled_local,
+                // A share of one zone, which is small.
+                0.005,
+            ),
+        ] {
+            assert!((got - real).abs() < within, "{name} {label}: {got} {real}");
+        }
+        if f.tier > *tier {
+            over.push(format!("{name}: tier {:?}", f.tier));
+        }
+    }
+    let scores: Vec<Score> = found.iter().map(|f| f.score).collect();
+    let (_, middle) = medians(&scores);
+    let tiers: Vec<Tier> = found.iter().map(|f| f.tier).collect();
+    let worst = |of: fn(&Score) -> f64| scores.iter().map(of).fold(0.0, f64::max);
+    println!(
+        "{name} at the default: cut {:.4} shape {:.5} worst area {:.4} land {:.4}; worst cut \
+         {:.4} corner {:.4}; {tiers:?}",
+        middle.cut,
+        middle.shape_excess,
+        middle.misscaled_local,
+        middle.misscaled,
+        worst(|s| s.cut),
+        worst(|s| s.misscaled_local),
+    );
+    let got = [middle.cut, middle.shape_excess, middle.misscaled_local];
+    for ((label, got), &most) in ["cut", "shape", "worst area"].iter().zip(got).zip(most) {
+        if got > most {
+            over.push(format!("{name}: {label} {got:.5} at the default"));
+        }
+    }
+    over
+}
+
 /// Over ten seeds on every world, the answers do as well as the Python's, which
 /// seeks the best shape within its limits and counts no cut there. Both are
 /// scored on [`every_point`], which weighs as the globe has it. The Python does
@@ -254,11 +334,13 @@ const MOST_CUT: [(&str, [f64; 3]); 6] = [
 /// Python's excuses the shape, alone and with the cut, since the limits come
 /// first.
 ///
-/// The Python has one frame, so it is the classic one that is held to it. The
+/// The Python has one frame, so it is the classic one that is held to it, at 3%
+/// of all the land, its limit. The default, 9% of the worst area, is solved
+/// too and keeps within [`AT_DEFAULT`]. The
 /// wide frame is solved too: each frame and the better of the two keep within
 /// [`MOST_CUT`], and `auto` gives seed for seed what the better gives alone.
 #[test]
-#[ignore = "two hundred searches: run in release"]
+#[ignore = "two hundred and fifty searches: run in release"]
 fn ten_seeds_do_as_well_as_the_python() {
     let map = TetraRect::new();
     let ours = Samples::new(&map);
@@ -294,13 +376,13 @@ fn ten_seeds_do_as_well_as_the_python() {
             judged_so(&judged, f);
             let real = truth.score(f.orientation);
             assert!(tier_of(real) <= tier_number(f.tier), "{name}: {real:?}");
-            // The mis-sized is a share past a threshold, which a grid of this
+            // The missized is a share past a threshold, which a grid of this
             // size finds only to about 0.001, whichever way it is laid: on
             // Earth, with little cut, the two here differ by up to 0.0014.
             for (label, got, real, within) in [
                 ("cut", f.score.cut, real.cut, 0.001),
                 ("shape", f.score.shape_excess, real.shape_excess, 0.001),
-                ("mis-sized", f.score.misscaled, real.misscaled, 0.0015),
+                ("missized", f.score.misscaled, real.misscaled, 0.0015),
             ] {
                 assert!((got - real).abs() < within, "{name} {label}: {got} {real}");
             }
@@ -321,6 +403,7 @@ fn ten_seeds_do_as_well_as_the_python() {
             assert_eq!(auto, better, "{name}");
         }
         short.extend(over_the_most(name, [&found, &wide, &auto]));
+        short.extend(over_at_default(name, &mask, &solver, &judge, &dense));
 
         let path = repo_root().join(format!("fixtures/seed-stats/{name}.json"));
         let record: serde_json::Value =
@@ -344,7 +427,7 @@ fn ten_seeds_do_as_well_as_the_python() {
         println!("{name}: {seconds:.2} s a search; tier {tiers:?}");
         println!(
             "  tier {tier} ({their_tier})  shape {:.5} ({:.5}) worst {worst:.5}  cut {:.4} \
-             ({:.4})  mis-scaled {:.4} ({:.4})",
+             ({:.4})  missized {:.4} ({:.4})",
             got.shape_excess, want.shape_excess, got.cut, want.cut, got.misscaled, want.misscaled,
         );
         println!("  shape and cut {together:.5} ({theirs:.5})");
@@ -366,29 +449,31 @@ fn ten_seeds_do_as_well_as_the_python() {
 }
 
 /// That an answer has the score its judge gave it. The judge scored it as
-/// found, or upside down from that: half a turn of the globe under the map and,
-/// in the wide frame, another slide. Turned over, its samples are the same to
-/// rounding.
+/// found, or upside down from that: half a turn of the globe under the map.
+/// Turned over, its samples are the same to rounding. A wide answer's slide is
+/// not the one with least cut, but cuts at most half a percent more than the
+/// least, of the slides of both halves of the way round.
 fn judged_so(judged: &Solver, found: &Solution) {
     let close = |got: Score| {
         let want = found.score;
-        (got.cut - want.cut).abs() < 1e-9
-            && (got.shape_excess - want.shape_excess).abs() < 1e-9
+        (got.shape_excess - want.shape_excess).abs() < 1e-9
             && (got.misscaled - want.misscaled).abs() < 1e-9
     };
-    let Frame::Wide(slide) = found.frame else {
-        assert!(close(judged.score(found.orientation)), "{found:?}");
+    let Frame::Wide(_) = found.frame else {
+        let got = judged.score(found.orientation);
+        assert!(close(got), "{found:?}");
+        assert!((got.cut - found.score.cut).abs() < 1e-9, "{found:?}");
         return;
     };
-    let over = (0.5 - slide.get()).rem_euclid(2.0);
-    let (x, y) = if over < 1.0 { (1.0, 0.0) } else { (0.0, 1.0) };
-    let half = Orientation::new(0.0, x, y, 0.0).unwrap();
-    let back = (half.then(found.orientation), over % 1.0);
-    let as_judged = [(found.orientation, slide.get()), back];
+    let half = |x, y, z| Orientation::new(0.0, x, y, z).unwrap();
+    let q = found.orientation;
+    let as_judged = [q, half(1.0, 0.0, 0.0).then(q), half(0.0, 1.0, 0.0).then(q)];
     assert!(
-        as_judged.iter().any(|&(q, slide)| {
-            let (score, best) = judged.score_wide(q).unwrap();
-            close(score) && best.get().to_bits() == slide.to_bits()
+        as_judged.into_iter().any(|q| {
+            let score = judged.score_wide(q).unwrap().0;
+            let other = judged.score_wide(half(0.0, 0.0, 1.0).then(q)).unwrap().0;
+            let least = score.cut.min(other.cut);
+            close(score) && (least - 1e-9..=least + 0.005 + 1e-9).contains(&found.score.cut)
         }),
         "{found:?}"
     );
@@ -427,12 +512,22 @@ fn check_wide(name: &str, found: &[Solution], mask: &LandMask, judged: &Solver, 
         let real = Solver::new(mask, &samples).unwrap().score(f.orientation);
         assert!(tier_of(real) <= tier_number(f.tier), "{name}: {real:?}");
         for (label, got, real, within) in [
-            ("cut", f.score.cut, real.cut, 0.0015),
+            ("cut", f.score.cut, real.cut, 0.003),
             ("shape", f.score.shape_excess, real.shape_excess, 0.001),
-            ("mis-sized", f.score.misscaled, real.misscaled, 0.0015),
+            ("missized", f.score.misscaled, real.misscaled, 0.0015),
         ] {
             assert!((got - real).abs() < within, "{name} {label}: {got} {real}");
         }
+    }
+}
+
+/// 3% of all the land, which the Python limits and the recorded caps and scores
+/// are for.
+fn on_land() -> SearchOptions {
+    SearchOptions {
+        max_missized: 0.03,
+        missized_scope: MissizedScope::Global,
+        ..SearchOptions::default()
     }
 }
 
@@ -446,7 +541,7 @@ fn short() -> SearchOptions {
             .flat_map(|step| [step; 2])
             .collect(),
         tries: 32,
-        ..SearchOptions::default()
+        ..on_land()
     }
 }
 
@@ -455,11 +550,11 @@ fn bits(found: &Solution) -> ([u64; 4], [u64; 4], Tier) {
         cut,
         shape_excess,
         misscaled,
-        misscaled_patch,
+        misscaled_local,
     } = found.score;
     (
         found.orientation.quaternion().map(f64::to_bits),
-        [cut, shape_excess, misscaled, misscaled_patch].map(f64::to_bits),
+        [cut, shape_excess, misscaled, misscaled_local].map(f64::to_bits),
         found.tier,
     )
 }
@@ -525,10 +620,10 @@ fn stopping_early_changes_nothing() {
     let solver = Solver::new(&mask, &samples).unwrap();
     let judge = Samples::dense(&TetraRect::new());
     let judge = Solver::new(&mask, &judge).unwrap();
-    let run = |stop: bool, missized_of, priority| {
+    let run = |stop: bool, missized_scope, priority| {
         let options = SearchOptions {
             frame: FrameChoice::Classic,
-            missized_of,
+            missized_scope,
             priority,
             ..short()
         };
@@ -548,27 +643,26 @@ fn stopping_early_changes_nothing() {
         }
         (bits(&search.finish(&judge).unwrap()), stopped)
     };
-    for of in [MissizedOf::Land, MissizedOf::Patch] {
+    for of in [MissizedScope::Global, MissizedScope::Local] {
         for priority in [Priority::Shapes, Priority::Cuts] {
             let (whole, none) = run(false, of, priority);
             let (early, some) = run(true, of, priority);
             assert_eq!(none, 0);
-            assert!(some > 50, "too few stopped early to tell: {some}");
+            assert!(some > 20, "too few stopped early to tell: {some}");
             assert_eq!(early, whole);
         }
     }
 }
 
-/// The share of a patch that is badly mis-sized land in the worst window as big
-/// as a patch, rolled over the whole globe: worked out from the map's own
-/// function, with nothing of the solver's samples or corners.
-fn rolled(map: &TetraRect, mask: &LandMask, q: Orientation) -> f64 {
+/// How much of the worst area is land, worked out from the map's own
+/// function on a grid of its own, with nothing of the solver's samples: the
+/// zone of a corner is every missized place within 30 degrees of it,
+/// and no other is that near.
+fn zoned(map: &TetraRect, mask: &LandMask, q: Orientation) -> f64 {
     const STEP: f64 = 2e-5;
-    const PATCH: f64 = 17.84 / 510.07;
     let (columns, rows) = (692_u32, 400_u32);
     let extent = map.extent();
     let (width, height) = (extent.x_max - extent.x_min, extent.y_max - extent.y_min);
-    let cell = width * height / f64::from(columns * rows);
     let at = |x: f64, y: f64| map.inverse(x, y).unwrap();
     let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     let places: Vec<([f64; 3], f64)> = (0..columns * rows)
@@ -583,56 +677,36 @@ fn rolled(map: &TetraRect, mask: &LandMask, q: Orientation) -> f64 {
         })
         .collect();
     let middle = median(&places.iter().map(|p| p.1).collect::<Vec<_>>());
-    // Only the mis-sized land counts, wherever the window is.
     let wrong: Vec<([f64; 3], f64)> = places
-        .iter()
+        .into_iter()
         .filter(|p| !(0.6..=1.67).contains(&(p.1 / middle)))
-        .map(|&(v, area)| (q.rotate(v), area * cell))
-        .filter(|&(v, _)| {
-            let (lon, lat) = lonlat_from_vector(v);
-            mask.at(lon, lat)
-        })
         .collect();
-    let edge = 1.0 - 2.0 * PATCH;
-    let windows = 3000_u32;
-    let most = (0..windows)
-        .map(|i| {
-            let z = 1.0 - (2.0 * f64::from(i) + 1.0) / f64::from(windows);
-            let turn = f64::from(i) * 2.399_963;
-            let across = (1.0 - z * z).sqrt();
-            let middle = [across * turn.cos(), z, across * turn.sin()];
-            let held = wrong.iter().filter(|w| dot(w.0, middle) > edge);
-            held.map(|w| w.1).sum::<f64>()
-        })
-        .fold(0.0, f64::max);
-    let all: f64 = wrong.iter().map(|w| w.1).sum();
-    let by: Vec<f64> = [
+    let edge = 30f64.to_radians().cos() * 3f64.sqrt();
+    [
         [1.0, 1.0, 1.0],
         [1.0, -1.0, -1.0],
         [-1.0, 1.0, -1.0],
         [-1.0, -1.0, 1.0],
     ]
-    .iter()
-    .map(|&c| {
-        wrong
-            .iter()
-            .filter(|w| dot(w.0, q.rotate(c)) > 0.5 * 3f64.sqrt())
-            .map(|w| w.1)
-            .sum::<f64>()
-            / (PATCH * 4.0 * std::f64::consts::PI)
+    .into_iter()
+    .map(|corner| {
+        let zone = wrong.iter().filter(|w| dot(w.0, corner) > edge);
+        let (land, all) = zone.fold((0.0, 0.0), |(land, all), &(v, area)| {
+            let (lon, lat) = lonlat_from_vector(q.rotate(v));
+            (
+                land + if mask.at(lon, lat) { area } else { 0.0 },
+                all + area,
+            )
+        });
+        land / all
     })
-    .collect();
-    eprintln!(
-        "median {middle} total {all} by {by:?} best {}",
-        most / (PATCH * 4.0 * std::f64::consts::PI)
-    );
-    most / (PATCH * 4.0 * std::f64::consts::PI)
+    .fold(0.0, f64::max)
 }
 
-/// The four sums at the corners find what a window rolled over the whole globe
-/// does.
+/// The search's few samples and the judge's many give each corner's share as
+/// the map itself does.
 #[test]
-fn the_worst_patch_is_what_a_rolling_window_finds() {
+fn both_sets_of_samples_give_the_worst_areas_share_of_land() {
     let map = TetraRect::new();
     let (samples, judge) = (Samples::new(&map), Samples::dense(&map));
     let mask = world("earth-natural-earth");
@@ -642,44 +716,86 @@ fn the_worst_patch_is_what_a_rolling_window_finds() {
     for i in 0..6 {
         let t = f64::from(i);
         let q = Orientation::new(1.0, (t * 0.7).sin(), (t * 1.3).cos(), t / 3.0 - 1.0).unwrap();
-        let want = rolled(&map, &mask, q);
-        let got = fine.score(q).misscaled_patch;
-        assert!((got - want).abs() < 0.003, "{i}: {got} {want}");
-        // The search's few samples find the patch's edge less well.
-        let got = coarse.score(q).misscaled_patch;
-        assert!((got - want).abs() < 0.02, "{i}: {got} {want}");
+        let want = zoned(&map, &mask, q);
+        let got = fine.score(q).misscaled_local;
+        assert!((got - want).abs() < 0.01, "{i}: {got} {want}");
+        // The search's few samples find the zone's edge less well.
+        let got = coarse.score(q).misscaled_local;
+        assert!((got - want).abs() < 0.05, "{i}: {got} {want}");
         most = most.max(want);
     }
     // Or nothing was told apart.
-    assert!(most > 0.1, "{most}");
+    assert!(most > 0.2, "{most}");
 }
 
-/// Earth holds 3% of all its land mis-sized by putting it on one continent,
-/// whose patch is far over 3%. Held to 3% of the worst patch instead, the
+/// Land that is just the neighbourhood of a corner fills that corner's zone,
+/// and land everywhere else leaves every zone empty.
+#[test]
+fn a_zone_of_land_scores_one_and_a_zone_of_sea_nothing() {
+    let map = TetraRect::new();
+    let third = 1.0 / 3f64.sqrt();
+    let corners = [
+        [1.0, 1.0, 1.0],
+        [1.0, -1.0, -1.0],
+        [-1.0, 1.0, -1.0],
+        [-1.0, -1.0, 1.0],
+    ];
+    // Pixels within 25 degrees of any of the first `count` corners are `near`.
+    let caps = |count: usize, near: bool| {
+        let (width, height) = (720_u32, 360_u32);
+        let land: Vec<bool> = (0..width * height)
+            .map(|i| {
+                let lon = f64::midpoint(f64::from(i % width), 0.5) - 180.0;
+                let lat = 90.0 - f64::midpoint(f64::from(i / width), 0.5);
+                let v = mapalicious::vector_from_lonlat(lon, lat);
+                let by = corners[..count].iter().any(|c: &[f64; 3]| {
+                    third * (c[0] * v[0] + c[1] * v[1] + c[2] * v[2]) > 25f64.to_radians().cos()
+                });
+                by == near
+            })
+            .collect();
+        LandMask::from_bools(width as usize, height as usize, &land).unwrap()
+    };
+    for samples in [Samples::new(&map), Samples::dense(&map)] {
+        for (mask, want) in [(caps(1, true), 1.0), (caps(4, false), 0.0)] {
+            let got = Solver::new(&mask, &samples)
+                .unwrap()
+                .score(Orientation::IDENTITY);
+            assert!((got.misscaled_local - want).abs() < 1e-12, "{got:?}");
+        }
+    }
+}
+
+/// Earth holds 3% of all its land missized by putting it on one continent,
+/// which fills much of that corner. Held by the worst area instead, the
 /// answer keeps to that, and gives a little shape or cut for it.
 #[test]
-fn a_patch_limit_spares_what_a_limit_on_all_the_land_does_not() {
+fn a_local_limit_spares_what_a_limit_on_all_the_land_does_not() {
     let map = TetraRect::new();
     let (samples, judge) = (Samples::new(&map), Samples::dense(&map));
     let mask = world("earth-natural-earth");
     let solver = Solver::new(&mask, &samples).unwrap();
-    let solve = |missized_of| {
+    let solve = |missized_scope, max_missized| {
         let options = SearchOptions {
-            missized_of,
+            missized_scope,
+            max_missized,
             ..short()
         };
         solver.solve(options, &judge, |_| {}).unwrap()
     };
-    let (land, patch) = (solve(MissizedOf::Land), solve(MissizedOf::Patch));
-    assert_eq!(land.missized_of, MissizedOf::Land);
-    assert_eq!(patch.missized_of, MissizedOf::Patch);
-    assert_eq!((land.tier, patch.tier), (Tier::Usual, Tier::Usual));
+    let (land, corner) = (
+        solve(MissizedScope::Global, 0.03),
+        solve(MissizedScope::Local, 0.07),
+    );
+    assert_eq!(land.missized_scope, MissizedScope::Global);
+    assert_eq!(corner.missized_scope, MissizedScope::Local);
+    assert_eq!((land.tier, corner.tier), (Tier::Usual, Tier::Usual));
     assert!(land.score.misscaled <= 0.03, "{land:?}");
-    assert!(land.score.misscaled_patch > 0.08, "{land:?}");
-    assert!(patch.score.misscaled_patch <= 0.03, "{patch:?}");
+    assert!(land.score.misscaled_local > 0.18, "{land:?}");
+    assert!(corner.score.misscaled_local <= 0.07, "{corner:?}");
 }
 
-/// On Earth, held to 4% of the worst patch, true shapes leave more of the
+/// On Earth, held to 9% of the worst area, true shapes leave more of the
 /// border on land for a little better shape than fewest cuts do.
 #[test]
 fn fewest_cuts_first_cuts_less_land_and_keeps_the_limits() {
@@ -689,8 +805,8 @@ fn fewest_cuts_first_cuts_less_land_and_keeps_the_limits() {
     let solver = Solver::new(&mask, &samples).unwrap();
     let solve = |priority| {
         let options = SearchOptions {
-            max_missized: 0.04,
-            missized_of: MissizedOf::Patch,
+            max_missized: 0.09,
+            missized_scope: MissizedScope::Local,
             priority,
             ..short()
         };
@@ -700,7 +816,7 @@ fn fewest_cuts_first_cuts_less_land_and_keeps_the_limits() {
     assert_eq!(shapes.priority, Priority::Shapes);
     assert_eq!(cuts.priority, Priority::Cuts);
     assert_eq!((shapes.tier, cuts.tier), (Tier::Usual, Tier::Usual));
-    assert!(cuts.score.misscaled_patch <= 0.04, "{cuts:?}");
+    assert!(cuts.score.misscaled_local <= 0.09, "{cuts:?}");
     assert!(
         cuts.score.cut < shapes.score.cut - 0.002,
         "{cuts:?} {shapes:?}"
@@ -715,7 +831,7 @@ fn solve_in(frame: FrameChoice, solver: &Solver, judge: &Samples, seed: u64) -> 
     let options = SearchOptions {
         frame,
         seed,
-        ..SearchOptions::default()
+        ..on_land()
     };
     solver.solve(options, judge, |_| {}).unwrap()
 }
@@ -727,8 +843,8 @@ fn tier_number(tier: Tier) -> f64 {
 /// The strictest tier whose limits a score is within, from 1.
 fn tier_of(score: Score) -> f64 {
     let at = Tier::ALL.iter().position(|tier| {
-        let (cut, misscaled) = tier.limits(0.03);
-        score.cut <= cut && score.misscaled <= misscaled
+        let (cut, missized) = tier.limits(0.03);
+        score.cut <= cut && score.misscaled <= missized
     });
     f64::from(u8::try_from(at.unwrap()).unwrap() + 1)
 }
@@ -771,7 +887,7 @@ fn a_detected_mask_solves_nearly_as_well_as_the_true_one() {
         for (label, scores) in [("true", &want), ("detected", &got)] {
             write!(
                 said,
-                " | {label}: tier {} shape {:.5} cut {:.4} mis-scaled {:.4}",
+                " | {label}: tier {} shape {:.5} cut {:.4} missized {:.4}",
                 of(scores, tier_of),
                 of(scores, |s| s.shape_excess),
                 of(scores, |s| s.cut),

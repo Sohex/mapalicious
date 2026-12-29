@@ -62,6 +62,12 @@ export function switching(app, { load, parse, format, parseHash, wideFrame }) {
       if (file.size > 1 << 20) throw new Error('too big to be an orientation file');
       const { projection, quaternion, score, net, slide } = parse(await file.text());
       await show(projection, { q: quaternion, score, net, frame: framed(slide) });
+      // What was chosen for it, for the search of the next view to start from:
+      // see ondemand/flow.js.
+      if (projection === tetra.name && score) {
+        app.asked = score;
+        hooks.opened?.();
+      }
     },
     save() {
       try {

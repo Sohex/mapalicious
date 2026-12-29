@@ -82,7 +82,7 @@ fn a_solved_orientation_is_written_and_drawn() {
         "of the globe's area is land",
         "of the map's cut is land",
         "shapes on land are stretched by",
-        "of the land is badly mis-sized",
+        "missized land: ",
         "limits",
         "wrote o.json",
         "solved",
@@ -310,7 +310,7 @@ fn a_frame_is_solved_for_written_and_followed() {
     let file = value(&dir, "wide.json");
     assert_eq!(file["frame"], "wide");
     let slide = file["slide"].as_f64().unwrap();
-    assert!((0.0..1.0).contains(&slide), "{slide}");
+    assert!((0.0..2.0).contains(&slide), "{slide}");
     assert!(wide.contains(&format!("slid {slide}")), "{wide}");
     assert_eq!(value(&dir, "classic.json").get("frame"), None);
     assert_eq!(value(&dir, "classic.json").get("slide"), None);
@@ -419,9 +419,9 @@ fn a_bad_frame_or_slide_is_refused() {
     );
 }
 
-/// A tighter limit on mis-sized land is met, said and written down.
+/// A tighter limit on missized land is met, said and written down.
 #[test]
-fn the_limit_on_mis_sized_land_can_be_chosen() {
+fn the_limit_on_missized_land_can_be_chosen() {
     let dir = Dir::new("solve-missized");
     let (world, land) = (fixture(FRAMED_WORLD), fixture(FRAMED_LAND));
     let solve = |more: &[&str], out: &str| {
@@ -435,38 +435,51 @@ fn the_limit_on_mis_sized_land_can_be_chosen() {
         dir.succeed(&args)
     };
     let usual = solve(&[], "usual.json");
-    solve(&["--max-missized", "3"], "three.json");
+    solve(&["--max-missized", "9"], "nine.json");
     let read = |name: &str| fs::read(dir.path(name)).unwrap();
-    assert_eq!(read("usual.json"), read("three.json"));
-    assert!(usual.contains("within the usual limits"), "{usual}");
+    assert_eq!(read("usual.json"), read("nine.json"));
+    assert!(usual.contains("within the limits: at most"), "{usual}");
     let file = value(&dir, "usual.json");
-    assert_eq!(file["score"]["max_missized"], 0.03);
+    assert_eq!(file["score"]["max_missized"], 0.09);
+    assert_eq!(file["score"]["missized_scope"], "local");
     // Or the tighter one below would say nothing.
-    assert!(file["score"]["misscaled"].as_f64().unwrap() > 0.01);
+    assert!(file["score"]["misscaled_local"].as_f64().unwrap() > 0.06);
 
-    let tight = solve(&["--max-missized", "1"], "one.json");
-    let want = "within the limits asked for: at most 11% of the cut on land and 1% of the land";
+    let tight = solve(&["--max-missized", "6"], "six.json");
+    let want = "within the limits: at most 11% of the cut on land and 6% missized land in the \
+                worst area";
     assert!(tight.contains(want), "{tight}");
-    let (_, [.., misscaled], _) = answer(&dir, "one.json");
-    assert!(misscaled <= 0.01, "{misscaled}");
-    assert_eq!(value(&dir, "one.json")["score"]["max_missized"], 0.01);
+    let file = value(&dir, "six.json");
+    let worst = file["score"]["misscaled_local"].as_f64().unwrap();
+    assert!(worst <= 0.06, "{worst}");
+    assert_eq!(file["score"]["max_missized"], 0.06);
+
+    // All the land has a default of its own, 3.
+    let land = solve(&["--missized-scope", "global"], "land.json");
+    solve(
+        &["--missized-scope", "global", "--max-missized", "3"],
+        "three.json",
+    );
+    assert_eq!(read("land.json"), read("three.json"));
+    assert!(land.contains("3% missized land overall"), "{land}");
+    assert_eq!(value(&dir, "land.json")["score"]["max_missized"], 0.03);
     dir.succeed(&[
         "render",
         &world,
         "--width",
         "200",
         "--orientation",
-        "one.json",
+        "six.json",
         "-o",
         "map.png",
     ]);
 }
 
-/// A limit on the worst patch is met, said and written down with what it is of,
+/// A limit on the worst area is met, said and written down with what it is of,
 /// and the file draws, as one from before these were recorded does.
 #[test]
-fn the_limit_can_be_on_the_worst_patch() {
-    let dir = Dir::new("solve-patch");
+fn the_limit_can_be_on_the_worst_area() {
+    let dir = Dir::new("solve-local");
     let world = fixture("testworlds/earth-natural-earth.jpg");
     let land = fixture("testworlds/earth-natural-earth_land.png");
     let solve = |more: &[&str], out: &str| {
@@ -479,30 +492,30 @@ fn the_limit_can_be_on_the_worst_patch() {
         .concat();
         dir.succeed(&args)
     };
-    let usual = solve(&[], "land.json");
+    let on_land = solve(&["--missized-scope", "global"], "land.json");
     let file = value(&dir, "land.json");
-    assert_eq!(file["score"]["missized_of"], "land");
-    // All the land is within 3, and one patch of it far over, or the other
+    assert_eq!(file["score"]["missized_scope"], "global");
+    // All the land is within 3, and one corner far over 7, or the other
     // limit would say nothing.
     let overall = file["score"]["misscaled"].as_f64().unwrap();
-    let worst = file["score"]["misscaled_patch"].as_f64().unwrap();
-    assert!(overall <= 0.03 && worst > 0.08, "{overall} {worst}");
+    let worst = file["score"]["misscaled_local"].as_f64().unwrap();
+    assert!(overall <= 0.03 && worst > 0.18, "{overall} {worst}");
     let said = format!(
-        "{:.1}% of the land is badly mis-sized, and {:.1}% of the worst patch the size of South \
-         America",
+        "missized land: {:.1}% overall, {:.1}% in the worst area",
         overall * 100.0,
         worst * 100.0
     );
-    assert!(usual.contains(&said), "{said}: {usual}");
+    assert!(on_land.contains(&said), "{said}: {on_land}");
 
-    let patch = solve(&["--missized-of", "patch"], "patch.json");
-    let want = "within the limits asked for: at most 11% of the cut on land and 3% of the worst \
-                patch badly mis-sized";
-    assert!(patch.contains(want), "{patch}");
-    let mut file = value(&dir, "patch.json");
-    assert_eq!(file["score"]["missized_of"], "patch");
-    assert_eq!(file["score"]["max_missized"], 0.03);
-    assert!(file["score"]["misscaled_patch"].as_f64().unwrap() <= 0.03);
+    // A number alone is a share of the worst area.
+    let corner = solve(&["--max-missized", "7"], "local.json");
+    let want = "within the limits: at most 11% of the cut on land and 7% missized land in the \
+                worst area";
+    assert!(corner.contains(want), "{corner}");
+    let mut file = value(&dir, "local.json");
+    assert_eq!(file["score"]["missized_scope"], "local");
+    assert_eq!(file["score"]["max_missized"], 0.07);
+    assert!(file["score"]["misscaled_local"].as_f64().unwrap() <= 0.07);
 
     let render = |from: &str, to: &str| {
         dir.succeed(&[
@@ -517,9 +530,14 @@ fn the_limit_can_be_on_the_worst_patch() {
         ]);
         fs::read(dir.path(to)).unwrap()
     };
-    let drawn = render("patch.json", "new.png");
+    let drawn = render("local.json", "new.png");
     let score = file["score"].as_object_mut().unwrap();
-    for name in ["misscaled_patch", "missized_of", "max_missized", "priority"] {
+    for name in [
+        "misscaled_local",
+        "missized_scope",
+        "max_missized",
+        "priority",
+    ] {
         assert!(score.remove(name).is_some());
     }
     dir.write("old.json", file.to_string());
@@ -601,10 +619,13 @@ fn the_limit_is_for_the_tetrahedral_rectangle() {
         "--priority is for tetra-rect",
     );
     refused(
-        &["--missized-of", "patch", "--projection", "lambert"],
-        "--missized-of is for tetra-rect",
+        &["--missized-scope", "local", "--projection", "lambert"],
+        "--missized-scope is for tetra-rect",
     );
-    refused(&["--missized-of", "globe"], "possible values: land, patch");
+    refused(
+        &["--missized-scope", "globe"],
+        "possible values: local, global",
+    );
     refused(&["--max-missized", "0.03"], "give 3");
     for bad in ["-1", "nan", "100", "3%"] {
         refused(&["--max-missized", bad], "from 0.1 to 50");

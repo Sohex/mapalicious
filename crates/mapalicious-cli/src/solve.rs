@@ -4,7 +4,7 @@ use std::io::Write;
 use std::time::Instant;
 
 use mapalicious::{
-    DymaxionOptions, Frame, FrameChoice, LandMask, Method, MissizedOf, Priority, ProjectionKind,
+    DymaxionOptions, Frame, FrameChoice, LandMask, Method, MissizedScope, Priority, ProjectionKind,
     Samples, Score, SearchOptions, SolveError, Solver, Sweep, TetraRect, net_report,
     solve_dymaxion, sweep_report, verdict,
 };
@@ -118,12 +118,12 @@ pub(crate) fn run(args: &SolveArgs, log: &mut dyn Write) -> Result<(), Failure> 
     Ok(())
 }
 
-/// The limit on mis-sized land, what it is of, and the priority are the
+/// The limit on missized land, what it is of, and the priority are the
 /// tetrahedral rectangle's alone.
 fn refuse_limits(args: &SolveArgs, kinds: &[ProjectionKind]) -> Result<(), Failure> {
     let limits = [
         ("--max-missized", args.max_missized.is_some()),
-        ("--missized-of", args.missized_of.is_some()),
+        ("--missized-scope", args.missized_scope.is_some()),
         ("--priority", args.priority.is_some()),
     ];
     match limits.iter().find(|limit| limit.1) {
@@ -164,16 +164,11 @@ fn solve(
             }
             let mut score = recorded(found.score);
             score.insert("max_missized".to_owned(), found.max_missized.into());
-            let of = match found.missized_of {
-                MissizedOf::Land => "land",
-                MissizedOf::Patch => "patch",
-            };
-            score.insert("missized_of".to_owned(), of.into());
-            let priority = match found.priority {
-                Priority::Shapes => "shapes",
-                Priority::Cuts => "cuts",
-            };
-            score.insert("priority".to_owned(), priority.into());
+            score.insert(
+                "missized_scope".to_owned(),
+                found.missized_scope.name().into(),
+            );
+            score.insert("priority".to_owned(), found.priority.name().into());
             (found.orientation, score, said)
         }
         Method::Sweep(sweep) => {
@@ -205,13 +200,14 @@ fn solve(
 
 fn options(args: &SolveArgs) -> SearchOptions {
     let defaults = SearchOptions::default();
+    let missized_scope = (args.missized_scope).map_or(defaults.missized_scope, MissizedScope::from);
     SearchOptions {
         frame: args.frame.map_or(defaults.frame, FrameChoice::from),
         seed: args.seed.unwrap_or(defaults.seed),
         trials: args.trials.unwrap_or(defaults.trials),
         // From percent to the library's share.
-        max_missized: (args.max_missized).map_or(defaults.max_missized, |n| n / 100.0),
-        missized_of: (args.missized_of).map_or(defaults.missized_of, MissizedOf::from),
+        max_missized: (args.max_missized).map_or(missized_scope.default_limit(), |n| n / 100.0),
+        missized_scope,
         priority: args.priority.map_or(defaults.priority, Priority::from),
         ..defaults
     }
@@ -232,7 +228,7 @@ fn recorded(score: Score) -> Map<String, Value> {
         ("cut", score.cut),
         ("shape_excess", score.shape_excess),
         ("misscaled", score.misscaled),
-        ("misscaled_patch", score.misscaled_patch),
+        ("misscaled_local", score.misscaled_local),
     ]
     .into_iter()
     .map(|(name, value)| (name.to_owned(), value.into()))
@@ -267,21 +263,35 @@ mod tests {
             ..SearchOptions::default()
         };
         assert_eq!(parsed(&["--seed", "7", "--trials", "9"]), want);
-        // 3 percent is the default to the last bit.
-        assert_eq!(parsed(&["--max-missized", "3"]), SearchOptions::default());
+        // 9 percent of the worst area is the default to the last bit.
+        assert_eq!(parsed(&["--max-missized", "9"]), SearchOptions::default());
+        assert_eq!(
+            parsed(&["--missized-scope", "local"]),
+            SearchOptions::default()
+        );
+        // A number alone is a share of the worst area.
         let want = SearchOptions {
             max_missized: 0.01,
             ..SearchOptions::default()
         };
         assert_eq!(parsed(&["--max-missized", "1"]), want);
-        assert_eq!(parsed(&["--missized-of", "land"]), SearchOptions::default());
+        // All the land brings its own number, unless one is given.
         let want = SearchOptions {
-            max_missized: 0.04,
-            missized_of: MissizedOf::Patch,
+            max_missized: 0.03,
+            missized_scope: MissizedScope::Global,
             ..SearchOptions::default()
         };
+        assert_eq!(parsed(&["--missized-scope", "global"]), want);
         assert_eq!(
-            parsed(&["--missized-of", "patch", "--max-missized", "4"]),
+            parsed(&["--missized-scope", "global", "--max-missized", "3"]),
+            want
+        );
+        let want = SearchOptions {
+            max_missized: 0.02,
+            ..want
+        };
+        assert_eq!(
+            parsed(&["--missized-scope", "global", "--max-missized", "2"]),
             want
         );
         assert_eq!(parsed(&["--priority", "shapes"]), SearchOptions::default());

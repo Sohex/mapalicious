@@ -14,8 +14,8 @@ use rayon::prelude::*;
 
 pub use dymaxion::{DymaxionOptions, DymaxionSearch, DymaxionSolution, solve_dymaxion};
 use lookup::Lookup;
-pub use samples::{BadSamples, PackedSamples, Samples};
-pub use search::{FrameChoice, MissizedOf, Priority, Search, SearchOptions, Solution, Tier};
+pub use samples::{BadSamples, PackedSamples, SCALES, Samples};
+pub use search::{FrameChoice, MissizedScope, Priority, Search, SearchOptions, Solution, Tier};
 
 use crate::report::fixed;
 use crate::{Frame, LandMask, Orientation, Slide, lonlat_from_vector};
@@ -34,18 +34,19 @@ pub struct Score {
     /// The share of the land, by area of the globe, that is grossly the wrong
     /// size.
     pub misscaled: f64,
-    /// The grossly mis-sized land of the worst patch of the globe the size of
-    /// South America, as a share of the patch and not of the land in it.
-    pub misscaled_patch: f64,
+    /// Sizes are grossly wrong only in a zone round each corner of the
+    /// tetrahedron. This is how much of the worst such zone is land, as a
+    /// share of the zone.
+    pub misscaled_local: f64,
 }
 
 impl Score {
-    /// The share that a limit on mis-sized land is on.
+    /// The share that a limit on missized land is on.
     #[must_use]
-    pub fn missized(self, of: MissizedOf) -> f64 {
+    pub fn missized_in(self, of: MissizedScope) -> f64 {
         match of {
-            MissizedOf::Land => self.misscaled,
-            MissizedOf::Patch => self.misscaled_patch,
+            MissizedScope::Global => self.misscaled,
+            MissizedScope::Local => self.misscaled_local,
         }
     }
 }
@@ -111,10 +112,10 @@ fn too_dear(cut: f64, ceiling: f64, priority: Priority) -> bool {
         cut,
         shape_excess: 0.0,
         misscaled: 0.0,
-        misscaled_patch: 0.0,
+        misscaled_local: 0.0,
     };
-    // Nothing is mis-sized, so whatever the limit on that, none of it is over.
-    search::cost(least, 1.0, MissizedOf::Land, priority) > ceiling
+    // Nothing is missized, so whatever the limit on that, none of it is over.
+    search::cost(least, 1.0, MissizedScope::Global, priority) > ceiling
 }
 
 /// Scores orientations of one world's mask.
@@ -290,7 +291,7 @@ impl<'a> Solver<'a> {
             cut,
             shape_excess: 0.0,
             misscaled: 0.0,
-            misscaled_patch: 0.0,
+            misscaled_local: 0.0,
         };
         let torn = if classic {
             let torn = s.border().iter().filter(|v| is_land(turned(v))).count();
@@ -309,7 +310,7 @@ impl<'a> Solver<'a> {
         }
 
         let (mut land, mut shape, mut misscaled) = (0.0, 0.0, 0.0);
-        // The mis-sized land nearest each corner of the tetrahedron.
+        // The missized land nearest each corner of the tetrahedron.
         let mut corners = [0.0; 4];
         let each = s.interior().iter().zip(s.globe());
         let marks = s.excess().iter().zip(s.misscaled().iter().zip(s.corner()));
@@ -330,7 +331,9 @@ impl<'a> Solver<'a> {
             cut,
             shape_excess: shape * per,
             misscaled: misscaled * per,
-            misscaled_patch: corners.into_iter().fold(0.0, f64::max) / s.patch(),
+            misscaled_local: (corners.into_iter().zip(s.zones()))
+                .map(|(land, zone)| if zone > 0.0 { land / zone } else { 0.0 })
+                .fold(0.0, f64::max),
         };
         (whole, other, slide)
     }
@@ -431,48 +434,40 @@ mod tests {
         assert_eq!((turned.shape_excess, turned.misscaled), (9.0, 1.0));
     }
 
-    /// Two places by one corner count together, and the worst corner is the
-    /// one taken, against the area of a patch: 17.84 of 510.07 of all the
-    /// samples stand for, sea and well-sized land too.
+    /// Each corner's land against its own zone, the places there where sizes
+    /// are wrong, land and sea; the worst area is the one taken. A zone all
+    /// land is 1, one all sea 0, and so is a corner with no zone.
     #[test]
-    fn the_worst_patch_is_the_corner_with_most_mis_sized_land() {
-        // All land but the northernmost row, far from every sample.
-        let land: Vec<bool> = (0..40 * 20).map(|i| i >= 40).collect();
-        let mask = LandMask::from_bools(40, 20, &land).unwrap();
-        let corners = [
-            [1.0, 1.0, 1.0],
-            [1.0, -1.0, -1.0],
-            [-1.0, 1.0, -1.0],
-            [-1.0, -1.0, 1.0],
+    fn the_worst_area_is_the_one_whose_zone_is_most_land() {
+        let mask = north();
+        // Two places by the first corner and two by the second, one of each
+        // on land, and one by the third, on land.
+        let places = vec![
+            [0.9, 0.1, 1.0],
+            [0.9, -0.1, 1.0],
+            [1.0, 0.1, -0.9],
+            [1.0, -0.1, -0.9],
+            [-0.9, 0.1, -1.0],
         ];
-        let places = [0, 0, 1, 2, 3, 2].map(|i: usize| corners[i]);
-        let globe = vec![2.0, 3.0, 4.0, 4.5, 1.0, 50.0];
-        let samples = |wrong: [bool; 6]| {
-            Samples::from_parts(
+        for (wrong, want) in [
+            ([true, true, true, true, true], 1.0),
+            ([true, true, true, true, false], 0.75),
+            ([true, true, false, false, false], 0.25),
+            ([false, true, false, true, false], 0.0),
+            ([false; 5], 0.0),
+        ] {
+            let samples = Samples::from_parts(
                 vec![NORTH],
-                places.to_vec(),
-                globe.clone(),
-                vec![0.0; 6],
+                places.clone(),
+                vec![1.0, 3.0, 6.0, 2.0, 5.0],
+                vec![0.0; 5],
                 wrong.to_vec(),
             )
-            .unwrap()
-        };
-        let patch = 17.84 / 510.07 * 64.5;
-        for (wrong, want) in [
-            ([true, true, true, true, true, false], 5.0),
-            ([false, true, true, true, true, false], 4.5),
-            ([false, false, true, false, true, false], 4.0),
-            ([false, false, false, false, true, false], 1.0),
-            ([false; 6], 0.0),
-        ] {
-            let samples = samples(wrong);
+            .unwrap();
             let got = Solver::new(&mask, &samples)
                 .unwrap()
                 .score(Orientation::IDENTITY);
-            assert!(
-                (got.misscaled_patch - want / patch).abs() < 1e-14,
-                "{got:?}"
-            );
+            assert_eq!(got.misscaled_local, want, "{wrong:?}");
         }
     }
 
@@ -489,7 +484,7 @@ mod tests {
             cut: 1.0,
             shape_excess: 0.0,
             misscaled: 0.0,
-            misscaled_patch: 0.0,
+            misscaled_local: 0.0,
         };
         assert_eq!(got, want);
     }
@@ -530,7 +525,7 @@ mod tests {
             cut: full.cut,
             shape_excess: 0.0,
             misscaled: 0.0,
-            misscaled_patch: 0.0,
+            misscaled_local: 0.0,
         };
         // The cost of the cut alone: 0.1 (2/3), or 5 (2/3) to fewest cuts, and
         // 20 (2/3 - 0.11).
@@ -629,9 +624,9 @@ mod tests {
                     cut,
                     shape_excess: 0.0,
                     misscaled: 0.0,
-                    misscaled_patch: 0.0,
+                    misscaled_local: 0.0,
                 };
-                search::cost(alone, 0.03, MissizedOf::Land, priority)
+                search::cost(alone, 0.03, MissizedScope::Global, priority)
             };
             let mut stopped = 0;
             for i in 0..40 {
@@ -680,7 +675,7 @@ mod tests {
             batch: 5,
             seed: 1,
             max_missized: 0.03,
-            missized_of: MissizedOf::Land,
+            missized_scope: MissizedScope::Global,
             priority: Priority::Shapes,
         };
         let mut said = Vec::new();

@@ -4,7 +4,9 @@ use std::path::PathBuf;
 
 use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser};
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use mapalicious::{Frame, FrameChoice, MissizedOf, Orientation, Priority, ProjectionKind, Slide};
+use mapalicious::{
+    Frame, FrameChoice, MissizedScope, Orientation, Priority, ProjectionKind, SCALES, Slide,
+};
 
 use crate::Failure;
 use crate::land_test::LandTest;
@@ -232,8 +234,11 @@ pub(crate) struct MaskArgs {
 ///
 /// For the tetrahedral rectangle, the search tries 40,000 random orientations
 /// and refines the best of them. It looks for true shapes on land, with at most
-/// 11% of the map's border on land and at most 3% of the land badly mis-sized
-/// (see --max-missized and --missized-of), and says when it had to allow more.
+/// 11% of the map's border on land and at most 9% missized land in the worst
+/// area (see --max-missized and --missized-scope), and says when it had to
+/// allow more.
+/// A wide frame is slid to have the least land near its two ends, with at most
+/// half a percent more of the border on land than the least any slide has.
 /// Of the answer and the same upside down, it gives the one with north more
 /// nearly up over the land. The same seed gives the same answer.
 ///
@@ -304,32 +309,27 @@ pub(crate) struct SolveArgs {
     #[arg(long, value_name = "NAME")]
     pub(crate) frame: Option<FrameSought>,
 
-    /// The most that may be badly the wrong size on the tetrahedral rectangle,
-    /// in percent, from 0.1 to 50: of all the land, or of the worst patch, as
-    /// --missized-of says. Less of it is bought with more land on the cuts or
-    /// worse shapes [default: 3]
     #[arg(
         long,
         value_name = "PERCENT",
         value_parser = missized,
-        allow_negative_numbers = true
+        allow_negative_numbers = true,
+        help = max_missized_help()
     )]
     pub(crate) max_missized: Option<f64>,
 
-    /// What --max-missized is a share of: land is all the land, wherever it is,
-    /// and patch is the worst patch of the globe the size of South America, so
-    /// that no one continent pays for the rest [default: land]
-    #[arg(long, value_name = "NAME")]
-    pub(crate) missized_of: Option<MissizedSought>,
+    #[arg(long, value_name = "NAME", help = missized_scope_help())]
+    pub(crate) missized_scope: Option<ScopeSought>,
 
     /// What comes first on the tetrahedral rectangle, among answers within the
     /// limits: shapes is true shapes, and cuts is the fewest cuts across land
     /// [default: shapes].
     ///
-    /// The order: what you choose (--frame, --max-missized, --missized-of);
+    /// The order: what you choose (--frame, --max-missized, --missized-scope);
     /// then the limits, that one and at most 11% of the cut on land, both
-    /// loosened and then dropped if nothing is within them; then this; then
-    /// north up.
+    /// loosened and then dropped if nothing is within them; then this; then,
+    /// for the wide frame, a slide with little land near its ends; then north
+    /// up.
     #[arg(long, value_name = "NAME", verbatim_doc_comment)]
     pub(crate) priority: Option<PrioritySought>,
 
@@ -337,18 +337,42 @@ pub(crate) struct SolveArgs {
     pub(crate) netcdf: NetcdfArgs,
 }
 
-/// What `solve --missized-of` may say.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
-pub(crate) enum MissizedSought {
-    Land,
-    Patch,
+/// What `solve --max-missized` means, under either scope.
+fn max_missized_help() -> String {
+    let [local, global] =
+        [MissizedScope::Local, MissizedScope::Global].map(|scope| scope.default_limit() * 100.0);
+    let (over, under) = (SCALES.0.recip(), SCALES.1.recip());
+    format!(
+        "Missized land is land drawn over {over:.2} or under {under:.2} times the map's usual \
+         scale, by area; this is the most of it allowed on the tetrahedral rectangle, in percent, \
+         from 0.1 to 50. With local, the most of the worst area that may be missized land. With \
+         global, the most of all the land that may be missized. Less of it means more cuts or \
+         worse shapes [default: {local} for local, {global} for global]"
+    )
 }
 
-impl From<MissizedSought> for MissizedOf {
-    fn from(sought: MissizedSought) -> Self {
+/// What each scope counts.
+fn missized_scope_help() -> String {
+    format!(
+        "What --max-missized is a share of. local: the missized land of whichever area has most, \
+         as a share of that whole area. global: all the missized land, as a share of all land. \
+         Neither limits land that is off by less than it takes to be missized [default: {}]",
+        MissizedScope::default().name()
+    )
+}
+
+/// What `solve --missized-scope` may say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub(crate) enum ScopeSought {
+    Local,
+    Global,
+}
+
+impl From<ScopeSought> for MissizedScope {
+    fn from(sought: ScopeSought) -> Self {
         match sought {
-            MissizedSought::Land => Self::Land,
-            MissizedSought::Patch => Self::Patch,
+            ScopeSought::Global => Self::Global,
+            ScopeSought::Local => Self::Local,
         }
     }
 }

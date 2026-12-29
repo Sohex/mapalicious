@@ -20,7 +20,9 @@ use crate::render::sampling::USUAL;
 use crate::tetra::smooth::FINE;
 use crate::tetra::spline::STENCIL;
 use crate::tetra::{BLEND, CORNERS, SQRT_3, VERTEX, smoothed_weights};
-use crate::{BACKGROUND, COAST_TINT, LAND_TINT, RenderOptions, SEA_TINT};
+use crate::{
+    BACKGROUND, COAST_TINT, LAND_TINT, MissizedScope, Priority, RenderOptions, SEA_TINT, Tier,
+};
 
 /// The weights in `table.bin` are whole multiples of `2^-QUANTUM_BITS`.
 const QUANTUM_BITS: i32 = 19;
@@ -203,12 +205,36 @@ fn web(name: &str) -> PathBuf {
         .join(name)
 }
 
+/// `ondemand/generated.js`: what may be chosen of a search for the tetrahedral
+/// rectangle, and where each choice starts.
+fn choices() -> String {
+    let names = |names: [&str; 2]| list(names.map(|name| format!("{name:?}")));
+    let shares = names(MissizedScope::ALL.map(MissizedScope::name));
+    let priorities = names(Priority::ALL.map(Priority::name));
+    let percent = |share: f64| share * 100.0;
+    let limits = list(
+        MissizedScope::ALL.map(|of| format!("{:?}: {}", of.name(), percent(of.default_limit()))),
+    );
+    let cut = percent(Tier::Usual.limits(1.0).0);
+    format!(
+        "{HEADER}// What a limit on missized land may be a share of, and what may come first,\n\
+         // each numbered as Solve::new takes it, the first being the default.\n\
+         export const SCOPES = [{shares}];\n\
+         export const PRIORITIES = [{priorities}];\n\
+         // The default limit on each share, and the most of the cut on land by the\n\
+         // usual limits, in percent.\n\
+         export const LIMITS = {{{limits}}};\n\
+         export const MOST_CUT = {cut};\n"
+    )
+}
+
 #[test]
 fn the_web_files_are_up_to_date() {
     let texts = [
         ("generated.js", script()),
         ("generated.wgsl", shader()),
         ("ondemand/tints.wgsl", tints()),
+        ("ondemand/generated.js", choices()),
     ];
     let table = table();
     if std::env::var_os("MAPALICIOUS_WRITE_WEB").is_some() {

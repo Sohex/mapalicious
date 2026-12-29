@@ -22,6 +22,9 @@ const STYLE = `
   #panel ul { padding-left: 18px; }
   #panel fieldset { border: 0; padding: 0; margin: 0; }
   #panel legend { padding: 0; margin: 0 0 4px; }
+  /* So that two or three short choices fit side by side. */
+  #panel fieldset label { padding: 5px 8px; gap: 4px; }
+  #panel fieldset .row { margin-bottom: 6px; }
   #panel .warning { border-left: 3px solid #e8a33d; padding-left: 8px; }
   #panel .row { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
   #panel button.primary { background: #2f6fb5; border-color: #2f6fb5; color: #fff; }

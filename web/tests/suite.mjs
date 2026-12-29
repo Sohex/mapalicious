@@ -216,15 +216,24 @@ export function checks({ cases, tints }) {
       const got = await call('scores');
       const shown = list => list.map(v => v.toExponential(1)).join(' ');
       for (const [world, worst] of Object.entries(got.fixtures)) {
-        report(`${world}: cut, shape, mis-scaled off the fixtures by ${shown(worst)}`);
+        report(`${world}: cut, shape, missized off the fixtures by ${shown(worst)}`);
       }
       report(`off the Rust on the page's samples, and the wide cut, by ${shown(got.rust)}`);
+      report(`with the worst area's share, up to ${got.largest.toFixed(3)} and ${got.apart.toFixed(3)} `
+        + `from the land's, by ${shown(got.corner)}`);
       assert.equal(Object.keys(got.fixtures).length, 8);
       assert.deepEqual(got.alone, [true, true]);
       assert.equal(got.rust.length, 4);
+      assert.equal(got.corner.length, 4);
+      // Or the corners would not be told from the land, or from one another.
+      assert.ok(got.largest > 0.3 && got.apart > 0.1, JSON.stringify(got));
       for (const worst of [...Object.values(got.fixtures), got.rust]) {
         for (const off of worst) assert.ok(off <= 2e-3, JSON.stringify(got));
       }
+      // A zone is so small that one sample the other side of a pixel's edge
+      // moves its share by up to 0.01.
+      got.corner.forEach((off, i) => assert.ok(off <= (i === 2 ? 1.2e-2 : 2e-3),
+        JSON.stringify(got)));
       assert.equal(got.none, 0);
     }],
     // Small tiles, so that there are many of them and many edges.

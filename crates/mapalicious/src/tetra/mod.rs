@@ -79,7 +79,7 @@ pub(crate) fn turned_over(q: Orientation, frame: Frame) -> (Orientation, Frame) 
         Frame::Classic => (half(1.0, 0.0).then(q), Frame::Classic),
         Frame::Wide(Slide(slide)) => {
             // A slide of 1 more is a half turn about another axis, so the
-            // answer's slide is below 1, as a search's is.
+            // answer's slide is below 1, as the slides of a search are.
             let over = (0.5 - slide).rem_euclid(WIDE);
             if over < 1.0 {
                 (half(1.0, 0.0).then(q), Frame::Wide(Slide(over)))

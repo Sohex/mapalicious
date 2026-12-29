@@ -10,10 +10,17 @@ const TETRA = 'tetra-rect';
 const CHOICES = ['Automatic', 'Classic', 'Wide'];
 // How long the map takes to go, and to come back, for a change of net or frame.
 const FADE = 250;
-// The most of the land that may be badly mis-sized on the tetrahedral map, in
-// percent: where its slider starts, and its ends. The first is the command
-// line's too.
-const MISSIZED = { usual: 3, min: 0.5, max: 6, step: 0.5 };
+// The ends of the slider of the most missized land allowed on the tetrahedral
+// map, in percent, by what that is a share of.
+const MISSIZED = {
+  local: { min: 1, max: 13, step: 1 }, global: { min: 0.5, max: 6, step: 0.5 },
+};
+// The words beside it. The choices are worded by the names of generated.js.
+const ALLOWED = 'Missized land allowed:';
+const AS_SHARE = 'As a share of:';
+const SCOPES = { local: 'The worst area', global: 'All land' };
+const TRADE = 'Less missized land means more cuts or worse shapes.';
+const PRIORITIES = { shapes: 'True shapes first', cuts: 'Fewest cuts first' };
 // The keys that move a slider.
 const SLIDING = /^(Arrow|Page|Home$|End$)/;
 
@@ -26,7 +33,7 @@ const sentence = line => line.charAt(0).toUpperCase() + line.slice(1);
 export function createFlow(app, parts) {
   const {
     dialog, element, connect, spawn, createScorer, createOverlay, drive, turnTo, batch,
-    format, pixels, read, save, pieces, slideBetween, setFrame,
+    format, pixels, read, save, pieces, slideBetween, setFrame, choices: offered,
   } = parts;
   // 'closed', 'looking', 'land', 'solving', 'turning' or 'result'.
   let step = 'closed';
@@ -43,9 +50,11 @@ export function createFlow(app, parts) {
   // The frames of the tetrahedral map that may be solved for, as an index of
   // CHOICES, and the wide frame's slide when it was last left.
   let choice = 0, slid = 0;
-  // The limit on mis-sized land, in percent, and the answer that a solve with
-  // another one set out from, to go back to if it is cancelled.
-  let limit = MISSIZED.usual, from = null;
+  // What the limit on missized land is a share of, what comes first, each
+  // share's own limit, in percent, and the answer that a solve with other
+  // choices set out from, to go back to if it is cancelled.
+  let [scope] = offered.SCOPES, [first] = offered.PRIORITIES, from = null;
+  const limits = { ...offered.LIMITS };
   // Whether the slider is held by a pointer, or moved by a key that is down,
   // and whether the box is waiting for it to be let go of.
   let held = false, keyed = false, stale = false;
@@ -170,12 +179,16 @@ export function createFlow(app, parts) {
   const framed = slide => slide !== undefined && element('li', {},
     slide === null ? 'The classic frame' : 'The wide frame');
 
+  // Whether there is an answer on show, or on its way, for a new choice to
+  // solve again.
+  const answered = () => ['solving', 'turning', 'result'].includes(step);
+
   // Solves again if the slider was left somewhere new.
   function commit() {
     if (keyed || held) return;
     const value = +slider.value;
-    if (value !== limit && ['solving', 'turning', 'result'].includes(step)) {
-      limit = value;
+    if (value !== limits[scope] && answered()) {
+      limits[scope] = value;
       solve(true);
     } else if (stale) {
       render();
@@ -191,8 +204,7 @@ export function createFlow(app, parts) {
 
   const shown = element('output', { for: 'missized' });
   const slider = element('input', {
-    id: 'missized', type: 'range', min: `${MISSIZED.min}`, max: `${MISSIZED.max}`,
-    step: `${MISSIZED.step}`, 'aria-describedby': 'missized-trade',
+    id: 'missized', type: 'range', 'aria-describedby': 'missized-trade',
     oninput: () => say(+slider.value),
     // While a key is down or the pointer holds it, it is still on its way.
     onchange: () => commit(),
@@ -215,19 +227,70 @@ export function createFlow(app, parts) {
     slider.setAttribute('aria-valuetext', `${percentage} percent`);
   }
 
+  // Radio buttons for the values named, under `legend`, and `chosen` with the
+  // one taken.
+  function radios(name, legend, words, values, chosen) {
+    const inputs = values.map(value => element('input', {
+      id: `${name}-${value}`, type: 'radio', name, value,
+      onchange: () => { chosen(value); solve(true); },
+    }));
+    const set = element('fieldset', {}, element('legend', {}, legend), row(...inputs.map(
+      input => element('label', {}, input, words[input.value]))));
+    return { set, check: value => inputs.forEach(i => { i.checked = i.value === value; }) };
+  }
+
+  const scopes = radios('scope', AS_SHARE, SCOPES, offered.SCOPES,
+    value => { scope = value; });
+  const priorities = radios('priority', 'What comes first:', PRIORITIES, offered.PRIORITIES,
+    value => { first = value; });
+
   const limiting = element('div', {},
-    element('p', {}, element('label', { for: 'missized' }, 'Most land badly mis-sized:'),
-      ' ', shown, slider),
-    element('p', {}, element('small', { id: 'missized-trade' },
-      'Less mis-sized land costs more cut land or worse shapes.')));
+    element('p', {}, element('label', { for: 'missized' }, ALLOWED), ' ', shown, slider),
+    scopes.set,
+    element('p', {}, element('small', { id: 'missized-trade' }, TRADE)),
+    priorities.set,
+    element('p', {}, element('small', { id: 'order' },
+      'Your choices above come first. Then come the limits: yours, and at most '
+      + `${offered.MOST_CUT}% of the cut on land. If no view is within them, they are loosened, `
+      + 'and then dropped. Among the views within them, what you put first decides. A wide view '
+      + 'is then slid to have little land near its ends. Last, each view is turned so that north '
+      + 'is up.')));
 
   // Offered for an answer in the tetrahedral rectangle. The same elements each
   // time: moved before the box takes note, they would lose the keyboard.
   function missized() {
     if (app.map().name !== TETRA) return false;
-    slider.value = `${limit}`;
-    say(limit);
+    Object.assign(slider, MISSIZED[scope]);
+    slider.value = `${limits[scope]}`;
+    say(limits[scope]);
+    scopes.check(scope);
+    priorities.check(first);
     return limiting;
+  }
+
+  // Sets the choices to those of a score: an answer's, or an orientation
+  // file's, which may hold anything.
+  function adopt({ max_missized: most, missized_scope: share, priority }) {
+    if (!offered.SCOPES.includes(share) || !offered.PRIORITIES.includes(priority)
+        || typeof most !== 'number' || !(most > 0)) return;
+    [scope, first] = [share, priority];
+    // As near as the slider goes.
+    const { min, max, step } = MISSIZED[scope];
+    const near = Math.round(100 * most / step) * step;
+    limits[scope] = Math.min(Math.max(near, min), max);
+  }
+
+  // An orientation file has been opened: its choices are taken, and a search
+  // under way, for others, is dropped.
+  function opened() {
+    if (!app.asked) return;
+    if (step === 'solving') {
+      stop();
+      step = from ? 'result' : 'land';
+    }
+    adopt(app.asked);
+    app.asked = null;
+    if (step !== 'closed') go(step);
   }
 
   // What the search of the projection being solved for does.
@@ -420,7 +483,8 @@ export function createFlow(app, parts) {
 
   // The tetrahedral rectangle's search, its batches scored on the card.
   async function scored(cancelled) {
-    const world = await worker.call('start', SEED, batch, choice, limit / 100);
+    const world = await worker.call('start', SEED, batch, choice, limits[scope] / 100,
+      offered.SCOPES.indexOf(scope), offered.PRIORITIES.indexOf(first));
     if (cancelled()) return null;
     const scorer = await createScorer(app.renderer().device, parts.score, world);
     try {
@@ -529,7 +593,7 @@ export function createFlow(app, parts) {
     go('result');
   }
 
-  // From the land, or `again` from an answer, with another limit: what was
+  // From the land, or `again` from an answer, with other choices: what was
   // under way is dropped.
   async function solve(again = false) {
     if (!again && (busy || step !== 'land')) return;
@@ -558,10 +622,10 @@ export function createFlow(app, parts) {
     }
   }
 
-  // Stops the search. The slider goes back to what the answer shown was for.
+  // Stops the search. The choices go back to what the answer shown was for.
   function stop() {
     job++;
-    if (from) limit = Math.round(1000 * from.answer.score.max_missized) / 10;
+    if (from) adopt(from.answer.score);
   }
 
   function cancel() {
@@ -586,6 +650,10 @@ export function createFlow(app, parts) {
     hook();
     if (!hidden) dialog.close();
   }
+
+  app.hooks.opened = opened;
+  // One opened before there was anything here to tell.
+  opened();
 
   // Another picture, or the same on a new graphics device.
   app.hooks.replaced = async () => {
