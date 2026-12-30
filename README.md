@@ -140,3 +140,11 @@ The project grew out of Vesper's Python mapping tools. See the
 [reference fixtures](fixtures/README.md) for how the implementations are
 compared and the [execution plan](EXECUTION_PLAN.md) for design decisions
 and release progress.
+
+## License
+
+The mapalicious code is licensed under the [GNU Affero General Public
+License, version 3 only](LICENSE) (`AGPL-3.0-only`).
+
+Third-party imagery and datasets retain their own terms. See the
+[fixture documentation](fixtures/README.md) for sources and credits.
