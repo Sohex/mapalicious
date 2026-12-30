@@ -2,9 +2,9 @@
 
 [Run the web viewer](#web-viewer) · [Make a map from the command line](#command-line) · [Use the Rust library](#rust-library)
 
-![Earth in the classic tetrahedral rectangle, with curved lines of latitude and longitude](fixtures/renders-worlds/earth-blue-marble_tetra-rect.png)
+![Earth in the classic tetrahedral rectangle, with curved lines of latitude and longitude](docs/earth-tetra-rect.png)
 
-*Earth in the [reference rendering](fixtures/renders-worlds/manifest.json). Blue Marble imagery by NASA Earth Observatory (Reto Stoeckli), July 2004.*
+*Earth rendered with the [commands below](#command-line). Blue Marble imagery by NASA Earth Observatory (Reto Stoeckli), July 2004.*
 
 mapalicious draws world maps of Earth or any world you give it. It finds land in
 a picture, then turns the globe to put the map's cuts and worst distortion out
@@ -24,8 +24,7 @@ target/release/mapalicious render "$world" --orientation view.json --width 1600 
 ```
 
 Open **map.png** to see the result and **land.png** to check which parts of
-the picture the solver treated as land. The search chooses its own view, so
-the continents may sit in different places from the reference above.
+the picture the solver treated as land.
 
 For your own world, use an equirectangular PNG or JPEG of the whole globe,
 twice as wide as it is tall, with north at the top and longitude running from
