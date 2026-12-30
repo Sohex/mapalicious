@@ -664,7 +664,7 @@ fn info_tells_of_a_full_disk_but_not_of_a_reader_gone() {
     drop(reader);
     let out = run(writer.into()).wait_with_output().unwrap();
     assert_eq!(out.status.code(), Some(0));
-    assert!(out.stderr.is_empty());
+    assert_eq!(out.stderr, b"");
 }
 
 #[cfg(feature = "netcdf")]

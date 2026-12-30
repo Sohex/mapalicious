@@ -189,10 +189,10 @@ fn land_ice_is_land_and_sea_ice_is_sea() {
         }
     };
     let mut world = world(paint);
-    for i in 0..W * H {
+    for (i, land) in world.land.iter_mut().enumerate() {
         let (_, lat, v) = place(i, W, H);
         if lat.to_degrees() + 3.0 * wobble(v, 9.0) < -68.0 {
-            world.land[i] = true;
+            *land = true;
         }
     }
     found(&world, 0.98);

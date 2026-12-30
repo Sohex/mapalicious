@@ -1271,7 +1271,7 @@ mod tests {
     #[test]
     fn a_batch_stands_until_it_is_scored() {
         let mut search = Search::new(small()).unwrap();
-        assert!(search.ceilings().is_empty());
+        assert_eq!(search.ceilings(), [] as [f64; 0]);
         let batch = search.next_batch().unwrap().to_vec();
         assert_eq!(search.next_batch().unwrap(), batch);
         assert_eq!(search.progress(), 0.0);

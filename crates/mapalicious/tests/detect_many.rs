@@ -500,10 +500,10 @@ fn run(worlds: u64, make: fn(u64) -> World, file: &str) -> BTreeMap<String, Coun
         let image = Image::new(W, H, &world.rgb).unwrap();
         let got = detect_land(&image, &DetectOptions::default());
         let (mut same, mut all) = (0.0, 0.0);
-        for i in 0..W * H {
+        for (i, &land) in world.land.iter().enumerate() {
             let weight = (((i / W) as f64 + 0.5) / H as f64 * PI).sin();
             all += weight;
-            if got.mask.get(i / W, i % W) == world.land[i] {
+            if got.mask.get(i / W, i % W) == land {
                 same += weight;
             }
         }

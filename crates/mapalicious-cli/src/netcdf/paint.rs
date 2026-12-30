@@ -185,7 +185,7 @@ pub(super) fn paint(grid: &Grid, style: &Style) -> Result<(Paint, Vec<String>), 
         (low.min(v), high.max(v))
     });
     let mut notes = Vec::new();
-    let units = grid.units.as_deref().map(str::trim).unwrap_or_default();
+    let units = grid.units.as_deref().unwrap_or_default().trim();
     let units = match units {
         "" | "1" => String::new(),
         units => format!(" {units}"),

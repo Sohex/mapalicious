@@ -74,7 +74,7 @@ fn the_whole_globe_needs_no_input() {
         .map(|(name, usual)| (manifest()["globe"][name].as_f64().unwrap() / usual).powi(2))
         .sum();
     assert!((value["globe"]["sum"].as_f64().unwrap() - sum).abs() < 0.03);
-    assert!(dir.files().is_empty());
+    assert_eq!(dir.files(), [] as [String; 0]);
 }
 
 #[test]
